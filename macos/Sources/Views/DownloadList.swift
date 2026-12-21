@@ -18,13 +18,17 @@ struct DownloadList: View {
             }
             ForEach(jobs) { job in
                 let changing = [.yielding, .pausing, .removing].contains(job.stage)
-                TransferRow(title: job.edition.title, source: job.sourceLabel, message: job.message, fraction: job.fraction,
+                let retry = job.stage == .failed && job.networkStall == true && store.networkRetryEnabled
+                TransferRow(title: job.edition.title, source: job.sourceLabel,
+                            message: job.message + (retry ? "\nWill retry when the network changes." : ""), fraction: job.fraction,
                             active: job.stage == .running, failed: job.stage == .failed) {
                     switch job.stage {
                     case .queued, .running: Button("Pause") { store.pause(job.id) }
                     case .paused: Button("Resume") { store.resume(job.id) }
                     case .waiting: Button("Try anyway") { store.resume(job.id) }
-                    case .failed: Button("Retry") { store.resume(job.id) }
+                    case .failed:
+                        if retry { Button("Pause") { store.pause(job.id) } }
+                        Button("Retry") { store.resume(job.id) }
                     default: EmptyView()
                     }
                     Button("Remove") { store.remove(job.id) }.disabled(changing)

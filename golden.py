@@ -12,7 +12,7 @@ from mutagen.mp3 import MPEGInfo
 from requests import RequestException
 
 from net import GOLDEN, MEDIA, Problem, checked_audio
-from select_books import Book, clean_title, matches
+from select_books import Book, clean_title, matches, norm
 
 POST = re.compile(re.escape(GOLDEN) + r"/[a-zA-Z0-9_%.-]+/")
 
@@ -26,7 +26,7 @@ def listing(html):
 
 
 def search(client, author, title):
-    url = GOLDEN + "/?" + urlencode({"s": title or author})
+    url = GOLDEN + "/?" + urlencode({"s": norm(title or author)})
     rows = client.cached("golden-search-" + url, lambda: listing(client.read(url)))
     books = []
     for label, page in rows:

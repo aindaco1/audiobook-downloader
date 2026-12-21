@@ -2,11 +2,17 @@ import SwiftUI
 import AppKit
 
 @MainActor final class Store: ObservableObject {
-    enum Tab { case search, downloads, network }
+    enum Tab { case search, wishlist, downloads, network }
     @Published var tab: Tab = .search
     @Published var options: Options?
     @Published var enabled = false
-    @Published var shortlist = false
+    @Published var wishes = [Wish]()
+    @Published var wishTitle = ""
+    @Published var wishAuthor = ""
+    @Published var authorFilter = ""
+    @Published var showAuthorFilter = false
+    let connection = NetworkChanges()
+    var networkGeneration = 0
     @Published var query = ""
     @Published var field = "title"
     @Published var expanded = false
@@ -81,6 +87,7 @@ import AppKit
         var payload = args
         payload["action"] = action
         let selection = ticket ?? results?.ticket
+        let generation = networkGeneration
         if let edition { payload["id"] = edition.id; payload["ticket"] = selection }
         activities[op] = Activity(title: edition?.title ?? label, message: label)
         failure = nil
@@ -102,7 +109,7 @@ import AppKit
                 self.processes[op] = nil
                 self.activities[op] = nil
                 if let job {
-                    self.finish(job, event)
+                    self.finish(job, event, changedNetwork: generation != self.networkGeneration)
                     self.pump()
                     return
                 }
@@ -112,12 +119,26 @@ import AppKit
                     return
                 }
                 if let options = event.settings { self.options = options; self.expanded = options.expanded }
-                if let saved = event.shortlist { self.shortlist = saved }
+                if let items = event.wishes {
+                    self.wishes = items
+                    if args["command"] as? String == "add" {
+                        if args["fromForm"] as? Bool == true {
+                            self.wishTitle = ""
+                            self.wishAuthor = ""
+                        }
+                        self.tab = .wishlist
+                    }
+                }
                 if let enabled = event.enabled { self.enabled = enabled }
                 if let list = event.network { self.endpoints = list; self.checked = Date() }
                 if event.books != nil {
                     self.results = event
                     self.page = args["page"] as? Int ?? 1
+                    if let id = event.recommendedID, args["queue"] as? Bool == true,
+                       let book = event.books?.first(where: { $0.id == id }),
+                       ["P2P", "Direct", "Soulseek", "Resume"].contains(book.route), !book.collection {
+                        self.choose(book)
+                    }
                 }
                 if let prompt = event.prompt, let edition, let selection {
                     self.confirm = Confirmation(edition: edition, ticket: selection, message: prompt)
@@ -154,10 +175,30 @@ import AppKit
         Array(processes.keys).forEach(stop)
     }
 
-    func search(_ next: Int = 1) {
+    func search(_ next: Int = 1, queue: Bool = false, literal: Bool = false) {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
-        run("find", "Searching…", ["query":term, "page":next, "field":field, "expanded":expanded])
+        run("find", queue ? "Finding an exact match…" : "Searching…",
+            ["query":term, "page":next, "field":field, "expanded":expanded,
+             "author":field == "title" ? authorFilter : "", "queue":queue, "literal":literal])
+    }
+
+    func find(_ wish: Wish, queue: Bool = false, saved: Bool = false) {
+        query = wish.title
+        authorFilter = wish.author
+        showAuthorFilter = !wish.author.isEmpty
+        field = "title"
+        tab = .search
+        results = nil
+        if saved { run("saved", "Reading saved editions…", ["wish":wish.id]) }
+        else { search(queue: queue, literal: true) }
+    }
+
+    func wishlist(_ command: String = "list", id: String = "", book: Edition? = nil) {
+        let by = book?.author ?? wishAuthor
+        info = nil
+        run("wishlist", "Updating wishlist…", ["command":command, "wish":id,
+            "title":book?.title ?? wishTitle, "author":by == "Unknown author" ? "" : by, "fromForm":book == nil])
     }
 
     func accept(_ request: Confirmation) {

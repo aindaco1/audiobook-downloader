@@ -17,6 +17,7 @@ import network
 import peer
 import library as storage
 import soulseek
+import wishlist
 from finder import find
 from net import Client, Problem
 from progress import QUEUE, bar, clock
@@ -202,7 +203,33 @@ def network_screen(win):
             return
 
 
-def results(win, field, query):
+def wishes(win):
+    index = 0
+    while True:
+        rows = wishlist.edit()
+        labels = [("✓ " if row["owned"] else "") + " · ".join(filter(None, (row["title"], row["author"])))
+                  for row in rows]
+        index = min(index, max(0, len(rows)-1))
+        key, index = choose(win, "Wishlist", labels, "Enter Find   + Add   - Remove   C Clear   Esc Back",
+                            index, empty=["Press + to add a book title."])
+        if key in BACK:
+            return
+        if key == "+":
+            title = prompt(win, "Book title")
+            if title:
+                wishlist.edit("add", title=title, author=prompt(win, "Author (optional)"))
+        elif rows and key == "-":
+            wishlist.edit("remove", ident=rows[index]["id"])
+        elif rows and key == "c":
+            message(win, "Clear wishlist?", ["Your files and downloads will stay as they are."], False,
+                    "Y Clear wishlist   Any other key Back")
+            if win.get_wch() in ("y", "Y"):
+                wishlist.edit("clear")
+        elif rows and key in ENTER:
+            results(win, "title", rows[index]["title"], rows[index]["author"])
+
+
+def results(win, field, query, author=""):
     prefs = preferences.settings()
     page, all_editions, index = 1, prefs["expanded"], 0
     client = Client()
@@ -213,7 +240,8 @@ def results(win, field, query):
             more = False
         else:
             client.notify = indicator(win, query)
-            groups, hidden, more = find(client, **{field: query}, page=page, show_all=all_editions, source="all")
+            terms = {"author": author, field: query}
+            groups, hidden, more = find(client, **terms, page=page, show_all=all_editions, source="all")
             books = [b for group in groups for b in group]
         def label(b):
             action = route(b)
@@ -255,7 +283,7 @@ def results(win, field, query):
             return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary, note]
 
         title = query + (f"   /   {page}" if page>1 else "")
-        footer = "Enter Save/view  P Peers  L Copy  " if books else ""
+        footer = "Enter Save/view  + Wishlist  P Peers  L Copy  " if books else ""
         if field != "saved":
             footer += ("N Next  " if more else "") + ("B Prev  " if page>1 else "") + ("A Best  " if all_editions else "A All  ")
         footer += "Esc Back"
@@ -271,7 +299,7 @@ def results(win, field, query):
                 client = Client()
                 break
             if key == "s" and field != "saved":
-                results(win, "saved", "Single-file shortlist")
+                wishes(win)
                 break
             if (key == "n" and more) or (key == "b" and page>1):
                 page, index = page + (1 if key == "n" else -1), 0
@@ -279,7 +307,11 @@ def results(win, field, query):
             if not books:
                 continue
             b = books[index]
-            if key == "l":
+            if key == "+":
+                row = wishlist.edition_entry(b)
+                wishlist.edit("add", title=row["title"], author=row["author"])
+                message(win, "Saved to wishlist", [row["title"]])
+            elif key == "l":
                 url = link(client, b)
                 if url:
                     copy_link(win, url, b.title)
@@ -346,7 +378,7 @@ def main(win):
     if curses.has_colors():
         curses.use_default_colors()
         curses.init_pair(1, curses.COLOR_CYAN, -1)
-    items = ["T   Search by title", "A   Search by author", "S   Saved shortlist", "D   Downloads",
+    items = ["T   Search by title", "A   Search by author", "S   Wishlist · Saved shortlist", "D   Downloads",
              "N   Network status", "C   Check local file", "R   Repair local file", ""]
     index = 0
     while True:
@@ -358,7 +390,7 @@ def main(win):
             if key in BACK:
                 return
             if key == "s":
-                results(win, "saved", "Single-file shortlist")
+                wishes(win)
             elif key == "d":
                 downloads(win)
             elif key == "k":

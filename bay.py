@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from net import BAY, Problem
-from select_books import Book, HASH, SAVED, author_matches, clean_title, contains, language, matches, norm, titles_for
+from select_books import Book, HASH, SAVED, clean_title, contains, language, matches, norm, titles_for
 
 
 def text(node, selector):
@@ -186,9 +186,7 @@ def search(client, author, title, page, show_all):
             for href, label, byline, language_hint in cards:
                 if href in seen or (not show_all and language_hint not in ("English", "Spanish", "")):
                     continue
-                if author and byline and not author_matches(byline, author):
-                    continue
-                if title and not contains(label, term):
+                if not matches(Book(label, byline), author if byline else "", term if title else ""):
                     continue
                 seen.add(href)
 

@@ -19,6 +19,7 @@ import chapters as chapter_names
 import covers
 import library
 import golden
+import mp3_repair
 import repair
 from net import API, FILES, Problem
 from progress import Stage, Transfer
@@ -92,7 +93,7 @@ def fingerprint(files):
     return hashlib.sha256(b"".join(bytes.fromhex(repair.file_hash(path)) for path in files)).hexdigest()
 
 
-def decode(files, pcm, progress, damaged=()):
+def decode(files, pcm, progress, damaged=(), *, golden_source=False):
     """Preserve track padding behavior by decoding each file independently."""
     if not 2 <= len(files) <= 255 or not shutil.which("ffmpeg"):
         raise Problem("Joining requires FFmpeg and 2–255 ordered tracks.")
@@ -117,7 +118,7 @@ def decode(files, pcm, progress, damaged=()):
     if shutil.disk_usage(pcm.parent).free < required * 1.1 + 512_000_000:
         raise Problem("Insufficient space for the temporary audio and AAC M4B.")
     offsets = [0]
-    with pcm.open("xb") as stream:
+    with pcm.open("xb", buffering=0) as stream:
         for i, f in enumerate(files, 1):
             info = tracks[i-1].info
             convert = ["-ar", str(rate)] if info.sample_rate != rate else []
@@ -126,11 +127,26 @@ def decode(files, pcm, progress, damaged=()):
             action = "Converting" if convert else "Decoding"
             progress(Stage(f"{action} track {i} of {len(files)}", (i-1)/len(files)))
             strict = [] if i in damaged else ["-xerror"]
-            proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *strict, "-protocol_whitelist", "file",
-                                   "-f", "mp3", "-i", str(f), "-map", "0:a:0", *convert, "-f", "s24le", "-"],
-                                  stdout=stream, stderr=subprocess.PIPE)
-            end, extra = divmod(stream.tell(), 3 * channels)
-            if proc.returncode or (proc.stderr and strict) or extra or end <= offsets[-1]:
+            def attempt(path):
+                proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *strict, "-protocol_whitelist", "file",
+                                       "-f", "mp3", "-i", str(path), "-map", "0:a:0", *convert, "-f", "s24le", "-"],
+                                      stdout=stream, stderr=subprocess.PIPE)
+                end, extra = divmod(stream.tell(), 3 * channels)
+                if not (proc.returncode or (proc.stderr and strict) or extra or end <= offsets[-1]):
+                    return end
+
+            end = attempt(f)
+            if end is None and golden_source and strict:
+                progress(f"Checking track {i} for repeated data or an incomplete final header…")
+                _, cut = mp3_repair.scan(f, info)
+                if cut:
+                    fixed = corrected_tracks(files, pcm.parent, [(i, *cut)])[i-1]
+                    if mp3_repair.scan(fixed, info)[0]:
+                        progress(f"Repairing track {i} on a temporary copy · checking audio…")
+                        stream.seek(offsets[-1] * 3 * channels)
+                        stream.truncate()
+                        end = attempt(fixed)
+            if end is None:
                 raise Problem(f"Could not decode track {i} cleanly. Originals retained.")
             offsets.append(end)
     return rate, channels, offsets, tracks
@@ -242,7 +258,7 @@ def matches_source(rule, book):
 
 
 def corrected_tracks(files, root, edits):
-    """Apply reviewed byte cuts to scratch copies of a fingerprinted recording."""
+    """Recheck each byte cut and apply it to a scratch copy only."""
     result = files.copy()
     for number, start, count in edits:
         source = files[number - 1]
@@ -312,7 +328,8 @@ def assemble(client, book, dest, progress, *, artwork=False):
         if rule.get("edits"):
             progress("Repairing verified source defects on temporary copies…")
         inputs = corrected_tracks(files, root, rule.get("edits", ()))
-        rate, channels, offsets, source_tags = decode(inputs, pcm, progress, rule.get("damaged", ()))
+        rate, channels, offsets, source_tags = decode(inputs, pcm, progress, rule.get("damaged", ()),
+                                                      golden_source=bool(book.golden and not rule))
         if fingerprint(files) != key:
             raise Problem("Tracks changed during processing. No files joined.")
         if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:

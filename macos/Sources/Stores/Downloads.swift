@@ -64,8 +64,34 @@ extension Store {
     func enqueue(_ edition: Edition, ticket: String, force: Bool = false) {
         tab = .downloads
         info = nil
-        guard existing(edition) == nil else { return }
+        guard existing(edition) == nil, !inBatch(edition.title) else { return }
         downloads.append(Download(edition: edition, ticket: ticket, force: force))
+        persist()
+        pump()
+    }
+
+    func inBatch(_ title: String) -> Bool {
+        batch?.live == true && batchItems.contains { $0.title == title && $0.stage != "completed" }
+    }
+
+    var networkRetryEnabled: Bool { enabled && options?.networkRetry != false }
+
+    func networkChanged() {
+        guard !quitting, networkRetryEnabled else { return }
+        networkGeneration += 1
+        for i in downloads.indices where downloads[i].edition.source == "Soulseek" {
+            let item = downloads[i]
+            if item.stage == .failed, item.networkStall == true {
+                downloads[i].stage = .queued
+                downloads[i].message = "Network changed · queued to retry"
+                downloads[i].networkStall = nil
+            } else if item.stage == .running, (item.provider ?? item.edition.source) == "Soulseek",
+                      (activities[.transfer(item.id)]?.peerIdle ?? 0) >= 15 {
+                downloads[i].stage = .yielding
+                downloads[i].message = "Network changed · reconnecting…"
+                stop(.transfer(item.id))
+            }
+        }
         persist()
         pump()
     }
@@ -118,8 +144,9 @@ extension Store {
             if confirm?.job == id { confirm = nil }
             downloads.remove(at: i)
             clean(id)
-        } else if downloads[i].stage == .queued {
+        } else if downloads[i].stage == .queued || downloads[i].networkStall == true {
             downloads[i].stage = .paused
+            downloads[i].networkStall = nil
             downloads[i].message = "Paused"
         }
         persist()
@@ -130,12 +157,13 @@ extension Store {
               [.paused, .failed, .waiting].contains(downloads[i].stage) else { return }
         if downloads[i].stage == .waiting { downloads[i].force = true }
         downloads[i].stage = .queued
+        downloads[i].networkStall = nil
         downloads[i].message = "Queued"
         persist()
         pump()
     }
 
-    func finish(_ id: UUID, _ event: Event) {
+    func finish(_ id: UUID, _ event: Event, changedNetwork: Bool = false) {
         guard let i = downloads.firstIndex(where: { $0.id == id }) else { return }
         var item = downloads[i]
         defer { persist() }
@@ -170,8 +198,16 @@ extension Store {
                 confirm = Confirmation(edition: item.edition, ticket: item.ticket, message: prompt, job: id)
             }
         } else {
-            item.stage = .failed
-            item.message = event.error ?? "The download did not finish."
+            let stalled = event.networkStall == true && item.edition.source == "Soulseek"
+            if stalled { item.provider = "Soulseek" }
+            if changedNetwork && stalled && networkRetryEnabled {
+                item.stage = .queued
+                item.message = "Network changed · queued to retry"
+            } else {
+                item.stage = .failed
+                item.networkStall = stalled
+                item.message = event.error ?? "The download did not finish."
+            }
         }
         downloads[i] = item
     }

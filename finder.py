@@ -9,10 +9,11 @@ import time
 import bay
 import golden
 import shelf
+import search_query
 import soulseek
 from net import Problem
-from select_books import (Book, SAVED, author_matches, author_spelling, contains, grouped,
-                          matches, merge, norm, rank, work_key)
+from select_books import (Book, SAVED, author_spelling, grouped,
+                          merge, norm, rank, work_key)
 
 PAGE_SIZE = 5
 
@@ -78,12 +79,13 @@ def extra_sources(client, author, title, source):
     return books
 
 
-def find(client, *, author="", title="", page=1, show_all=False, source="both"):
-    if not (norm(author) or norm(title)) or page < 1:
+def find(client, *, author="", title="", page=1, show_all=False, source="both", literal=False):
+    author, title = author.strip(), title.strip()
+    if not (author or title) or any(value and not norm(value) for value in (author, title)) or page < 1:
         raise Problem("Enter an author or title and a positive page number.")
-    books, more = [], False
+    searches = [((author, title), [], [])] if literal else search_query.plans(author, title)
     if source == "saved":
-        books, date = bay.saved(author, title)
+        library, date = bay.saved("", "")
         client.warnings.append(f"Saved Bay listings from {date}.")
     elif source in ("both", "shelf", "all"):
         client.notify("Searching I Am Going To Read…")
@@ -92,29 +94,41 @@ def find(client, *, author="", title="", page=1, show_all=False, source="both"):
         except Problem as exc:
             library = [Book(**row) for row in SAVED["shelf"]]
             client.warnings.append(f"Shelf: {exc} Checking saved shelf listings.")
-        if author:
+        if author and not literal and len(searches) == 1 and searches[0][0][0] == author:
             names = {b.author for b in library} | {row[0] for row in client.skipped_audio}
             names.update(row["author"] for row in SAVED["editions"])
             corrected = author_spelling(author, names)
             if corrected != author:
                 client.warnings.append(f"Searching for {corrected} (entered {author}).")
-                author = corrected
-        books = [b for b in library if matches(b, author, title)]
-        if not books:
-            skipped = [f"{name} ({kind})" for by, name, kind in client.skipped_audio
-                       if (not author or author_matches(by, author)) and (not title or contains(name, title))]
-            if skipped:
-                client.warnings.append("Shelf matches outside the single-M4B filter · " + ", ".join(skipped[:3]))
+                searches = search_query.plans(corrected, title)
+    else:
+        library = []
+
+    def wanted(book):
+        return any(search_query.accepts(book, plan) for plan in searches)
+
+    books = [b for b in library if wanted(b)]
+    if not books:
+        skipped = [f"{name} ({kind})" for by, name, kind in client.skipped_audio if wanted(Book(name, by))]
+        if skipped:
+            client.warnings.append("Shelf matches outside the single-M4B filter · " + ", ".join(skipped[:3]))
+    terms = list(dict.fromkeys(plan[0] for plan in searches))
     if source in ("all", "golden", "soulseek"):
-        books.extend(extra_sources(client, author, title, source))
-    # Freeze earlier work groups before expanding Bay pagination. Later results cannot
-    # move an unseen title onto a page already passed.
+        for by, name in terms:
+            books.extend(b for b in extra_sources(client, by, name, source) if wanted(b))
+        books = merge(books)
+    # Keep earlier groups stable when expanding provider pagination.
     seen = set()
+    more = False
+    title = terms[0][1]
     for number in range(1, page + 1):
         if source in ("all", "both", "bay") and (number == 1 or more):
-            client.notify(f"Searching AudioBook Bay…  ·  {len(books)} matches so far")
-            extra, more = bay.search(client, author, title, number, show_all)
-            books = merge(books + extra)
+            more = False
+            for by, name in terms:
+                client.notify(f"Searching AudioBook Bay…  ·  {len(books)} matches so far")
+                extra, next_page = bay.search(client, by, name, number, show_all)
+                more |= next_page
+                books = merge(books + [b for b in extra if wanted(b)])
         hidden = sum(not b.visible(title) for b in books)
         groups = grouped([b for b in books if (show_all or b.visible(title)) and work_key(b) not in seen], title)
         current = groups[:PAGE_SIZE]

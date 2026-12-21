@@ -11,6 +11,7 @@ import fallback
 import preferences
 import network
 import soulseek
+import wishlist
 from finder import find, lookup, remember
 from net import Client, Problem
 
@@ -184,6 +185,11 @@ def main():
     commands = parser.add_subparsers(dest="command")
     prefs = preferences.settings()
     commands.add_parser("network", help="Check provider connectivity")
+    wishes = commands.add_parser("wishlist", help="List, add, remove or clear saved titles")
+    wishes.add_argument("action", choices=("list", "add", "remove", "clear"), nargs="?", default="list")
+    wishes.add_argument("value", nargs="?", help="Title to add or item ID to remove")
+    wishes.add_argument("--author", default="")
+    wishes.add_argument("--yes", action="store_true", help="Confirm clearing the entire wishlist")
     lookup = commands.add_parser("find", help="Search by author, title or both")
     lookup.add_argument("--author", default="")
     lookup.add_argument("--title", default="")
@@ -214,6 +220,16 @@ def main():
     if args.command == "network":
         for row in network.check():
             print(network.describe(row))
+    elif args.command == "wishlist":
+        if args.action == "clear" and not args.yes:
+            parser.error("Use wishlist clear --yes to clear all wishlist items.")
+        if bool(args.value) != (args.action in ("add", "remove")):
+            parser.error("Supply a title for add or an item ID for remove.")
+        rows = wishlist.edit(args.action, title=args.value, author=args.author, ident=args.value)
+        for row in rows:
+            print(row["id"], safe(row["title"]), safe(row["author"]), "✓" if row["owned"] else "")
+        if not rows:
+            print("Wishlist is empty.")
     elif args.command == "find":
         search(Client(), args)
     elif args.command == "soulseek":

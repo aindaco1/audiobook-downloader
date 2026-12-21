@@ -52,7 +52,8 @@ async def request(book, progress):
                 raise Stalled("Soulseek disconnected. Retry to resume.")
             message = json.loads(line)
             if "error" in message:
-                raise Stalled(message["error"])
+                error = Stalled if message.get("stalled", True) else Problem
+                raise error(message["error"])
             if message.get("complete") is True:
                 return
             if "total" in message:
@@ -94,6 +95,7 @@ async def serve(idle_seconds=4):
         async def handle(reader, writer):
             nonlocal last, login
             key = None
+            complete = False
 
             def send(data):
                 writer.write(json.dumps(data).encode() + b"\n")
@@ -126,22 +128,30 @@ async def serve(idle_seconds=4):
                     await asyncio.wait((transfer, closed), return_when=asyncio.FIRST_COMPLETED)
                     if transfer.done():
                         await transfer
+                        complete = True
                         send({"complete": True})
                 finally:
                     transfer.cancel()
                     closed.cancel()
                     await asyncio.gather(transfer, closed, return_exceptions=True)
             except Problem as exc:
-                send({"error": str(exc)})
-            except (ValueError, OSError, TimeoutError, TypeError):
+                send({"error": str(exc), "stalled": isinstance(exc, Stalled)})
+            except (ConnectionError, TimeoutError):
+                send({"error": "Soulseek connection interrupted.", "stalled": True})
+            except OSError:
+                send({"error": "Could not access the Soulseek transfer.", "stalled": False})
+            except (ValueError, TypeError):
                 pass
             finally:
                 active.discard(key)
+                if key and not active and not complete:
+                    # A retry must not inherit a failed login or a stale socket.
+                    server.close()
                 last = time.monotonic()
                 writer.close()
 
         server = await asyncio.start_unix_server(handle, path, limit=16384)
         stack.callback(path.unlink, missing_ok=True)
         async with server:
-            while active or time.monotonic() - last < idle_seconds:
+            while active or (server.is_serving() and time.monotonic() - last < idle_seconds):
                 await asyncio.sleep(.2)

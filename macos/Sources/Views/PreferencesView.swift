@@ -23,6 +23,8 @@ struct PreferencesView: View {
                 Section("Search and transfers") {
                     Toggle("Include collections and alternate editions by default", isOn: model.expanded)
                     Toggle("Try other sources when a download stalls", isOn: model.auto)
+                    Toggle("Retry stalled Soulseek downloads when the network changes", isOn: model.networkRetry)
+                        .disabled(!store.enabled)
                     Toggle("Search Soulseek", isOn: Binding(get: { store.enabled }, set: { value in
                         if value { confirm = true }
                         else { store.run("soulseek", "Disconnecting…", ["enable":false]) }

@@ -17,7 +17,7 @@ import sys
 
 from net import Problem, Stalled
 from progress import PeerWait, Transfer
-from select_books import Book, CATALOG, author_matches, clean_title, contains, matches, norm, without_sequence
+from select_books import Book, CATALOG, author_matches, clean_title, matches, norm, search_match, without_sequence
 
 SERVICE = "M4B Finder - Soulseek"
 APP_SERVICE = "Audiobook Downloader - Soulseek"
@@ -124,11 +124,13 @@ async def session(folder=None, *, setup=False, probe=False):
         raise Busy("Another Soulseek search or transfer is active.") from None
     except ImportError:
         raise Problem("Install the Finder requirements to enable Soulseek.") from None
-    except TimeoutError:
+    except (TimeoutError, ConnectionError):
         raise Stalled("Connection timed out.") from None
     except Exception as exc:
         if type(exc).__name__ == "AuthenticationError":
             raise Problem("The dedicated login was rejected.") from None
+        if type(exc).__name__ in ("ConnectionFailedError", "ConnectionReadError", "ConnectionWriteError"):
+            raise Stalled("Soulseek connection interrupted.") from None
         raise Problem(f"Session failed ({type(exc).__name__}).") from None
     finally:
         lock.close()
@@ -283,8 +285,8 @@ def parse(result, item, author, title):
             by = field.strip()
             break
     if len(fields) >= 2 and not by:
-        by = fields[-1] if title and contains(fields[0], title) else fields[0]
-    if author and not by and contains(path, author):
+        by = fields[-1] if title and search_match(fields[0], title) else fields[0]
+    if author and not by and search_match(path, author):
         by = author
     name = clean_title(stem, by)
     # A matching numeric title query takes precedence over a release year.

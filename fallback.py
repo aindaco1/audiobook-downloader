@@ -6,7 +6,7 @@ import audio
 import finder
 import library
 from net import Problem, Stalled
-from select_books import Book, author_matches, language, norm, rank, titles_for
+from select_books import Book, author_matches, language, norm, preferred_files, titles_for
 
 
 def titles(book):
@@ -53,10 +53,7 @@ def candidates(book, offers):
             if key not in seen:
                 seen.add(key)
                 options.append(route)
-    # Stable sort retains the usual quality and queue tie breakers.
-    return sorted(rank(options), key=lambda b: (
-        {"English": 0, "": 1, "Spanish": 2}[b.lang],
-        not b.named, not b.chapters, not b.direct))
+    return preferred_files(options)
 
 
 class Mismatch(Problem):
@@ -95,7 +92,7 @@ def alternatives(client, book, directory=None, progress=lambda line: None):
     try:
         for title in titles(book):
             client.peers.pop((author, title), None)
-            groups, _, _ = finder.find(client, author=author, title=title, source="all", show_all=True)
+            groups, _, _ = finder.find(client, author=author, title=title, source="all", show_all=True, literal=True)
             offers.extend(b for group in groups for b in group)
     finally:
         client.notify = previous

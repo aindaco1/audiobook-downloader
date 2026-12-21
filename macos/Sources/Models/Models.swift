@@ -4,11 +4,21 @@ struct Options: Codable, Equatable {
     var download, share: String
     var sharing, auto, artwork, names, repair, expanded, hide: Bool
     var concurrentDownloads: Int?
+    var retryOnNetworkChange: Bool?
+    var networkRetry: Bool {
+        get { retryOnNetworkChange ?? true }
+        set { retryOnNetworkChange = newValue }
+    }
     static let limits = 1...8
     var limit: Int {
         get { min(Self.limits.upperBound, max(Self.limits.lowerBound, concurrentDownloads ?? 3)) }
         set { concurrentDownloads = newValue }
     }
+}
+
+struct Wish: Decodable, Identifiable {
+    let id, title, author: String
+    let cached, owned: Bool
 }
 
 struct Edition: Codable, Identifiable {
@@ -65,7 +75,9 @@ struct Batch: Decodable {
 
 struct Event: Decodable {
     var settings: Options?
-    var enabled, shortlist: Bool?
+    var enabled: Bool?
+    var wishes: [Wish]?
+    var recommendedID: Int?
     var books: [Edition]?
     var ticket: String?
     var hidden: Int?
@@ -77,6 +89,7 @@ struct Event: Decodable {
     var peerIdle: Int?
     var facts: [String: String]?
     var provider: String?
+    var networkStall: Bool?
 }
 
 struct Download: Codable, Identifiable {
@@ -95,6 +108,7 @@ struct Download: Codable, Identifiable {
     var facts: [String: String]?
     var provider: String?
     var sourceLabel: String { transferLabel(provider ?? edition.source) }
+    var networkStall: Bool?
 }
 
 /// Legacy queue reports store the retry and provider check in the same line.

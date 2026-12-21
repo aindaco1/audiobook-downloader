@@ -27,6 +27,28 @@ def contains(text, query):
     return f" {norm(query)} " in f" {norm(text)} "
 
 
+def search_match(text, query):
+    """Loose discovery only. Never use a partial match to identify a recording."""
+    words, terms = norm(text).split(), norm(query).split()
+    if not terms:
+        return False
+    compact = "".join(terms)
+    # Match initials, apostrophes and missing or extra spaces across a word boundary.
+    if len(compact) >= 3 and compact == "".join(w for w in words if w not in ("and", "the", "of", "y", "de")):
+        return True
+    for i, word in enumerate(words):
+        if word == compact or (len(compact) >= 3 and "".join(words[i:]).startswith(compact)):
+            return True
+    # Missing words and surname-first input are common. Each term must have
+    # its own word, and short terms like "It" must match a whole word.
+    for term in sorted(terms, key=len, reverse=True):
+        match = next((w for w in words if w == term or len(term) >= 3 and w.startswith(term)), None)
+        if match is None:
+            return False
+        words.remove(match)
+    return True
+
+
 def author_matches(byline, query):
     if contains(byline, query):
         return True
@@ -226,9 +248,9 @@ def work_title(book):
 
 
 def matches(book, author, title):
-    if author and not author_matches(book.author, author):
+    if author and not (author_matches(book.author, author) or search_match(book.author, author)):
         return False
-    return not title or any(contains(book.title, t) for t in titles_for(title, author))
+    return not title or any(search_match(book.title, t) for t in titles_for(title, author))
 
 
 def merge(books):
@@ -294,3 +316,10 @@ def rank(books):
         best = winners.get((q, b.codec, b.channels), 0)
         return (q, not best or not b.kbps or b.kbps == best, route(b))
     return sorted(books, key=preferred, reverse=True)
+
+
+def preferred_files(books):
+    """Use the same single-file preferences for fallback and wishlist choices."""
+    return sorted(rank(books), key=lambda b: (
+        {"English": 0, "": 1, "Spanish": 2}[b.lang],
+        not b.named, not b.chapters, not b.direct))

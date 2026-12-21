@@ -69,6 +69,37 @@ class Join(unittest.TestCase):
             self.assertEqual(again[field], result[field])
         self.client.request.assert_not_called()
 
+    def test_generic_golden_recovery_restores_exact_pcm_and_keeps_sources(self):
+        clean = [self.root / f"{i}.mp3" for i in (1, 2)]
+        for path, data in zip(clean, self.mp3):
+            path.write_bytes(data)
+        original = self.root / "original.pcm"
+        expected = join.decode(clean, original, str)[:3]
+        first, second = self.mp3
+        # Duplicate bytes across a frame, then append only the next frame's
+        # header to the other track before its ID3v1 tag.
+        header = second[join.MP3(clean[1]).info.frame_offset:][:12]
+        damaged = [first[:4901] + first[2300:4901] + first[4901:],
+                   second + header + b"TAG" + bytes(125)]
+        for path, data in zip(clean, damaged):
+            path.write_bytes(data)
+        with self.assertRaises(Problem):
+            join.decode(clean, self.root / "strict.pcm", str)
+        actual = self.root / "actual.pcm"
+        events = []
+        self.assertEqual(join.decode(clean, actual, events.append, golden_source=True)[:3], expected)
+        self.assertEqual(actual.read_bytes(), original.read_bytes())
+        self.assertEqual([path.read_bytes() for path in clean], damaged)
+        self.assertEqual(sum("Repairing track" in str(event) for event in events), 2)
+
+    def test_unknown_corruption_is_not_cut(self):
+        data = self.mp3[0]
+        path = self.root / "one.mp3"
+        for damaged in (data[:4100] + b"not a frame" + data[4160:],
+                        data[:-70] + b"TAG" + bytes(125), data + b"partial header"):
+            path.write_bytes(damaged)
+            self.assertIsNone(join.mp3_repair.scan(path, join.MP3(path).info)[1])
+
     def test_no_output_on_bad_recovery(self):
         rule = {"shelf": ID, "damaged": [2], "pcm_sha256": "wrong hash"}
         with patch("join_audio.rules", return_value={join.fingerprint([]):rule}), \

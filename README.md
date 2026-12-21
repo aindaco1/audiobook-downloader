@@ -24,6 +24,22 @@ Direct transfers reuse completed tracks and resume partial files when the server
 
 Search covers I Am Going To Read, AudioBook Bay, Golden Audiobooks and optional Soulseek. Direct links can expire. A BitTorrent peer check runs before starting a transfer. If no peers respond, the app can look for another single-file edition before offering to try anyway. On a stall, fallback checks the author, title, language and chapter timing before accepting another source. A missing match leaves the original transfer eligible for retry.
 
+### Search and wishlist
+
+Enter a few words or a surname. Search ignores case and accents and tolerates punctuation, spacing changes, word prefixes and omitted words. Try `crime punishment` or `hemingway`. Use **Add author filter** to narrow title results. A provider can only return books that its own search finds.
+
+| Search | What it does |
+| --- | --- |
+| `(crime OR mystery) AND punishment` | Looks for either word along with punishment |
+| `hemingway NOT mollie` | Excludes Mollie from author matches |
+| `"old man" AND sea` | Requires the phrase “old man” and the word sea |
+
+NOT applies first, then AND, then OR. Parentheses change that order. Quote titles that contain operator words. Each alternative needs a positive term. To limit provider traffic, one search can contain up to six alternatives.
+
+**Wishlist** starts with your saved shortlist. Add a title and optional author or bookmark a search result. **Find editions** opens a fresh search. The clock button shows previously saved listings. **Find & queue** uses the first page of results to select an unambiguous, exact, individual M4B in English or Spanish. It favors chapters and direct links. If the match is uncertain or requires a join, review the results and choose the edition yourself. Adding a wish alone never starts a transfer. Removing one or confirming **Clear wishlist** leaves your library and queue untouched.
+
+After a network switch or reconnect, the Mac app retries stalled Soulseek jobs once the new route has settled. It reuses the same transfer and partial file. Paused jobs, removed jobs, completed books, sign-in rejections and file errors stay out of automatic retries. Turn this off in **Settings → Search and transfers**. Keep the app open to observe network changes.
+
 Repairs preserve audio packets, keep a backup in **M4B Originals** and verify changes before replacement. Chapter titles require a known recording or an edition match with aligned times. The app can check Audnexus, Audible metadata and Open Library for suitable artwork. Missing or uncertain data may remain unchanged. Optional local Whisper speech checks are available in the Python edition with a separately installed model.
 
 ### Reading results and repairing books
@@ -37,7 +53,9 @@ Search notices appear above the results. Select the info button for more details
 | Golden Audiobooks | Combined source size, estimated listening time and joined M4B size, bitrate, channels and sample rate when available |
 | Soulseek | Reported duration, bitrate mode, sample rate, bit depth and average peer upload speed |
 
-Golden Audiobooks checks up to 16 KiB at the start of each MP3 under a short time budget. The app caches header information for a day. It displays totals only for a complete set of tracks. The joined estimate assumes 128 kb/s AAC and includes an allowance for the sample table. Artwork and encoder output vary. For the matching Chapterhouse Dune recording, the joiner removes a repeated block and an incomplete final frame on temporary copies. The exact track fingerprint gates both the repair and the 50-marker chapter map. All tracks still have to decode cleanly.
+Golden Audiobooks checks up to 16 KiB at the start of each MP3 under a short time budget. The app caches header information for a day. It displays totals only for a complete set of tracks. The joined estimate assumes 128 kb/s AAC and includes an allowance for the sample table. Artwork and encoder output vary.
+
+If a Golden track fails to decode, the joiner checks for an exact repeated byte block interrupting an MP3 frame or a tiny incomplete final header before an ID3v1 tag. It repairs only temporary copies, checks every frame boundary and repeats strict decoding. Uncertain damage stops the join with the originals intact. The reviewed Chapterhouse Dune edits and 50-marker chapter map still require the exact recording.
 
 The Network tab checks the enabled Soulseek login and requests a server reply without sharing or issuing a search. It leaves an existing session alone. A stall after sign-in can indicate a network restriction or service disruption. Try Refresh on another connection.
 
@@ -69,6 +87,10 @@ python3.11 -m venv .venv
 ./m4b network
 ./m4b find --author "Jane Austen"
 ./m4b find --title "Persuasion"
+./m4b find --title '(crime OR mystery) AND punishment' --author 'Dostoevsky'
+./m4b wishlist add "Persuasion" --author "Jane Austen"
+./m4b wishlist
+./m4b wishlist remove ITEM_ID
 ./m4b get RESULT_ID
 ./m4b check "/path/to/Book.m4b"
 ./m4b repair --dry-run "/path/to/Book.m4b"
@@ -79,12 +101,15 @@ python3.11 -m venv .venv
 | T / A | Title or author | A toggles all editions |
 | N | Network status | Next page |
 | D | Batch downloads | |
-| S | Local shortlist, if available | Local shortlist |
+| S | Wishlist | Wishlist |
+| + | | Add current result to wishlist |
 | K | Toggle Soulseek | |
 | C / R | Inspect or repair | R retries the search |
 | P / L | | Peer check or copy link |
 | Enter | Choose | Save, join, resume or inspect |
 | Esc / Q | Quit | Back |
+
+In the wishlist, press **+** to add, **−** to remove, **C** to clear with confirmation or **Enter** to find editions. The terminal and Mac app share the same list.
 
 `./m4b get --output DIR` writes directly to DIR. Run `./m4b get --help` for overrides. The Mac app and terminal share preferences. Restart the terminal menu after changing settings.
 

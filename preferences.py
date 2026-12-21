@@ -17,7 +17,7 @@ def read(path, default):
 
 def settings():
     defaults = dict(download=str(DEFAULT), share=str(DEFAULT), sharing=True, auto=True,
-                    artwork=True, names=True, repair=True, expanded=False, hide=True)
+                    artwork=True, names=True, repair=True, expanded=False, hide=True, retryOnNetworkChange=True)
     path = HOME / "settings.json"
     data = read(path, {})
     if not isinstance(data, dict):

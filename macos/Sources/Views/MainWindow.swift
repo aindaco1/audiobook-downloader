@@ -21,6 +21,7 @@ struct MainWindow: View {
             }.padding(.bottom, 18)
             Picker("View", selection: $store.tab) {
                 Label("Search", systemImage: "magnifyingglass").tag(Store.Tab.search)
+                Label("Wishlist", systemImage: "bookmark").tag(Store.Tab.wishlist)
                 Label("Downloads", systemImage: "arrow.down.circle").tag(Store.Tab.downloads)
                 Label("Network", systemImage: "network").tag(Store.Tab.network)
             }.labelsHidden().pickerStyle(.segmented)
@@ -62,6 +63,7 @@ struct MainWindow: View {
                     }
                     switch store.tab {
                     case .search: search
+                    case .wishlist: WishlistView(store: store)
                     case .downloads: downloads
                     case .network: network
                     }
@@ -84,6 +86,7 @@ struct MainWindow: View {
             }
         }
         .onChange(of: store.tab) { _, tab in
+            if tab == .wishlist && !store.foregroundBusy { store.wishlist() }
             if tab == .network && store.checked == nil && !store.foregroundBusy { store.checkNetwork() }
             if tab == .search { focused = true }
         }
@@ -123,10 +126,24 @@ struct MainWindow: View {
                 Button("Search") { store.search() }.buttonStyle(.borderedProminent)
                     .disabled(store.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.controlSize(.large)
+            .onChange(of: store.field) { _, field in
+                if field == "author" { store.authorFilter = ""; store.showAuthorFilter = false }
+            }
+            if store.field == "title" && store.showAuthorFilter {
+                HStack {
+                    Text("Author").foregroundStyle(.secondary)
+                    TextField("Optional author", text: $store.authorFilter).onSubmit { store.search() }
+                    Button("Clear filter") { store.authorFilter = ""; store.showAuthorFilter = false }
+                }
+            }
+            Text("Try (crime OR mystery) AND punishment NOT collection. Use quotes for exact phrases.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Toggle("Include collections and other editions", isOn: $store.expanded)
                 Spacer()
-                if store.shortlist { Button("Saved shortlist") { store.run("saved", "Reading shortlist…") } }
+                if store.field == "title" && !store.showAuthorFilter {
+                    Button("Add author filter") { store.showAuthorFilter = true }
+                }
             }
             if store.results == nil {
                 Divider()
@@ -156,7 +173,9 @@ struct MainWindow: View {
                             BookFacts(facts: book.facts, fallback: book.detail, listing: true)
                         }
                         Spacer()
-                        if store.existing(book) != nil || store.batchItems.contains(where: { $0.title == book.title && $0.stage != "completed" && store.batch?.live == true }) {
+                        Button { store.wishlist("add", book: book) } label: { Image(systemName: "bookmark") }
+                            .buttonStyle(.plain).help("Save to wishlist").accessibilityLabel("Save " + book.title + " to wishlist")
+                        if store.existing(book) != nil || store.inBatch(book.title) {
                             Button("View download") { store.tab = .downloads }
                         } else {
                             Button(book.action) { store.choose(book) }

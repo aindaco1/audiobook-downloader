@@ -18,7 +18,8 @@ import peer
 import preferences
 import soulseek
 import book_actions
-from net import Client, Problem
+import wishlist
+from net import Client, Problem, Stalled
 from select_books import Book
 
 
@@ -107,7 +108,10 @@ def run(request):
         soulseek.credentials(migrate=request["login"])
         return dict(message="App login verified")
     if action == "settings":
-        return dict(settings=prefs, enabled=soulseek.ENABLED.is_file(), shortlist=bool(book_actions.shortlist()))
+        return dict(settings=prefs, enabled=soulseek.ENABLED.is_file())
+    if action == "wishlist":
+        return dict(wishes=wishlist.edit(request.get("command", "list"), title=request.get("title", ""),
+                                         author=request.get("author", ""), ident=request.get("wish", "")))
     if action == "soulseek":
         message = soulseek.configure("on" if request["enable"] else "off")
         return dict(message=message, enabled=soulseek.ENABLED.is_file())
@@ -129,12 +133,23 @@ def run(request):
         hidden, more = 0, False
         if action == "saved":
             books = book_actions.shortlist()
+            if request.get("wish"):
+                books = [b for b in books if wishlist.edition_entry(b)["id"] == request["wish"]]
         else:
             field = "author" if request["field"] == "author" else "title"
-            groups, hidden, more = finder.find(client, **{field: request["query"]},
-                page=request["page"], show_all=request["expanded"], source="all")
+            terms = {field: request["query"]}
+            if field == "title" and request.get("author"):
+                terms["author"] = request["author"]
+            groups, hidden, more = finder.find(client, **terms,
+                page=request["page"], show_all=request["expanded"] or request.get("queue", False),
+                source="all", literal=request.get("literal", False))
             books = [b for group in groups for b in group]
         rows = [offer(b, i) for i, b in enumerate(books)]
+        choice = None
+        if action == "find" and request.get("queue") and field == "title":
+            choice = wishlist.recommend(books, rows, request["query"], request.get("author", ""))
+            if choice is None:
+                client.warnings.insert(0, "Nothing queued. No unique, exact single-M4B match. Review the editions or refine your search.")
         ticket = os.urandom(12).hex()
         for stale in client.cache.glob("window*.json"):
             try:
@@ -144,7 +159,7 @@ def run(request):
                 pass
         client.store(client.cache / f"window-{ticket}.json", dict(ticket=ticket, books=[
             asdict(replace(b, direct="") if b.shelf else b) for b in books]))
-        return dict(books=rows, hidden=hidden, more=more, ticket=ticket,
+        return dict(books=rows, hidden=hidden, more=more, ticket=ticket, recommendedID=choice,
                     warnings=list(dict.fromkeys(client.warnings)))
     ticket = request.get("ticket", "")
     if not re.fullmatch("[a-f0-9]{24}", ticket):
@@ -183,8 +198,13 @@ def run(request):
             if not result:
                 return dict(prompt=" · ".join(state.lines()) +
                             (" No suitable alternative found." if prefs["auto"] else ""))
-    path, info = result or fallback.download(client, b, progress=transfer_progress,
-                            auto=prefs["auto"] and not force, artwork=prefs["artwork"])
+    try:
+        path, info = result or fallback.download(client, b, progress=transfer_progress,
+                                auto=prefs["auto"] and not force, artwork=prefs["artwork"])
+    except Stalled as exc:
+        if b.soul:
+            return dict(error=str(exc), provider="Soulseek", networkStall=True)
+        raise
     provider = provider_name(client.transfer_book or b)
     if not b.parts and prefs["repair"]:
         if job:
