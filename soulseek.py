@@ -1,7 +1,8 @@
 """Short, outbound-only Soulseek sessions for M4B searches and transfers."""
 import asyncio
 import preferences
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from dataclasses import asdict
 import fcntl
 import hashlib
 import json
@@ -12,35 +13,58 @@ import shutil
 import time
 from urllib.parse import quote
 import secrets
+import sys
 
 from net import Problem, Stalled
 from progress import Transfer
 from select_books import Book, CATALOG, author_matches, clean_title, contains, matches, norm
 
 SERVICE = "M4B Finder - Soulseek"
+APP_SERVICE = "Audiobook Downloader - Soulseek"
 ENABLED = preferences.HOME / "soulseek.on"
 
 
-def credentials(create=False):
-    """One dedicated identity per macOS user. Never pass credentials through argv."""
+def credentials(create=False, *, migrate=None):
+    """The signed helper owns its item. The terminal keeps its original login."""
+    app = getattr(sys, "frozen", False)
+    service = APP_SERVICE if app else SERVICE
     try:
         from keyring.backends.macOS import Keyring
+        if app:
+            # This process handles one request. A locked or inaccessible item must
+            # never block the other providers behind a macOS password dialog.
+            import ctypes
+            security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+            if security.SecKeychainSetUserInteractionAllowed(False):
+                raise Problem("Could not open Keychain without interaction.")
         vault = Keyring()
-        saved = vault.get_password(SERVICE, "Finder")
-        if saved is None and create:
-            data = dict(username="reader" + secrets.token_hex(7), password=secrets.token_hex(12))
-            vault.set_password(SERVICE, "Finder", json.dumps(data))
-            saved = vault.get_password(SERVICE, "Finder")
+        saved = vault.get_password(service, "Finder")
+        if migrate is not None:
+            if (not app or not ENABLED.is_file() or
+                    not re.fullmatch(r"reader[0-9a-f]{14}", migrate.get("username", "")) or
+                    not re.fullmatch(r"[0-9a-f]{24}", migrate.get("password", ""))):
+                raise Problem("Invalid migration request.")
+            if saved and json.loads(saved) != migrate:
+                raise Problem("Existing app login kept.")
+        if saved is None and (create or migrate is not None):
+            data = migrate or dict(username="reader" + secrets.token_hex(7), password=secrets.token_hex(12))
+            vault.set_password(service, "Finder", json.dumps(data))
+            saved = vault.get_password(service, "Finder")
             if not saved or json.loads(saved) != data:
                 raise Problem("Could not verify the new Keychain entry.")
         if not saved:
-            raise Problem("Enable Soulseek in Finder first.")
+            raise Problem("Turn Soulseek off and on in Settings to set up the app login." if app
+                          else "Run ./m4b soulseek on to set up the terminal login.")
         data = json.loads(saved)
         return dict(username=data["username"], password=data["password"])
     except Problem:
         raise
     except Exception:
-        raise Problem("Soulseek requires the macOS Keychain and the keyring package.") from None
+        raise Problem("Soulseek login unavailable. Check that the login keychain is unlocked.") from None
+
+
+class Busy(Problem):
+    pass
 
 
 def make_client(folder, identity):
@@ -78,13 +102,14 @@ async def session(folder=None, *, setup=False):
                 await asyncio.to_thread(index_audio, client, Path(prefs["share"]))
             async with asyncio.timeout(12):
                 await client.login()
-            yield client
+            async with share_searches(client, enabled=not setup):
+                yield client
         finally:
             await asyncio.wait_for(client.stop(), 5)
     except Problem:
         raise
     except BlockingIOError:
-        raise Problem("Another Soulseek search or transfer is active.") from None
+        raise Busy("Another Soulseek search or transfer is active.") from None
     except ImportError:
         raise Problem("Install the Finder requirements to enable Soulseek.") from None
     except TimeoutError:
@@ -240,26 +265,95 @@ def parse(result, item, author, title):
         return book
 
 
-async def collect(author, title, seconds=9):
+async def search(client, author, title, seconds=9):
     query = " ".join(x for x in norm(f"{author} {title}").split() if len(x) > 1)
     if not query:
         raise Problem("Enter a longer search.")
+    requests = [await client.searches.search(query + " m4b")]
+    if norm(author) and title:
+        # A second, less restrictive query catches series prefixes and
+        # missing initials. parse() still checks both title and author.
+        words = [w for w in norm(title).split() if len(w) > 2 and w not in ("the", "del")]
+        if words:
+            requests.append(await client.searches.search(" ".join(words + [norm(author).split()[-1]])))
+    await asyncio.sleep(seconds)
+    results = {}
+    for peer in (p for req in requests for p in req.results):
+        for item in peer.shared_items:
+            book = parse(peer, item, author, title)
+            if book:
+                results[book.release] = book
+    return list(results.values())
+
+
+@asynccontextmanager
+async def share_searches(client, *, enabled=True):
+    """Reuse a logged-in peer connection for a concurrent local search only."""
+    path = ENABLED.with_suffix(".sock")
+    if not enabled or path.parent.stat().st_mode & 0o077:
+        yield
+        return
+
+    async def handle(reader, writer):
+        try:
+            async with asyncio.timeout(15):
+                request = json.loads(await reader.readline())
+                if not (isinstance(request, list) and len(request) == 2
+                        and all(isinstance(q, str) and len(q) <= 512 for q in request)):
+                    return
+                books = await search(client, *request)
+                writer.write(json.dumps([asdict(b) for b in books]).encode() + b"\n")
+                await writer.drain()
+        except (ValueError, OSError, Problem, TimeoutError):
+            pass
+        finally:
+            writer.close()
+
+    # Only the process holding the account lock can create or clean up the socket.
+    try:
+        if path.is_socket():
+            path.unlink()
+        server = await asyncio.start_unix_server(handle, path, limit=8192)
+    except OSError:
+        yield  # A long or read-only home path must not interrupt a transfer.
+        return
+    try:
+        async with server:
+            yield
+    finally:
+        with suppress(OSError):
+            path.unlink()
+
+
+async def collect(author, title, seconds=9):
+    try:
+        async with session() as client:
+            return await search(client, author, title, seconds)
+    except Busy:
+        pass
+    # A download may still be connecting or indexing the sharing folder.
+    path = ENABLED.with_suffix(".sock")
+    if not path.parent.stat().st_mode & 0o077:
+        for _ in range(20):
+            try:
+                reader, writer = await asyncio.open_unix_connection(path, limit=8_000_000)
+            except (ConnectionRefusedError, FileNotFoundError):
+                await asyncio.sleep(.15)
+                continue
+            try:
+                writer.write(json.dumps([author, title]).encode() + b"\n")
+                await writer.drain()
+                reply = await asyncio.wait_for(reader.readline(), 16)
+                if reply:
+                    return [Book(**row) for row in json.loads(reply)]
+            except (ValueError, OSError, TypeError):
+                pass
+            finally:
+                writer.close()
+            break
+    # The download may have finished before the search returned.
     async with session() as client:
-        requests = [await client.searches.search(query + " m4b")]
-        if norm(author) and title:
-            # A second, less restrictive query catches series prefixes and
-            # missing initials. parse() still checks both title and author.
-            words = [w for w in norm(title).split() if len(w) > 2 and w not in ("the", "del")]
-            if words:
-                requests.append(await client.searches.search(" ".join(words + [norm(author).split()[-1]])))
-        await asyncio.sleep(seconds)
-        results = {}
-        for peer in (p for req in requests for p in req.results):
-            for item in peer.shared_items:
-                book = parse(peer, item, author, title)
-                if book:
-                    results[book.release] = book
-        return list(results.values())
+        return await search(client, author, title, seconds)
 
 
 def completed(root):

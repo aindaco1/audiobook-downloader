@@ -13,7 +13,7 @@ struct DownloaderApp: App {
                     updater.checkOnLaunch()
                 }
                 .onChange(of: store.busy) { _, busy in updater.busy = busy }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in store.stop() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in store.stopAll() }
                 .interactiveDismissDisabled(store.busy)
         }
         .defaultSize(width: 882, height: 720)

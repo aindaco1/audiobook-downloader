@@ -16,14 +16,32 @@ import AppKit
     @Published var checked: Date?
     @Published var batch: Batch?
     @Published var info: Event?
-    @Published var progress: String?
-    @Published var fraction: Double?
-    @Published var confirm: Edition?
-    @Published var warning = ""
     @Published var failure: String?
-    private var process: Process?
-    private var stopped = false
-    var busy: Bool { progress != nil }
+
+    struct Confirmation {
+        let edition: Edition
+        let ticket: String
+        let message: String
+    }
+    @Published var confirm: Confirmation?
+
+    enum Operation: CaseIterable { case transfer, foreground }
+    struct Activity {
+        let title: String
+        var message: String
+        var fraction: Double?
+        var stopping = false
+    }
+    @Published private(set) var activities = [Operation: Activity]()
+    private var processes = [Operation: Process]()
+    var busy: Bool { !activities.isEmpty }
+    var foregroundBusy: Bool { activities[.foreground] != nil }
+    var transferring: Bool { activities[.transfer] != nil }
+    typealias Start = ([String: Any], @escaping @MainActor (Event) -> Void) throws -> Process
+    private let start: Start
+
+    init(start: @escaping Start = Engine.start) { self.start = start }
+
     var folder: URL? { options.map { URL(fileURLWithPath: $0.download, isDirectory: true) } }
 
     func save(_ new: Options) {
@@ -37,26 +55,32 @@ import AppKit
         } catch { failure = error.localizedDescription }
     }
 
-    func run(_ action: String, _ label: String, _ args: [String: Any] = [:], edition: Edition? = nil) {
-        guard !busy else { return }
+    func run(_ action: String, _ label: String, _ args: [String: Any] = [:], edition: Edition? = nil,
+             ticket: String? = nil) {
+        let op: Operation = ["get", "probe"].contains(action) ? .transfer : .foreground
+        guard activities[op] == nil else { return }
         var payload = args
         payload["action"] = action
-        if let edition { payload["id"] = edition.id; payload["ticket"] = results?.ticket }
-        stopped = false
-        progress = label
+        let selection = ticket ?? results?.ticket
+        if let edition { payload["id"] = edition.id; payload["ticket"] = selection }
+        activities[op] = Activity(title: edition?.title ?? label, message: label)
         failure = nil
+        if action == "find" || action == "saved" { info = nil }
         do {
-            process = try Engine.start(payload) { [weak self] event in
-                guard let self else { return }
+            processes[op] = try start(payload) { [weak self] event in
+                guard let self, let task = self.activities[op] else { return }
                 if let text = event.progress {
-                    if !self.stopped { self.progress = text; self.fraction = event.fraction }
+                    guard !task.stopping else { return }
+                    self.activities[op] = Activity(title: task.title, message: text, fraction: event.fraction)
                     return
                 }
-                self.process = nil
-                self.progress = nil
-                self.fraction = nil
-                if self.stopped { self.info = Event(message: "Stopped"); return }
-                if let error = event.error { self.failure = error; return }
+                self.processes[op] = nil
+                self.activities[op] = nil
+                if task.stopping { return }
+                if let error = event.error {
+                    self.failure = op == .transfer ? "\(task.title) · \(error)" : error
+                    return
+                }
                 if let options = event.settings { self.options = options; self.expanded = options.expanded }
                 if let saved = event.shortlist { self.shortlist = saved }
                 if let enabled = event.enabled { self.enabled = enabled }
@@ -64,9 +88,10 @@ import AppKit
                 if event.books != nil {
                     self.results = event
                     self.page = args["page"] as? Int ?? 1
-                    self.info = nil
                 }
-                if let prompt = event.prompt { self.ask(edition, prompt) }
+                if let prompt = event.prompt, let edition, let selection {
+                    self.confirm = Confirmation(edition: edition, ticket: selection, message: prompt)
+                }
                 if let link = event.link {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(link, forType: .string)
@@ -74,15 +99,15 @@ import AppKit
                 if event.message != nil { self.info = event }
             }
         } catch {
-            progress = nil
+            activities[op] = nil
             failure = error.localizedDescription
         }
     }
 
-    func stop() {
-        guard let process, process.isRunning else { return }
-        stopped = true
-        progress = "Stopping…"
+    func stop(_ op: Operation) {
+        guard let process = processes[op], process.isRunning else { return }
+        activities[op]?.stopping = true
+        activities[op]?.message = "Stopping…"
         process.interrupt()
         Task {
             try? await Task.sleep(for: .seconds(5))
@@ -90,18 +115,25 @@ import AppKit
         }
     }
 
+    func stopAll() { Operation.allCases.forEach(stop) }
+
     func search(_ next: Int = 1) {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
         run("find", "Searching…", ["query":term, "page":next, "field":field, "expanded":expanded])
     }
 
-    func ask(_ book: Edition?, _ message: String) { warning = message; confirm = book }
+    func accept(_ request: Confirmation) {
+        run("get", request.edition.title, ["force":true], edition: request.edition, ticket: request.ticket)
+    }
 
     func choose(_ book: Edition) {
         switch book.route {
         case "Join":
-            ask(book, book.detail + "\n\nJoining re-encodes the audio once. Original tracks are kept in M4B Originals.")
+            if let ticket = results?.ticket {
+                confirm = Confirmation(edition: book, ticket: ticket,
+                    message: book.detail + "\n\nJoining re-encodes the audio once. Original tracks are kept in M4B Originals.")
+            }
         case "Link": run("copy", "Getting link…", edition: book)
         case "Active": tab = .downloads
         default: run("get", book.title, edition: book)

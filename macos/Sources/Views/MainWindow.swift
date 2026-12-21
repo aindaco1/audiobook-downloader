@@ -29,14 +29,25 @@ struct MainWindow: View {
                 Label("Downloads", systemImage: "arrow.down.circle").tag(Store.Tab.downloads)
                 Label("Network", systemImage: "network").tag(Store.Tab.network)
             }.labelsHidden().pickerStyle(.segmented)
-            if let message = store.progress {
-                HStack {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text(message).lineLimit(2).monospacedDigit().font(.callout)
-                        ProgressView(value: store.fraction).progressViewStyle(.linear)
-                    }
-                    if store.options != nil { Button("Stop") { store.stop() }.keyboardShortcut(.cancelAction) }
-                }.padding(.top, 18)
+            ForEach(Store.Operation.allCases, id: \.self) { op in
+                if let task = store.activities[op] {
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if op == .transfer {
+                                Text(task.title).font(.headline).lineLimit(1)
+                            }
+                            if op == .foreground || task.message != task.title {
+                                Text(task.message).lineLimit(2).monospacedDigit().font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                            ProgressView(value: task.fraction).progressViewStyle(.linear)
+                        }
+                        if store.options != nil {
+                            Button(op == .transfer ? "Stop transfer" : "Cancel") { store.stop(op) }
+                                .disabled(task.stopping).help("Stop " + task.title)
+                        }
+                    }.padding(.top, 14)
+                }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -72,22 +83,22 @@ struct MainWindow: View {
             SettingsLink { Image(systemName: "gearshape") }.help("Settings")
         }
         .onChange(of: store.tab) { _, tab in
-            if tab == .network && store.checked == nil && !store.busy { store.checkNetwork() }
+            if tab == .network && store.checked == nil && !store.foregroundBusy { store.checkNetwork() }
             if tab == .search { focused = true }
         }
-        .onChange(of: store.busy) { _, busy in
+        .onChange(of: store.foregroundBusy) { _, busy in
             if !busy && store.tab == .search { focused = true }
         }
         .alert("Could not finish", isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
             Button("OK") { store.failure = nil }
         } message: { Text(store.failure ?? "") }
-        .alert(store.confirm?.title ?? "Download", isPresented: Binding(get: { store.confirm != nil },
-            set: { if !$0 { store.confirm = nil } }), presenting: store.confirm) { book in
-            Button(book.route == "Join" ? "Join and verify" : "Try anyway") {
-                store.run("get", book.title, ["force":true], edition: book)
+        .alert(store.confirm?.edition.title ?? "Download", isPresented: Binding(get: { store.confirm != nil },
+            set: { if !$0 { store.confirm = nil } }), presenting: store.confirm) { request in
+            Button(request.edition.route == "Join" ? "Join and verify" : "Try anyway") {
+                store.accept(request)
             }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in Text(store.warning) }
+        } message: { request in Text(request.message) }
         .sheet(isPresented: $showChapters) {
             VStack(alignment: .leading) {
                 Text("Chapters").font(.title2)
@@ -136,7 +147,7 @@ struct MainWindow: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
-        }.disabled(store.busy)
+        }.disabled(store.foregroundBusy)
         if let result = store.results, let books = result.books {
             SectionCard(title: books.isEmpty ? "No matching editions" : "Editions", systemImage: "list.bullet") {
                 notes(result.warnings)
@@ -155,14 +166,16 @@ struct MainWindow: View {
                         }
                         Spacer()
                         Button(book.action) { store.choose(book) }
+                            .disabled(store.transferring && !["Active", "Link"].contains(book.route))
                         Menu {
                             Button("Copy link") { store.run("copy", "Getting link…", edition: book) }
                             if ["P2P", "Resume"].contains(book.route) {
                                 Button("Check peers") { store.run("probe", "Checking peers…", edition: book) }
+                                    .disabled(store.transferring)
                             }
                         } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
                             .accessibilityLabel("More actions for \(book.title)")
-                    }.disabled(store.busy)
+                    }.disabled(store.foregroundBusy)
                 }
                 if store.page > 1 || result.more == true {
                     HStack {
@@ -171,7 +184,7 @@ struct MainWindow: View {
                         Text("Page \(store.page)").foregroundStyle(.secondary)
                         Spacer()
                         Button("Next") { store.search(store.page + 1) }.disabled(result.more != true)
-                    }.disabled(store.busy)
+                    }.disabled(store.foregroundBusy)
                 }
             }
         }
@@ -214,7 +227,7 @@ struct MainWindow: View {
                 Text(store.checked.map { "Checked at " + $0.formatted(date: .omitted, time: .standard) } ?? "Check connections from this Mac.")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Refresh") { store.checkNetwork() }.disabled(store.busy)
+                Button("Refresh") { store.checkNetwork() }.disabled(store.foregroundBusy)
             }
             ForEach(store.endpoints) { row in
                 Divider()

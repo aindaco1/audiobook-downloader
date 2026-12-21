@@ -2,6 +2,7 @@
 from dataclasses import asdict, replace
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -79,6 +80,10 @@ def run(request):
         asyncio.run(local())
         audio.require_probe()
         return dict(message="Ready", torrent=peer.library().version, imaging=Image.__version__)
+    if action == "migrate-login":
+        # Local upgrade over an anonymous stdin pipe only. No credential output.
+        soulseek.credentials(migrate=request["login"])
+        return dict(message="App login verified")
     if action == "settings":
         return dict(settings=prefs, enabled=soulseek.ENABLED.is_file(), shortlist=bool(book_actions.shortlist()))
     if action == "soulseek":
@@ -94,9 +99,8 @@ def run(request):
         if action == "repair":
             status = "Repaired and verified" if book_actions.fix(path, progress)["status"] == "verified" else "Unchanged"
         return report(path, status=status)
-    # Snapshot one page per app window so a refreshed listing cannot change the
-    # selection underneath the user. Strip temporary shelf URLs before caching.
-    page = client.cache / "window.json"
+    # Each page keeps its own short-lived selection. A peer prompt for an
+    # earlier book can outlive a search, including one with the same row index.
     if action in ("find", "saved"):
         hidden, more = 0, False
         if action == "saved":
@@ -108,10 +112,20 @@ def run(request):
             books = [b for group in groups for b in group]
         rows = [offer(b, i) for i, b in enumerate(books)]
         ticket = os.urandom(12).hex()
-        client.store(page, dict(ticket=ticket, books=[
+        for stale in client.cache.glob("window*.json"):
+            try:
+                if time.time() - stale.stat().st_mtime > 3600:
+                    stale.unlink()
+            except OSError:
+                pass
+        client.store(client.cache / f"window-{ticket}.json", dict(ticket=ticket, books=[
             asdict(replace(b, direct="") if b.shelf else b) for b in books]))
         return dict(books=rows, hidden=hidden, more=more, ticket=ticket,
                     warnings=list(dict.fromkeys(client.warnings)))
+    ticket = request.get("ticket", "")
+    if not re.fullmatch("[a-f0-9]{24}", ticket):
+        raise Problem("Results have expired. Search again.")
+    page = client.cache / f"window-{ticket}.json"
     cache = preferences.read(page, {})
     if request.get("ticket") != cache.get("ticket") or time.time() - page.stat().st_mtime > 3600:
         raise Problem("Results have expired. Search again.")

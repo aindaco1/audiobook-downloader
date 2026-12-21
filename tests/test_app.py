@@ -106,3 +106,59 @@ class Integration(unittest.TestCase):
                 fallback.assert_called_once()
                 get.assert_not_called()
                 self.assertRaises(Problem, engine.run, dict(req, ticket="expired"))
+
+    def test_two_searches_keep_their_own_selections(self):
+        first = Book("First", "Writer", release="a"*40, magnet="magnet:first", files=["1.m4b"])
+        second = Book("Second", "Writer", release="b"*40, magnet="magnet:second", files=["2.m4b"])
+        with patch("finder.find", side_effect=[([[first]], 0, False), ([[second]], 0, False)]):
+            tickets = [engine.run(dict(action="find", query=b.title, field="title",
+                                       expanded=False, page=1))["ticket"] for b in (first, second)]
+        for ticket, book in zip(tickets, (first, second)):
+            self.assertEqual(engine.run(dict(action="copy", ticket=ticket, id=0))["link"], book.magnet)
+        self.assertRaises(Problem, engine.run, dict(action="copy", ticket="../settings", id=0))
+
+    def test_download_shares_one_session_with_search(self):
+        from unittest.mock import AsyncMock
+        from types import SimpleNamespace
+        soulseek.ENABLED.touch()
+        client = SimpleNamespace(start=AsyncMock(), stop=AsyncMock(), login=AsyncMock())
+        offer = Book("First", "Writer", release="ss-test", soul="someone", files=["First.m4b"])
+        async def test():
+            async with soulseek.session(self.home) as active:
+                self.assertTrue(soulseek.ENABLED.with_suffix(".sock").is_socket())
+                self.assertEqual(await soulseek.collect("Writer", "First"), [offer])
+                self.assertIs(active, client)
+                client.stop.assert_not_called()
+            self.assertFalse(soulseek.ENABLED.with_suffix(".sock").exists())
+            client.login.assert_awaited_once()
+            client.stop.assert_awaited_once()
+        with patch("soulseek.make_client", return_value=client), patch("soulseek.credentials") as login, \
+             patch("soulseek.search", new_callable=AsyncMock, return_value=[offer]) as search, \
+             patch("preferences.settings", return_value={"sharing":False}):
+            asyncio.run(test())
+            login.assert_called_once()
+            search.assert_awaited_once_with(client, "Writer", "First")
+
+    def test_app_uses_own_noninteractive_keychain_item(self):
+        import sys
+        soulseek.ENABLED.touch()
+        vault = Mock()
+        saved = {}
+        vault.get_password.side_effect = lambda service, account: saved.get(service)
+        vault.set_password.side_effect = lambda service, account, value: saved.update({service: value})
+        security = Mock()
+        security.SecKeychainSetUserInteractionAllowed.return_value = 0
+        fake = {"username": "reader" + "1"*14, "password": "a"*24}
+        with patch("keyring.backends.macOS.Keyring", return_value=vault), patch("ctypes.CDLL", return_value=security), \
+             patch.object(sys, "frozen", True, create=True):
+            self.assertEqual(soulseek.credentials(migrate=fake), fake)
+            self.assertEqual(soulseek.credentials(), fake)
+            self.assertRaises(Problem, soulseek.credentials, migrate=dict(fake, password="b"*24))
+            self.assertEqual(list(saved), [soulseek.APP_SERVICE])
+            self.assertEqual(vault.set_password.call_count, 1)
+            security.SecKeychainSetUserInteractionAllowed.assert_called_with(False)
+            vault.get_password.side_effect = RuntimeError("private data")
+            with self.assertRaisesRegex(Problem, "unavailable") as failed:
+                soulseek.credentials(create=True)
+            self.assertNotIn("private data", str(failed.exception))
+            self.assertEqual(vault.set_password.call_count, 1)
