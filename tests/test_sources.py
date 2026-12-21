@@ -269,7 +269,7 @@ class Providers(unittest.TestCase):
         both = []
         paused = asyncio.Event()
         release = asyncio.Event()
-        client = Obj(start=AsyncMock(), stop=AsyncMock(), login=AsyncMock())
+        client = Obj(start=AsyncMock(), stop=AsyncMock(), login=AsyncMock(), execute=AsyncMock(), session=Mock())
 
         async def receive(instance, book, partial, progress):
             self.assertIs(instance, client)

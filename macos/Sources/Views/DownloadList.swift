@@ -18,7 +18,7 @@ struct DownloadList: View {
             }
             ForEach(jobs) { job in
                 let changing = [.yielding, .pausing, .removing].contains(job.stage)
-                TransferRow(title: job.edition.title, message: job.message, fraction: job.fraction,
+                TransferRow(title: job.edition.title, source: job.sourceLabel, message: job.message, fraction: job.fraction,
                             active: job.stage == .running, failed: job.stage == .failed) {
                     switch job.stage {
                     case .queued, .running: Button("Pause") { store.pause(job.id) }
@@ -40,7 +40,7 @@ struct DownloadList: View {
                     let action = store.batchActions[item.id ?? ""]
                     let paused = action == "pause" || (action == nil && item.stage == "paused")
                     let status = paused ? "Paused" : item.stage == "paused" && report.live ? "Resuming…" : item.status
-                    TransferRow(title: item.title, message: status, fraction: item.fraction,
+                    TransferRow(title: item.title, source: item.sourceLabel, message: status, fraction: item.fraction,
                                 active: report.live && !paused, failed: false) {
                         if let id = item.id {
                             if report.live {
@@ -62,20 +62,20 @@ struct DownloadList: View {
                     Button("Clear Completed") { store.clearCompleted() }
                 }
                 ForEach(finished.reversed()) { job in
-                    completed(job.edition.title, job.message, job.path, job.warnings ?? [], job.facts)
+                    completed(job.edition.title, job.sourceLabel, job.message, job.path, job.warnings ?? [], job.facts)
                 }
                 ForEach(saved, id: \.title) { item in
-                    completed(item.title, item.status, item.path, [])
+                    completed(item.title, item.sourceLabel, item.status, item.path, [])
                 }
             }
         }
     }
 
-    @ViewBuilder private func completed(_ title: String, _ message: String, _ path: String?, _ warnings: [String], _ facts: [String: String]? = nil) -> some View {
+    @ViewBuilder private func completed(_ title: String, _ source: String, _ message: String, _ path: String?, _ warnings: [String], _ facts: [String: String]? = nil) -> some View {
         Divider()
         HStack {
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.headline)
+                TransferTitle(title: title, source: source)
                 BookFacts(facts: facts, fallback: message)
                 Notices(values: warnings)
             }
@@ -88,8 +88,30 @@ struct DownloadList: View {
     }
 }
 
+private struct TransferTitle: View {
+    let title, source: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                Text(title).font(.headline).fixedSize()
+                label.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline).lineLimit(2)
+                label
+            }
+        }
+    }
+
+    private var label: some View {
+        Text(source).font(.system(.caption, design: .monospaced)).foregroundStyle(Color.highlight)
+    }
+}
+
 private struct TransferRow<Controls: View>: View {
     let title: String
+    let source: String
     let message: String
     let fraction: Double?
     let active: Bool
@@ -101,7 +123,7 @@ private struct TransferRow<Controls: View>: View {
         Divider()
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(title).font(.headline).lineLimit(2)
+                TransferTitle(title: title, source: source)
                 Spacer()
                 controls
             }

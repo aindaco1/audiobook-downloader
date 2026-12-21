@@ -85,7 +85,7 @@ class Integration(unittest.TestCase):
         asyncio.run(test())
 
     def test_network_states(self):
-        with patch("network.socket.create_connection") as connect:
+        with patch("soulseek.session") as connect:
             self.assertEqual(network.probe("Soulseek")["state"], "Off")
             connect.assert_not_called()
         with patch("network.requests.get", side_effect=requests.Timeout):
@@ -121,7 +121,8 @@ class Integration(unittest.TestCase):
         from unittest.mock import AsyncMock
         from types import SimpleNamespace
         soulseek.ENABLED.touch()
-        client = SimpleNamespace(start=AsyncMock(), stop=AsyncMock(), login=AsyncMock())
+        client = SimpleNamespace(start=AsyncMock(), stop=AsyncMock(), login=AsyncMock(),
+                                 execute=AsyncMock(), session=Mock())
         offer = Book("First", "Writer", release="ss-test", soul="someone", files=["First.m4b"])
         async def test():
             async with soulseek.session(self.home) as active:
@@ -228,3 +229,22 @@ class Integration(unittest.TestCase):
             self.assertIsNone(send.call_args.kwargs["peerIdle"])
             engine.progress(Transfer(0, 0, 0, 0, 21))
             self.assertEqual(send.call_args.kwargs["peerIdle"], 21)
+
+
+class SessionHealth(unittest.TestCase):
+    def test_server_timeouts_are_not_empty_searches(self):
+        from unittest.mock import AsyncMock
+        with TemporaryDirectory() as root, patch.object(soulseek, "ENABLED", Path(root)/"on"):
+            soulseek.ENABLED.touch()
+            client = Mock(start=AsyncMock(), login=AsyncMock(), stop=AsyncMock(),
+                          execute=AsyncMock(side_effect=TimeoutError))
+            with patch("soulseek.credentials"), patch("soulseek.make_client", return_value=client), \
+                 patch("soulseek.index_audio") as share:
+                row = network.probe("Soulseek")
+                self.assertEqual(row["state"],"Stalled")
+                self.assertIn("Signed in", row["detail"])
+                client.execute.side_effect = None
+                self.assertEqual(network.probe("Soulseek")["state"], "Reachable")
+                share.assert_not_called()
+                client.searches.search.assert_not_called()
+                self.assertEqual(client.stop.await_count, 2)

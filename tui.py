@@ -249,7 +249,9 @@ def results(win, field, query):
             if b.parts:
                 rule = join_audio.listing(b)
                 warning = "Damaged source · some speech may be missing" if rule and rule.get("damaged") else note
-                return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary + " → " + data["Output"], warning]
+                sizes = " · ".join(f"{data[k]} {label}" for k, label in
+                                   (("Source size", "source"), ("Joined size", "joined")) if k in data)
+                return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary, sizes or data["Output"], warning]
             return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary, note]
 
         title = query + (f"   /   {page}" if page>1 else "")
@@ -322,7 +324,7 @@ def results(win, field, query):
                         lines = [f"Join {b.parts} MP3 tracks into one M4B at 128 kbps AAC.",
                                  "AAC is lossy. The original MP3s stay in M4B Originals.",
                                  "Use the verified chapter map for this recording." if rule else
-                                 "Only track boundaries are known. These will be labeled Part 1, Part 2…"]
+                                 "Only track boundaries are known. These will be labeled Chapter 1, Chapter 2…"]
                         if rule and rule.get("damaged"):
                             lines.append("Damaged source · some speech may be missing. Save a recovered copy?")
                         message(win, b.title, lines, False, "Enter  Join and verify     Esc  Back")

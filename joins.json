@@ -1038,5 +1038,279 @@
         "Closing Credits"
       ]
     ]
+  },
+  "017365f95e70caea4596e8639ee5816b4a36c3b7b7fe3b9c4f55255c2887dab4": {
+    "title": "Chapterhouse Dune",
+    "author": "Frank Herbert",
+    "language": "eng",
+    "publisher": "Macmillan Audio",
+    "year": "2009",
+    "narrator": "Scott Brick, Simon Vance, Katherine Kellgren, Euan Morton",
+    "golden": "ga-f11d15ccdec4c9bd",
+    "source": "https://api.audnex.us/books/B002V0K6D8/chapters",
+    "edits": [
+      [
+        3,
+        16910483,
+        66232
+      ],
+      [
+        8,
+        45877708,
+        12
+      ]
+    ],
+    "markers": [
+      [
+        1,
+        0,
+        "Opening Credits"
+      ],
+      [
+        1,
+        37.1,
+        "Chapter 1"
+      ],
+      [
+        1,
+        1113.753,
+        "Chapter 2"
+      ],
+      [
+        1,
+        1452.584,
+        "Chapter 3"
+      ],
+      [
+        1,
+        2501.836,
+        "Chapter 4"
+      ],
+      [
+        1,
+        2819.377,
+        "Chapter 5"
+      ],
+      [
+        2,
+        237.529,
+        "Chapter 6"
+      ],
+      [
+        2,
+        1961.515,
+        "Chapter 7"
+      ],
+      [
+        2,
+        2669.048,
+        "Chapter 8"
+      ],
+      [
+        3,
+        498.017,
+        "Chapter 9"
+      ],
+      [
+        3,
+        2235.138,
+        "Chapter 10"
+      ],
+      [
+        4,
+        111.885,
+        "Chapter 11"
+      ],
+      [
+        4,
+        1705.866,
+        "Chapter 12"
+      ],
+      [
+        4,
+        2947.61,
+        "Chapter 13"
+      ],
+      [
+        5,
+        741.499,
+        "Chapter 14"
+      ],
+      [
+        5,
+        1299.492,
+        "Chapter 15"
+      ],
+      [
+        5,
+        3120.306,
+        "Chapter 16"
+      ],
+      [
+        5,
+        3627.918,
+        "Chapter 17"
+      ],
+      [
+        6,
+        1628.503,
+        "Chapter 18"
+      ],
+      [
+        6,
+        3033.471,
+        "Chapter 19"
+      ],
+      [
+        7,
+        569.777,
+        "Chapter 20"
+      ],
+      [
+        7,
+        1768.041,
+        "Chapter 21"
+      ],
+      [
+        7,
+        2315.297,
+        "Chapter 22"
+      ],
+      [
+        7,
+        3507.759,
+        "Chapter 23"
+      ],
+      [
+        8,
+        282.429,
+        "Chapter 24"
+      ],
+      [
+        8,
+        2102.075,
+        "Chapter 25"
+      ],
+      [
+        8,
+        3686.089,
+        "Chapter 26"
+      ],
+      [
+        9,
+        348.233,
+        "Chapter 27"
+      ],
+      [
+        9,
+        2308.683,
+        "Chapter 28"
+      ],
+      [
+        10,
+        475.537,
+        "Chapter 29"
+      ],
+      [
+        10,
+        2112.224,
+        "Chapter 30"
+      ],
+      [
+        11,
+        524.673,
+        "Chapter 31"
+      ],
+      [
+        11,
+        1589.098,
+        "Chapter 32"
+      ],
+      [
+        11,
+        3555.914,
+        "Chapter 33"
+      ],
+      [
+        12,
+        935.312,
+        "Chapter 34"
+      ],
+      [
+        12,
+        2191.823,
+        "Chapter 35"
+      ],
+      [
+        13,
+        466.503,
+        "Chapter 36"
+      ],
+      [
+        13,
+        1346.32,
+        "Chapter 37"
+      ],
+      [
+        13,
+        2304.779,
+        "Chapter 38"
+      ],
+      [
+        13,
+        2875.281,
+        "Chapter 39"
+      ],
+      [
+        14,
+        1055.016,
+        "Chapter 40"
+      ],
+      [
+        14,
+        2181.904,
+        "Chapter 41"
+      ],
+      [
+        15,
+        933.908,
+        "Chapter 42"
+      ],
+      [
+        15,
+        2512.028,
+        "Chapter 43"
+      ],
+      [
+        16,
+        117.573,
+        "Chapter 44"
+      ],
+      [
+        16,
+        1131.198,
+        "Chapter 45"
+      ],
+      [
+        16,
+        2401.161,
+        "Chapter 46"
+      ],
+      [
+        16,
+        2999.2,
+        "Chapter 47"
+      ],
+      [
+        16,
+        3282.944,
+        "Chapter 48"
+      ],
+      [
+        16,
+        3532.8,
+        "End Credits"
+      ]
+    ]
   }
 }

@@ -92,6 +92,7 @@ import AppKit
                     guard !task.stopping else { return }
                     if let job, let i = self.downloads.firstIndex(where: { $0.id == job }) {
                         self.downloads[i].message = text
+                        if let provider = event.provider { self.downloads[i].provider = provider }
                         self.downloads[i].fraction = event.fraction
                     }
                     self.activities[op] = Activity(title: task.title, message: text, fraction: event.fraction, peerIdle: event.peerIdle)

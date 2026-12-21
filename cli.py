@@ -45,19 +45,23 @@ def facts(b):
     if b.cover:
         details["Artwork"] = "Cover reported"
     if b.size:
-        details["Size"] = f"{b.size / 1_000_000:.1f} MB"
+        details["Source size" if b.parts else "Size"] = f"{b.size / 1_000_000:.1f} MB"
     seconds = b.seconds
     if not seconds and not b.parts and b.size and b.kbps and b.codec != "ALAC":
         seconds = b.size * 8 / (b.kbps * 1000)
     if 60 <= seconds <= 7 * 86400:
         hours, minutes = divmod(round(seconds / 60), 60)
         length = f"{hours}h {minutes:02d}m" if hours else f"{minutes}m"
-        details["Duration"] = length if b.seconds else "≈" + length
+        details["Duration"] = length if b.seconds and not b.parts else "≈" + length
+        if b.parts:
+            # 128 kb/s AAC plus four bytes per frame in the MP4 sample table.
+            rate = 48000 if "48 kHz" in details.get("Sample rate", "") else 44100
+            details["Joined size"] = f"≈{seconds * (16_000 + rate * 4 / 1024) / 1e6:.0f} MB"
     return {k: v for k, v in details.items() if v}
 
 
 def describe(b):
-    return " · ".join(f"{key} {v}" if key in b.reported and key != "Size" else v
+    return " · ".join(f"{key} {v}" if key in ("Source size", "Joined size") or key in b.reported and key != "Size" else v
                       for key, v in facts(b).items())
 
 

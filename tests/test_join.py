@@ -180,3 +180,14 @@ class Join(unittest.TestCase):
             self.assertEqual([name for _,_,name in markers if name.startswith("Chapter")],
                              [f"Chapter {x}" for x in range(1,n+1)])
         self.assertEqual(len(labels["Skinny Dip"]["damaged"]), 13)
+
+    def test_cuts_are_guarded_and_never_overwrite_the_input(self):
+        p = self.root / "test.mp3"
+        p.write_bytes(b"before-block-block-end")
+        result, = join.corrected_tracks([p], self.root, [(1, 7, 6)])
+        self.assertEqual(result.read_bytes(), b"before-block-end")
+        self.assertEqual(p.read_bytes(), b"before-block-block-end")
+        self.assertRaises(Problem, join.corrected_tracks, [p], self.root, [(1, 2, 6)])
+        rule = next(r for r in join.rules().values() if r["title"] == "Chapterhouse Dune")
+        self.assertFalse(join.matches_source(rule, Book("Other", golden="page", release="other")))
+        self.assertEqual(len(rule["markers"]), 50)

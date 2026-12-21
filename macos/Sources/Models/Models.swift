@@ -36,11 +36,26 @@ struct Endpoint: Decodable, Identifiable {
     var id: String { name }
 }
 
+func transferLabel(_ provider: String) -> String {
+    switch provider {
+    case "AudioBook Bay": return "AudioBook Bay · BitTorrent"
+    case "Soulseek": return "Soulseek · P2P"
+    case "Golden Audiobooks", "I Am Going To Read": return provider + " · HTTPS"
+    default: return provider
+    }
+}
+
 struct Batch: Decodable {
     struct Item: Decodable {
         let title, status: String
         let fraction: Double?
         var id, stage, path: String?
+        var provider: String?
+        var sourceLabel: String {
+            if let provider { return transferLabel(provider) }
+            if stage != "completed", id?.count == 40 { return transferLabel("AudioBook Bay") }
+            return "Earlier download · source unknown"
+        }
     }
     let updated: Double
     let running: Bool
@@ -61,6 +76,7 @@ struct Event: Decodable {
     var fraction: Double?
     var peerIdle: Int?
     var facts: [String: String]?
+    var provider: String?
 }
 
 struct Download: Codable, Identifiable {
@@ -77,6 +93,8 @@ struct Download: Codable, Identifiable {
     var path: String?
     var warnings: [String]?
     var facts: [String: String]?
+    var provider: String?
+    var sourceLabel: String { transferLabel(provider ?? edition.source) }
 }
 
 /// Legacy queue reports store the retry and provider check in the same line.

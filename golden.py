@@ -1,11 +1,15 @@
 """Golden Audiobooks. Only the article's own audio players are media sources."""
 import hashlib
+import io
 import re
 import time
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
+from mutagen import MutagenError
+from mutagen.mp3 import MPEGInfo
+from requests import RequestException
 
 from net import GOLDEN, MEDIA, Problem, checked_audio
 from select_books import Book, clean_title, matches
@@ -71,41 +75,81 @@ def tracks(client, book):
     return urls
 
 
-def media_size(client, urls):
-    """Count only validated headers. Skip large sets and incomplete totals."""
-    if not urls or len(urls) > 16:
-        return 0
+PREFIX = 16384
 
-    def load():
-        total = 0
-        start = time.monotonic()
-        part = len(urls) > 1
-        for url in urls:
-            if time.monotonic() - start > 6:
-                raise Problem("Incomplete header check.")
-            with checked_audio(client.request(url, "HEAD"), Book(""), part) as response:
-                if response.status_code != 200:
-                    raise Problem("No complete media headers.")
-                total += int(response.headers["Content-Length"])
-        return total
 
-    try:
-        return client.cached("golden-size-v1-" + "\n".join(urls), load, 86400)
-    except Problem:
-        return 0
+def track_info(client, url):
+    """Read just the beginning of an MP3. A partial response's length is not its size."""
+    media_path(url, ".mp3")
+    with checked_audio(client.request(url, prefix=PREFIX), Book(""), True) as response:
+        length = int(response.headers["Content-Length"])
+        size = length
+        if response.status_code == 206:
+            match = re.fullmatch(r"bytes 0-(\d{1,11})/(\d{1,11})", response.headers.get("Content-Range", ""))
+            if not match or int(match[1])+1 != length or length != min(PREFIX, int(match[2])):
+                raise Problem("Incomplete media headers.")
+            size = int(match[2])
+        if not 0 < size <= 12_000_000_000:
+            raise Problem("Invalid track size.")
+        try:
+            data = next(response.iter_content(min(length, PREFIX)), b"")
+            info = MPEGInfo(io.BytesIO(data))
+            if info.sketchy or info.layer != 3 or not info.bitrate:
+                return dict(size=size)
+            # Xing/VBRI includes full duration. Untagged MP3s give a prefix-only
+            # duration, so extrapolate their bitrate and label it an estimate.
+            seconds = info.length
+            if length < size or len(data) < size:
+                if seconds <= len(data)*8/info.bitrate:
+                    seconds = (size - info.frame_offset)*8/info.bitrate
+            if 0 < seconds < 7*86400:
+                return dict(size=size, seconds=seconds, rate=info.sample_rate,
+                            channels=info.channels, kbps=round(info.bitrate/1000))
+        except (MutagenError, ValueError, OSError, ZeroDivisionError, RequestException):
+            pass
+        return dict(size=size)
+
+
+def media_facts(client, book, urls):
+    """A short budget and per-track cache keep broad searches responsive."""
+    if len(urls) == 1:
+        with open_file(client, book, "HEAD") as response:
+            book.reported["Size"] = f'{int(response.headers["Content-Length"]) / 1e6:.1f} MB'
+        return
+    start = time.monotonic()
+    rows = []
+    for url in urls:
+        if time.monotonic() - start > 8:
+            return
+        rows.append(client.cached("golden-track-v2-" + url, lambda: track_info(client, url), 86400))
+    book.reported["Source size"] = f'{sum(r["size"] for r in rows)/1e6:.1f} MB'
+    if any("seconds" not in r for r in rows):
+        return
+    book.seconds = round(sum(r["seconds"] for r in rows))
+    book.codec = "MP3"
+    for key in ("channels", "kbps"):
+        if len({r[key] for r in rows}) == 1:
+            setattr(book, key, rows[0][key])
+    rates = sorted({r["rate"] for r in rows})
+    book.reported["Sample rate"] = " / ".join(f"{n/1000:g}" for n in rates) + " kHz"
 
 
 def enrich(client, book):
     urls = tracks(client, book)
     if len(urls) > 1:
         book.parts = len(urls)
+        from join_audio import listing
+        if rule := listing(book):
+            book.lang = {"eng": "English", "spa": "Spanish"}.get(rule.get("language"), "")
+            book.narrator = rule.get("narrator", "")
+            book.reported.update(Publisher=rule.get("publisher"), Released=rule.get("year"))
     else:
         book.path = book.direct = urls[0]
         book.files = [media_path(book.path, ".m4b").name]
-    size = media_size(client, urls)
-    if size:
-        # Header observations can expire. Verify each file again when downloading.
-        book.reported["Size"] = f"{size / 1e6:.1f} MB"
+    try:
+        media_facts(client, book, urls)
+    except Problem:
+        pass  # Optional observations never block a verified transfer.
 
 
 def open_file(client, book, method, *, part=False):

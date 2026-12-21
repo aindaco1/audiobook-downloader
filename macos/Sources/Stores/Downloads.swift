@@ -81,6 +81,7 @@ extension Store {
             let queued = downloads.indices.filter { downloads[$0].stage == .queued }
             guard let i = queued.first(where: { !deferred.contains(downloads[$0].id) }) ?? queued.first else { return }
             downloads[i].stage = .running
+            downloads[i].provider = nil
             downloads[i].message = "Starting…"
             downloads[i].fraction = nil
             let item = downloads[i]
@@ -150,6 +151,7 @@ extension Store {
                 results?.books?[row].route = "Saved"
             }
             item.path = path
+            item.provider = event.provider ?? item.provider
             item.warnings = event.warnings
             item.facts = event.facts
             item.fraction = 1

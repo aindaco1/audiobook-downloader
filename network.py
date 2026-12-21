@@ -1,11 +1,11 @@
-"""Small parallel reachability checks, independent of search and account login."""
+"""Small parallel provider checks. No search or sharing during a probe."""
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
-import socket
 import time
 
 import requests
 
-from net import API, BAY, GOLDEN, USER_AGENT, Client
+from net import API, BAY, GOLDEN, USER_AGENT, Client, Problem, Stalled
 import soulseek
 
 SITES = {
@@ -30,8 +30,17 @@ def probe(name):
         if not url:
             if not soulseek.ENABLED.is_file():
                 return result("Off", "Enable in Settings")
-            with socket.create_connection(("server.slsknet.org", 2416), timeout=5):
-                return result("Reachable", "Login and peers not checked")
+            async def verify():
+                async with soulseek.session(probe=True):
+                    return result("Reachable", "Login and server reply verified · peers vary")
+            try:
+                return asyncio.run(verify())
+            except soulseek.Busy:
+                return result("In use", "Existing session left connected")
+            except Stalled as exc:
+                return result("Stalled", str(exc))
+            except Problem as exc:
+                return result("Unavailable", str(exc))
         if url.startswith(BAY):
             wait = Client().bay_wait()
             if wait:

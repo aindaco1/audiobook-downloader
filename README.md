@@ -6,6 +6,10 @@ Find audiobooks by title or author and keep one chaptered M4B per book. The macO
 
 Unzip the download, move **Audiobook Downloader** to Applications and open it. Python, FFmpeg and FFprobe are included. Use the gear or **⌘,** to change folders and processing options. **Check for Updates** uses a signed Sparkle feed on GitHub Releases.
 
+The app checks once after startup when automatic checks are enabled. Sparkle also handles periodic checks. An offline launch leaves the library available. Choose when to install an update and relaunch. The app waits for active work to finish. **Settings → Updates** shows the installed version and last check time. **Check for Updates** also works with automatic checks disabled.
+
+Downloads show the provider and transfer method alongside the title. During fallback the row switches to the new provider, then retains the successful source in history. Older app entries show the original selection when the actual provider was not recorded.
+
 ## Using the app
 
 1. Choose **Title** or **Author** and press Return. Individual books come first, with English preferred and Spanish as a fallback. Enable **Include collections and other editions** to broaden results.
@@ -30,8 +34,12 @@ Search notices appear above the results. Select the info button for more details
 | --- | --- |
 | AudioBook Bay | Audio file size, separate torrent total, category, torrent creation date, audio copyright year, chapter count and advertised duration |
 | I Am Going To Read | Rating and vote count, exact file size from the listing or headers |
-| Golden Audiobooks | Combined source file size when all media headers can be checked within a short search budget, up to 16 tracks |
+| Golden Audiobooks | Combined source size, estimated listening time and joined M4B size, bitrate, channels and sample rate when available |
 | Soulseek | Reported duration, bitrate mode, sample rate, bit depth and average peer upload speed |
+
+Golden Audiobooks checks up to 16 KiB at the start of each MP3 under a short time budget. The app caches header information for a day. It displays totals only for a complete set of tracks. The joined estimate assumes 128 kb/s AAC and includes an allowance for the sample table. Artwork and encoder output vary. For the matching Chapterhouse Dune recording, the joiner removes a repeated block and an incomplete final frame on temporary copies. The exact track fingerprint gates both the repair and the 50-marker chapter map. All tracks still have to decode cleanly.
+
+The Network tab checks the enabled Soulseek login and requests a server reply without sharing or issuing a search. It leaves an existing session alone. A stall after sign-in can indicate a network restriction or service disruption. Try Refresh on another connection.
 
 A duration marked ≈ is an estimate from file size and bitrate. Source size on a join refers to the original MP3s. The finished M4B may be a different size. Peer speed is a historical average. Availability and speed can change.
 

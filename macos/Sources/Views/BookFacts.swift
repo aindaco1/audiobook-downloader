@@ -9,9 +9,9 @@ struct BookFacts: View {
 
     private static let fields = ["Author", "Narrator", "Language", "Edition", "Version", "Files", "Output",
                                  "Chapters", "Duration", "Audio", "Channels", "Sample rate", "Bit depth", "Bitrate mode",
-                                 "Size", "Torrent total", "Metadata", "Artwork", "Category", "Shelf rating",
+                                 "Size", "Source size", "Joined size", "Torrent total", "Metadata", "Artwork", "Category", "Shelf rating",
                                  "Peer average", "Torrent created", "Audio copyright", "Publisher",
-                                 "Released", "Availability", "Warning"]
+                                 "Released", "Availability", "Source repair", "Warning"]
     private static let summary = ["Language", "Edition", "Files", "Chapters", "Duration", "Audio", "Size"]
     var body: some View {
         if let facts, !facts.isEmpty {
@@ -44,7 +44,10 @@ struct BookFacts: View {
                             if listing && facts["Edition"] == nil {
                                 LabeledContent("Abridgment", value: "Unknown")
                             }
-                            if facts["Duration"]?.hasPrefix("≈") == true {
+                            if facts["Joined size"] != nil {
+                                Text("Estimated from track headers at 128 kb/s AAC. Artwork and encoding can change the final size.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else if facts["Duration"]?.hasPrefix("≈") == true {
                                 Text("Duration estimated from file size and bitrate.")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -63,7 +66,11 @@ struct BookFacts: View {
     private func strip(_ keys: [String], _ data: [String: String]) -> some View {
         HStack(spacing: 12) {
             ForEach(keys, id: \.self) { key in
-                if let value = data[key] {
+                if key == "Size", let joined = data["Joined size"] {
+                    Text("\(joined) joined").monospacedDigit()
+                } else if key == "Size", let source = data["Source size"] {
+                    Text("\(source) source").monospacedDigit()
+                } else if let value = data[key] {
                     if key == "Chapters" {
                         Label(value, systemImage: "list.number")
                             .foregroundStyle(value == "0 chapters" ? Color.orange : Color.highlight)

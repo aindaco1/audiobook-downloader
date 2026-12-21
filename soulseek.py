@@ -67,6 +67,17 @@ class Busy(Problem):
     pass
 
 
+async def check_session(client):
+    """A login can succeed while subsequent server messages stall in transit."""
+    from aioslsk.commands import GetUserStatusCommand
+    if not client.session:
+        raise Stalled("Disconnected after login. Retry on another network.")
+    try:
+        await client.execute(GetUserStatusCommand(client.session.user.name), response=True, timeout=6)
+    except TimeoutError:
+        raise Stalled("Signed in, but server replies timed out. Try another network.") from None
+
+
 def make_client(folder, identity):
     from aioslsk.client import SoulSeekClient
     from aioslsk.settings import Settings
@@ -86,7 +97,7 @@ def make_client(folder, identity):
 
 
 @asynccontextmanager
-async def session(folder=None, *, setup=False):
+async def session(folder=None, *, setup=False, probe=False):
     if not setup and not ENABLED.is_file():
         raise Problem("Soulseek is off. Use K or ./m4b soulseek on.")
     ENABLED.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
@@ -98,11 +109,12 @@ async def session(folder=None, *, setup=False):
             async with asyncio.timeout(12):
                 await client.start()
             prefs = preferences.settings()
-            if not setup and prefs["sharing"]:
+            if not setup and not probe and prefs["sharing"]:
                 await asyncio.to_thread(index_audio, client, Path(prefs["share"]))
             async with asyncio.timeout(12):
                 await client.login()
-            async with share_searches(client, enabled=not setup):
+            await check_session(client)
+            async with share_searches(client, enabled=not setup and not probe):
                 yield client
         finally:
             await asyncio.wait_for(client.stop(), 5)

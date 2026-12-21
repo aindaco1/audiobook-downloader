@@ -9,6 +9,7 @@ struct DownloaderApp: App {
             MainWindow(store: store, updater: updater)
                 .onAppear {
                     store.run("settings", "Opening library…")
+                    updater.busy = store.busy
                     updater.checkOnLaunch()
                 }
                 .onChange(of: store.busy) { _, busy in updater.busy = busy }

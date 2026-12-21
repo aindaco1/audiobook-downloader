@@ -223,6 +223,7 @@ def stream(client, provider, book, path, progress, part, marker=None, meta=None)
 
 
 def download(client, book, directory=None, progress=lambda message: None, *, validate=None, artwork=False):
+    client.transfer_book = book
     require_probe()
     dest = destination(book, directory)
     if dest.exists() or dest.is_symlink():

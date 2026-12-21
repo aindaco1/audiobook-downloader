@@ -55,6 +55,7 @@ class Client:
         self.warnings = []
         self.skipped_audio = []
         self.peers = {}
+        self.transfer_book = None
         self.notify = lambda line: None
 
     def store(self, path, data):
@@ -114,7 +115,7 @@ class Client:
             self.warnings.append("Cache unavailable. Continuing without it.")
         return value
 
-    def request(self, url, method="GET"):
+    def request(self, url, method="GET", *, prefix=0):
         if not url.startswith((BAY + "/", API + "/", FILES + "/", GOLDEN + "/", MEDIA + "/")):
             raise Problem("Unexpected source host.")
         host = urlsplit(url).netloc
@@ -141,11 +142,13 @@ class Client:
             self.next_bay = time.monotonic() + 2.0
         media = url.startswith((FILES + "/", MEDIA + "/"))
         headers = {"Accept-Encoding": "identity"} if media else {}
-        if media and self.media_range:
+        if prefix:
+            headers.update({"Range": f"bytes=0-{prefix - 1}", "Accept-Encoding": "identity"})
+        elif media and self.media_range:
             offset, validator = self.media_range
             headers.update({"Range": f"bytes={offset}-", "If-Range": validator})
         timeout = (4, 12) if url.startswith((BAY + "/", GOLDEN + "/")) else (6, 25)
-        if method == "HEAD" and url.startswith((MEDIA + "/", GOLDEN + "/")):
+        if (prefix or method == "HEAD") and url.startswith((MEDIA + "/", GOLDEN + "/")):
             timeout = (3, 4)
         try:
             response = self.session.request(method, url, timeout=timeout, stream=True,

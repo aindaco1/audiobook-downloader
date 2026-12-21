@@ -72,18 +72,44 @@ class ListingFacts(unittest.TestCase):
         self.assertNotIn("Chapters", meta)
         self.assertNotIn("reader", str(meta))
 
-    def test_golden_counts_only_complete_header_sets_and_caches_success(self):
+    def test_header_ranges_cache_each_track_and_separate_output(self):
         with TemporaryDirectory() as directory:
             client = Client(Path(directory))
-            response = MagicMock(status_code=200, headers={"Content-Type":"audio/mpeg","Content-Length":"24678"})
-            response.__enter__.return_value = response
-            with patch.object(client, "request", side_effect=[response, Problem("unavailable"), response, response]) as head:
-                self.assertEqual(golden.media_size(client, ["1", "2"]), 0)
-                self.assertEqual(golden.media_size(client, ["1", "2"]), 49356)
-                self.assertEqual(golden.media_size(client, ["1", "2"]), 49356)
-                self.assertEqual(golden.media_size(client, ["1"] * 17), 0)
-                self.assertEqual(head.call_count, 4)
-                self.assertTrue(all(call.args[1] == "HEAD" for call in head.call_args_list))
+            urls = [f"{golden.MEDIA}/wp-content/uploads/{i}.mp3" for i in (1,2)]
+            b = Book("Orbit", parts=2)
+            resp = MagicMock(status_code=206, headers={"Content-Type":"audio/mpeg","Content-Length":"16384",
+                                                    "Content-Range":"bytes 0-16383/43200000"})
+            resp.__enter__.return_value = resp
+            resp.iter_content.side_effect = lambda n: iter([bytes(n)])
+            hdr = Row(length=3600, bitrate=96000, sample_rate=44100, channels=2, sketchy=False, layer=3)
+            with patch.object(client, "request", side_effect=[resp, Problem("timeout"), resp]) as get, \
+                 patch("golden.MPEGInfo", return_value=hdr):
+                self.assertRaises(Problem, golden.media_facts, client, b, urls)
+                self.assertEqual(b.reported, {})
+                golden.media_facts(client, b, urls)
+                golden.media_facts(client, b, urls)
+                self.assertEqual(get.call_count, 3)
+                self.assertTrue(all(call.kwargs["prefix"] == 16384 for call in get.call_args_list))
+                facts = cli.facts(b)
+                self.assertEqual(facts["Source size"], "86.4 MB")
+                self.assertEqual(facts["Duration"], "≈2h 00m")
+                self.assertEqual(facts["Joined size"], "≈116 MB")
+                self.assertEqual(b.size, 0)
+                self.assertEqual(facts["Audio"], "MP3 96 kb/s")
+
+    def test_bad_range_or_missing_track_cannot_publish_an_estimate(self):
+        r = MagicMock(status_code=206, headers={"Content-Type":"audio/mpeg","Content-Length":"16384",
+                                              "Content-Range":"bytes 1-16384/3000000"})
+        r.__enter__.return_value = r
+        client = Client()
+        url = golden.MEDIA + "/wp-content/uploads/a.mp3"
+        with patch.object(client, "request", return_value=r):
+            self.assertRaises(Problem, golden.track_info, client, url)
+        with TemporaryDirectory() as directory, patch("golden.track_info",return_value={"size":15200000}):
+            b = Book("Example", parts=2)
+            golden.media_facts(Client(Path(directory)), b, [url,url+"?_=2"])
+            self.assertNotIn("Joined size",cli.facts(b))
+            self.assertEqual(cli.facts(b)["Source size"],"30.4 MB")
 
 
 class ChapterLabels(unittest.TestCase):

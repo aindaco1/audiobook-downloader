@@ -12,8 +12,16 @@ account="${SPARKLE_ACCOUNT:-$(value CFBundleIdentifier)}"
 feed="$out/appcast.xml"
 name="Audiobook-Downloader-$version.zip"
 tools=macos/.build/artifacts/sparkle/Sparkle/bin
-[[ "$("$tools/generate_keys" -p --account "$account")" == "$(value SUPublicEDKey)" ]]
+[[ "$("$tools/generate_keys" -p --account "$account")" == "$(value SUPublicEDKey)" ]] || {
+    echo "Set SPARKLE_ACCOUNT to the existing Keychain account matching SUPublicEDKey." >&2
+    exit 1
+}
 codesign --verify --strict --deep "$app"
+# Ad hoc helper signatures pass structural checks but lose Keychain access.
+engine="$app/Contents/Resources/BookEngine/BookEngine"
+team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || exit 1
+codesign --verify --strict -R="identifier BookEngine and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$engine"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   args=(--keychain-profile "$NOTARY_PROFILE")
 else

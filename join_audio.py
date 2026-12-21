@@ -232,7 +232,32 @@ def finalize(target, tags, chapters, rate, channels, language, progress):
 
 
 def listing(book):
-    return next((r for r in rules().values() if r["shelf"] == book.shelf), None)
+    return next((r for r in rules().values() if matches_source(r, book)), None)
+
+
+def matches_source(rule, book):
+    if book.golden:
+        return bool(book.release and rule.get("golden") == book.release)
+    return bool(book.shelf and rule.get("shelf") == book.shelf)
+
+
+def corrected_tracks(files, root, edits):
+    """Apply reviewed byte cuts to scratch copies of a fingerprinted recording."""
+    result = files.copy()
+    for number, start, count in edits:
+        source = files[number - 1]
+        data = source.read_bytes()
+        end = start + count
+        # A repeated block or the incomplete last frame before an ID3v1 tag.
+        duplicate = data[start:end] == data[end:end + count]
+        fragment = count < 32 and data[start:start+2] == b"\xff\xfb" and (
+            len(data) - end == 128 and data[end:end+3] == b"TAG")
+        if not 0 <= start < end <= len(data) or not (duplicate or fragment):
+            raise Problem("Source repair did not match. Originals retained.")
+        copy = root / f"corrected-{number}.mp3"
+        copy.write_bytes(data[:start] + data[end:])
+        result[number - 1] = copy
+    return result
 
 
 def original_folder(dest, book):
@@ -281,10 +306,13 @@ def assemble(client, book, dest, progress, *, artwork=False):
             keep_sources(root / "sources", dest, book, key)
             files = [backup / p.name for p in downloaded]
         rule = rules().get(key, {})
-        if (rule and rule["shelf"] != book.shelf) or (listing(book) and not rule):
+        if (rule and not matches_source(rule, book)) or (listing(book) and not rule):
             raise Problem("The recording changed. Its verified chapter map cannot be applied.")
         pcm, target = root / "audio.pcm", root / "joined.m4b"
-        rate, channels, offsets, source_tags = decode(files, pcm, progress, rule.get("damaged", ()))
+        if rule.get("edits"):
+            progress("Repairing verified source defects on temporary copies…")
+        inputs = corrected_tracks(files, root, rule.get("edits", ()))
+        rate, channels, offsets, source_tags = decode(inputs, pcm, progress, rule.get("damaged", ()))
         if fingerprint(files) != key:
             raise Problem("Tracks changed during processing. No files joined.")
         if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:

@@ -219,7 +219,7 @@ struct MainWindow: View {
                     Text(row.ms > 0 ? "\(row.ms) ms" : "—").monospacedDigit().foregroundStyle(.secondary).frame(width: 84, alignment: .trailing)
                 }
             }
-            Text("These checks test reachability. Search results, accounts and available peers can vary.").font(.callout).foregroundStyle(.secondary)
+            Text("Soulseek checks sign-in and a server reply without searching or sharing. Peer availability can vary.").font(.callout).foregroundStyle(.secondary)
         }
     }
 }

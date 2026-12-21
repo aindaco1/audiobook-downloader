@@ -26,18 +26,22 @@ def send(**fields):
     print(json.dumps(fields, ensure_ascii=False), flush=True)
 
 
-def progress(item):
+def progress(item, provider=None):
     now = time.monotonic()
     fraction = getattr(item, "fraction", None)
     if fraction is None or fraction == 1 or now - getattr(progress, "last", 0) > .25:
-        send(progress=str(item), fraction=fraction, peerIdle=getattr(item, "idle", None))
+        send(progress=str(item), fraction=fraction, peerIdle=getattr(item, "idle", None), provider=provider)
         progress.last = now
+
+
+def provider_name(b):
+    return ("Soulseek" if b.soul else "Golden Audiobooks" if b.golden else
+            "I Am Going To Read" if b.shelf else "AudioBook Bay")
 
 
 def offer(b, index):
     route = book_actions.route(b)
-    source = ("Soulseek" if b.soul else "Golden Audiobooks" if b.golden else
-              "I Am Going To Read" if b.shelf else "AudioBook Bay")
+    source = provider_name(b)
     facts = cli.facts(b)
     if b.soul:
         facts["Availability"] = soulseek.availability(b)
@@ -46,6 +50,8 @@ def offer(b, index):
         facts["Chapters"] = f"{len(rule['markers'])} verified markers" if rule else "Track boundaries"
         if rule and rule.get("damaged"):
             facts["Warning"] = "Damaged tracks, some speech may be missing"
+        if rule and rule.get("edits"):
+            facts["Source repair"] = "Automatic for matching tracks · originals kept"
     return dict(id=index, title=library.title_name(b), author=b.author or "Unknown author",
                 narrator=b.narrator, collection=b.collection, source=source, route=route, facts=facts, detail=" · ".join(facts.values()))
 
@@ -166,29 +172,32 @@ def run(request):
     if route in ("Link", "Active"):
         raise Problem("This edition is already active or only offers a link.")
     result = None
+    def transfer_progress(item):
+        progress(item, provider_name(client.transfer_book or b))
     force = request.get("force", False)
     if route in ("P2P", "Resume") and not force:
         state = peer.probe(b.release, progress)
         if not state.ready:
             if prefs["auto"]:
-                result = fallback.alternatives(client, b, progress=progress)
+                result = fallback.alternatives(client, b, progress=transfer_progress)
             if not result:
                 return dict(prompt=" · ".join(state.lines()) +
                             (" No suitable alternative found." if prefs["auto"] else ""))
-    path, info = result or fallback.download(client, b, progress=progress,
+    path, info = result or fallback.download(client, b, progress=transfer_progress,
                             auto=prefs["auto"] and not force, artwork=prefs["artwork"])
+    provider = provider_name(client.transfer_book or b)
     if not b.parts and prefs["repair"]:
         if job:
             client.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
             (client.workspace / "repair").touch()
         try:
-            book_actions.fix(path, progress)
+            book_actions.fix(path, transfer_progress)
             info = None
         except (Problem, OSError) as exc:
             result = report(path, info, "Saved")
             result["warnings"] = ["Repair skipped. " + str(exc), *result["warnings"]]
-            return result
-    return report(path, info, "Saved and verified")
+            return dict(result, provider=provider)
+    return dict(report(path, info, "Saved and verified"), provider=provider)
 
 
 if __name__ == "__main__":

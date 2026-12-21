@@ -41,6 +41,10 @@ struct PreferencesView: View {
                 }
                 .disabled(store.busy)
                 Section("Updates") {
+                    LabeledContent("Installed version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development")
+                    if let date = updater.lastCheck {
+                        LabeledContent("Last check", value: date.formatted(date: .abbreviated, time: .shortened))
+                    }
                     Toggle("Automatically check for updates", isOn: Binding(get: { updater.automaticallyChecksForUpdates },
                                                                            set: { updater.setAutomaticChecks($0) }))
                     Button("Check for Updates…") { updater.checkForUpdates() }.disabled(!updater.canCheckForUpdates)

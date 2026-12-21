@@ -15,6 +15,16 @@ final class Tests: XCTestCase {
         XCTAssertFalse(Batch(updated: now, running: false, items: []).live)
     }
 
+    func testLaunchCheckRespectsActivityOptOutAndExistingChecks() {
+        var check = LaunchCheck()
+        XCTAssertFalse(check.take(automatic: true, busy: true, available: true))
+        XCTAssertTrue(check.take(automatic: true, busy: false, available: true))
+        XCTAssertFalse(check.take(automatic: true, busy: false, available: true))
+        var disabled = LaunchCheck(), underway = LaunchCheck()
+        XCTAssertFalse(disabled.take(automatic: false, busy: false, available: true))
+        XCTAssertFalse(underway.take(automatic: true, busy: false, available: false))
+    }
+
     func testSharedPreferences() throws {
         let data = Data(#"{"download":"/a","share":"/b","sharing":false,"repair":true,"auto":true,"expanded":false,"names":true,"artwork":true,"hide":true}"#.utf8)
         let options = try JSONDecoder().decode(Options.self, from: data)
@@ -29,6 +39,22 @@ final class Tests: XCTestCase {
                           source: "Soulseek", route: "Soulseek", detail: "", collection: false)
     var requests: [[String: Any]] = []
     var replies: [@MainActor (Event) -> Void] = []
+
+    func testFallbackProviderTracksProgressAndSurvivesRestart() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = Store(directory: root) { _, reply in
+            self.replies.append(reply)
+            return Process()
+        }
+        store.enqueue(edition, ticket: "a")
+        XCTAssertEqual(store.downloads.first?.sourceLabel, "Soulseek · P2P")
+        replies[0](Event(progress: "Getting file", provider: "AudioBook Bay"))
+        XCTAssertEqual(store.downloads.first?.sourceLabel, "AudioBook Bay · BitTorrent")
+        replies[0](Event(path: "/First.m4b", provider: "Golden Audiobooks"))
+        XCTAssertEqual(Store(directory: root).downloads.first?.sourceLabel, "Golden Audiobooks · HTTPS")
+        XCTAssertEqual(transferLabel("I Am Going To Read"), "I Am Going To Read · HTTPS")
+    }
 
     func testNewResultsCannotRetargetAPeerPrompt() async throws {
         let store = Store { payload, reply in
