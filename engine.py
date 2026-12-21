@@ -57,7 +57,7 @@ def offer(b, index):
                 narrator=b.narrator, collection=b.collection, source=source, route=route, facts=facts, detail=" · ".join(facts.values()))
 
 
-def report(path, info=None, status="Checked"):
+def report(path, info=None, status="Checked", *, downloaded=None):
     r = info or audio.inspect(path)
     m = r["metadata"]
     language = m.get("language") or ""
@@ -71,7 +71,8 @@ def report(path, info=None, status="Checked"):
              "Artwork": "Cover embedded" if m.get("cover") else "No cover",
              "Publisher": m.get("publisher"), "Released": m.get("date")}
     facts = {k: str(v) for k, v in facts.items() if v}
-    return dict(path=str(path), message=status + " · " + path.stem, facts=facts,
+    removed = wishlist.fulfill(downloaded, r) if downloaded else []
+    return dict(path=str(path), message=status + " · " + path.stem, facts=facts, removedWishIDs=removed,
                 detail=" · ".join(facts.values()), warnings=r["warnings"],
                 chapters=[c["title"] for c in r["chapters"]])
 
@@ -109,6 +110,9 @@ def run(request):
         return dict(message="App login verified")
     if action == "settings":
         return dict(settings=prefs, enabled=soulseek.ENABLED.is_file())
+    if action == "account":
+        profile = soulseek.account(request.get("command", "status"), request.get("username", ""), request.get("password", ""))
+        return dict(account=profile, enabled=profile["enabled"])
     if action == "wishlist":
         return dict(wishes=wishlist.edit(request.get("command", "list"), title=request.get("title", ""),
                                          author=request.get("author", ""), ident=request.get("wish", "")))
@@ -183,6 +187,7 @@ def run(request):
         path = library.destination(b)
         if job and prefs["repair"] and not b.parts and (client.workspace / "repair").is_file():
             book_actions.fix(path, progress)
+            return report(path, status="Saved and verified", downloaded=b)
         return report(path)
     if route in ("Link", "Active"):
         raise Problem("This edition is already active or only offers a link.")
@@ -217,7 +222,7 @@ def run(request):
             result = report(path, info, "Saved")
             result["warnings"] = ["Repair skipped. " + str(exc), *result["warnings"]]
             return dict(result, provider=provider)
-    return dict(report(path, info, "Saved and verified"), provider=provider)
+    return dict(report(path, info, "Saved and verified", downloaded=b), provider=provider)
 
 
 if __name__ == "__main__":

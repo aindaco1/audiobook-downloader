@@ -1,0 +1,66 @@
+"""Exercise the packaged engine offline with two generated MP3s and private test state."""
+from dataclasses import asdict
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def verify(app, home):
+    os.environ.update(M4B_HOME=str(home), M4B_CACHE=str(home/"Cache"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import join_audio
+    import library
+    from select_books import Book
+
+    resources = app/"Contents/Resources"
+    engine = resources/"BookEngine/BookEngine"
+    env = dict(os.environ, PATH=f"{resources}/Media/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+
+    def run(action, **fields):
+        output = subprocess.check_output([engine], text=True, env=env, timeout=60,
+                                         input=json.dumps(dict(action=action, **fields)) + "\n")
+        return json.loads(output.splitlines()[-1])
+
+    (home/"settings.json").write_text(json.dumps(dict(download=str(home/"Books"), artwork=False, sharing=False)))
+    assert run("diagnostics")["message"] == "Ready"
+    book = Book("Orbit", "A. Writer", lang="English", parts=2, release="ga-" + "b"*16,
+                golden="https://example.invalid/orbit/")
+    dest = library.destination(book)
+    sources = join_audio.original_folder(dest, book)
+    sources.mkdir(parents=True)
+    tracks = [sources/f"{n:03}.mp3" for n in (1, 2)]
+    for n, path in enumerate(tracks, 1):
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                        f"sine=frequency={n*350}:duration=2", "-f", "mp3", str(path)], check=True)
+    digest = join_audio.fingerprint(tracks)
+    marker = sources/"source.sha256"
+    marker.write_text("wrong")
+    ticket = "a"*24
+    (home/"Cache").mkdir(exist_ok=True)
+    (home/"Cache"/f"window-{ticket}.json").write_text(json.dumps(dict(ticket=ticket, books=[asdict(book)])))
+    run("wishlist", command="add", title=book.title, author=book.author)
+    run("wishlist", command="add", title=book.title)
+    wishes = run("wishlist", command="add", title=book.title, author="Other Author")["wishes"]
+    assert len(wishes) == 3
+    assert "error" in run("get", id=0, ticket=ticket) and not dest.exists()
+    assert run("wishlist")["wishes"] == wishes
+    marker.write_text(digest)
+    result = run("get", id=0, ticket=ticket)
+    assert result.get("path") == str(dest), result.get("error")
+    assert len(result["chapters"]) == 2 and join_audio.fingerprint(tracks) == digest
+    assert set(result["removedWishIDs"]) == {w["id"] for w in wishes if w["author"] != "Other Author"}
+    assert [w["author"] for w in run("wishlist")["wishes"]] == ["Other Author"]
+    run("wishlist", command="add", title=book.title)
+    assert run("check", path=str(dest))["chapters"] == result["chapters"]
+    assert len(run("wishlist")["wishes"]) == 2
+    print("Verified packaged engine, rejected changed tracks, joined two chapters and checked wishlist cleanup.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or not __debug__:
+        sys.exit('Run without -O and pass the path to Audiobook Downloader.app')
+    with tempfile.TemporaryDirectory() as directory:
+        verify(Path(sys.argv[1]).resolve(), Path(directory).resolve())

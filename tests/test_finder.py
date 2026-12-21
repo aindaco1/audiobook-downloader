@@ -224,11 +224,14 @@ class Transfer(unittest.TestCase):
         cls.mime, cls.payload = "audio/x-m4b", self.media
         self.calls.clear()
         self.dest = self.root / self._testMethodName
+        self.enterContext(patch("preferences.HOME", self.root / ("state-" + self._testMethodName)))
         self.client = Client(self.dest / "cache")
         self.book = shelf.lookup(self.client, ID[:12])
 
     def test_tui_download_and_reopen(self):
         import tui
+        import wishlist
+        wishlist.edit("add", title="Orbit", author="Zoë Quinn")
         rows = [("\n", 0), ("\n", 0), ("q", 0)]
         with patch.object(audio.library, "DESKTOP", self.dest), patch.object(tui, "Client", return_value=self.client), \
              patch("finder.extra_sources", return_value=[]), patch("bay.search", return_value=([], False)), \
@@ -237,6 +240,7 @@ class Transfer(unittest.TestCase):
             tui.results(None, "title", "Orbit")
         path = self.dest / "Audiobooks" / "Zoë Quinn" / "Orbit.m4b"
         self.assertEqual(self.calls.count(("GET", "/file/Orbit.m4b")), 1)
+        self.assertFalse(any(row["title"] == "Orbit" for row in wishlist.edit()))
         self.assertEqual(repair.MP4(path)["stik"], [2])
         self.assertEqual((self.dest / "M4B Originals" / "Zoë Quinn" / path.name).read_bytes(), self.media)
 
@@ -443,10 +447,13 @@ class Transfer(unittest.TestCase):
 
     def test_repair_after_download(self):
         from cli import save
+        import wishlist
+        wishlist.edit("add", title="Orbit")
         from contextlib import redirect_stdout
         from io import StringIO
         with redirect_stdout(StringIO()):
             save(self.client, ID, self.dest, repair=True)
+        self.assertFalse(any(row["title"] == "Orbit" for row in wishlist.edit()))
         self.assertEqual((self.dest / "M4B Originals" / "Orbit.m4b").read_bytes(), self.media)
         self.assertEqual(repair.MP4(self.dest / "Orbit.m4b")["stik"], [2])
 

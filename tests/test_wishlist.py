@@ -3,12 +3,16 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
+import cli
 import engine
 import finder
+import library
 import preferences
 import search_query
+import tui
 import wishlist
 from net import Client, Problem, Stalled
 from select_books import Book, matches
@@ -81,6 +85,86 @@ class Wishlist(unittest.TestCase):
         path.write_text("{")
         self.assertRaises(Problem, wishlist.edit, "add", title="Book")
         self.assertEqual(path.read_text(), "{")
+
+    def test_only_matching_work_and_title_only_wishes_leave_the_list(self):
+        wishlist.edit("add", title="Orbit")
+        wishlist.edit("add", title="Orbit", author="Another Writer")
+        wishlist.edit("add", title="Orbit II", author="A Writer")
+        book = replace(self.book, title="05 Órbit (read by Jo)")
+        self.assertEqual(len(wishlist.fulfill(book, {"metadata": {}})), 2)
+        self.assertEqual(wishlist.fulfill(book, {"metadata": {}}), [])
+        self.assertEqual([(w["title"], w["author"]) for w in wishlist.edit()],
+                         [("Orbit", "Another Writer"), ("Orbit II", "A Writer")])
+
+    def test_simultaneous_completions_do_not_restore_or_drop_other_wishes(self):
+        books = [Book(f"Book {i}", "Writer") for i in range(8)]
+        for book in books:
+            wishlist.edit("add", title=book.title)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            removed = list(pool.map(lambda b: wishlist.fulfill(b, {"metadata": {}}), books))
+        self.assertEqual([len(ids) for ids in removed], [1] * len(books))
+        self.assertEqual([w["title"] for w in wishlist.edit()], ["Orbit"])
+
+    def test_batch_needs_verified_release_and_matching_library_file(self):
+        book = replace(self.book, release="c"*40)
+        path = library.destination(book)
+        queue = self.home/"queue.json"
+        item = dict(stage="completed", id=book.release, path=str(path), status="Saved and verified")
+        with patch("book_actions.shortlist", return_value=[book]):
+            queue.write_text(json.dumps(dict(items=[item])))
+            self.assertTrue(wishlist.edit())
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"existing")
+            for change in (dict(stage="failed"), dict(id="different"), dict(path="other"), dict(status="Saved")):
+                queue.write_text(json.dumps(dict(items=[dict(item, **change)])))
+                self.assertTrue(wishlist.edit())
+            queue.write_text(json.dumps(dict(items=[item])))
+            self.assertEqual(wishlist.edit(), [])
+            self.assertEqual(path.read_bytes(), b"existing")
+
+    def test_wishlist_error_does_not_fail_verified_download(self):
+        path = self.home/"wishlist.json"
+        path.write_text("{")
+        report = dict(metadata={}, warnings=[])
+        self.assertEqual(wishlist.fulfill(self.book, report), [])
+        self.assertIn("wishlist", report["warnings"][0])
+        self.assertEqual(path.read_text(), "{")
+
+    def test_verified_engine_transfer_only_after_final_inspection(self):
+        item, = wishlist.edit()
+        path = self.home/"Orbit.m4b"
+        path.write_bytes(b"file")
+        report = dict(metadata={"author": self.book.author, "narrator": None}, warnings=[],
+                      chapters=[], duration=50, codec="aac", kbps=128)
+        request = dict(action="get", id=0, ticket=self.page([self.book])["ticket"])
+        with patch("fallback.download", return_value=(path, report)), patch("book_actions.fix") as fix:
+            fix.side_effect = Problem("repair skipped")
+            self.assertFalse(engine.run(request)["removedWishIDs"])
+            self.assertTrue(wishlist.edit())
+            fix.side_effect = None
+            with patch("audio.inspect", side_effect=Problem("incomplete")):
+                self.assertRaises(Problem, engine.run, request)
+            self.assertTrue(wishlist.edit())
+            with patch("audio.inspect", return_value=report):
+                self.assertFalse(engine.run(dict(action="check", path=str(path)))["removedWishIDs"])
+                self.assertTrue(wishlist.edit())
+                self.assertEqual(engine.run(request)["removedWishIDs"], [item["id"]])
+        self.assertFalse(wishlist.edit())
+
+    def test_cli_join_and_tui_reinspection(self):
+        joined = replace(self.book, parts=3)
+        path = self.home/"Orbit.m4b"
+        info = dict(metadata={"author": "A. Writer", "narrator": None, "language": "eng"}, codec="aac", kbps=128, chapters=[], warnings=[])
+        with patch("cli.lookup", return_value=joined), patch("fallback.download", return_value=(path, info)), \
+             patch("cli.print_report"), patch("builtins.print"):
+            cli.save(Client(), "id", self.home)
+        self.assertFalse(wishlist.edit())
+        wishlist.edit("add", title="Orbit")
+        with patch("tui.message"), patch("audio.inspect", return_value=info):
+            tui.process(None, path, False)
+            self.assertTrue(wishlist.edit())
+            tui.process(None, path, False, joined=info, downloaded=joined)
+            self.assertFalse(wishlist.edit())
 
     def page(self, books, **kwargs):
         request = dict(action="find", query="Orbit", page=1, expanded=False, queue=True, field="title")

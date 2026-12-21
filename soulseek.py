@@ -1,7 +1,7 @@
 """Short, outbound-only Soulseek sessions for M4B searches and transfers."""
 import asyncio
 import preferences
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import asdict
 import fcntl
 import hashlib
@@ -24,7 +24,7 @@ APP_SERVICE = "Audiobook Downloader - Soulseek"
 ENABLED = preferences.HOME / "soulseek.on"
 
 
-def credentials(create=False, *, migrate=None):
+def credentials(create=False, *, migrate=None, optional=False, replacement=None, forget=False):
     """The signed helper owns its item. The terminal keeps its original login."""
     app = getattr(sys, "frozen", False)
     service = APP_SERVICE if app else SERVICE
@@ -39,6 +39,10 @@ def credentials(create=False, *, migrate=None):
                 raise Problem("Could not open Keychain without interaction.")
         vault = Keyring()
         saved = vault.get_password(service, "Finder")
+        if forget:
+            if saved is not None:
+                vault.delete_password(service, "Finder")
+            return None
         if migrate is not None:
             if (not app or not ENABLED.is_file() or
                     not re.fullmatch(r"reader[0-9a-f]{14}", migrate.get("username", "")) or
@@ -46,12 +50,23 @@ def credentials(create=False, *, migrate=None):
                 raise Problem("Invalid migration request.")
             if saved and json.loads(saved) != migrate:
                 raise Problem("Existing app login kept.")
-        if saved is None and (create or migrate is not None):
-            data = migrate or dict(username="reader" + secrets.token_hex(7), password=secrets.token_hex(12))
-            vault.set_password(service, "Finder", json.dumps(data))
-            saved = vault.get_password(service, "Finder")
-            if not saved or json.loads(saved) != data:
-                raise Problem("Could not verify the new Keychain entry.")
+        if replacement or (saved is None and (create or migrate is not None)):
+            data = replacement or migrate or dict(username="reader" + secrets.token_hex(7), password=secrets.token_hex(12))
+            previous = saved
+            try:
+                vault.set_password(service, "Finder", json.dumps(data))
+                saved = vault.get_password(service, "Finder")
+                if not saved or json.loads(saved) != data:
+                    raise Problem("Could not verify the new Keychain entry.")
+            except Exception:
+                if previous is not None:
+                    vault.set_password(service, "Finder", previous)
+                elif replacement:
+                    with suppress(Exception):
+                        vault.delete_password(service, "Finder")
+                raise
+        if saved is None and optional:
+            return None
         if not saved:
             raise Problem("Turn Soulseek off and on in Settings to set up the app login." if app
                           else "Run ./m4b soulseek on to set up the terminal login.")
@@ -75,7 +90,7 @@ async def check_session(client):
     try:
         await client.execute(GetUserStatusCommand(client.session.user.name), response=True, timeout=6)
     except TimeoutError:
-        raise Stalled("Signed in, but server replies timed out. Try another network.") from None
+        raise Stalled("Login accepted, but server replies timed out. Session closed. Try another network.") from None
 
 
 def make_client(folder, identity):
@@ -96,15 +111,30 @@ def make_client(folder, identity):
     return SoulSeekClient(settings)
 
 
-@asynccontextmanager
-async def session(folder=None, *, setup=False, probe=False):
-    if not setup and not ENABLED.is_file():
-        raise Problem("Soulseek is off. Use K or ./m4b soulseek on.")
+@contextmanager
+def login_lock():
     ENABLED.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
-    lock = ENABLED.with_suffix(".lock").open("a")
+    with ENABLED.with_suffix(".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Busy("Another Soulseek search or transfer is active.") from None
+        yield
+
+
+@asynccontextmanager
+async def session(folder=None, *, setup=False, probe=False, identity=None):
+    if not setup and not probe and not ENABLED.is_file():
+        raise Problem("Soulseek is off. Use K or ./m4b soulseek on.")
+    with login_lock():
+        async with _connection(folder, setup, probe, identity) as client:
+            yield client
+
+
+@asynccontextmanager
+async def _connection(folder, setup, probe, identity):
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        client = make_client(folder or ENABLED.parent, credentials(create=setup))
+        client = make_client(folder or ENABLED.parent, identity or credentials(create=setup))
         try:
             async with asyncio.timeout(12):
                 await client.start()
@@ -120,20 +150,16 @@ async def session(folder=None, *, setup=False, probe=False):
             await asyncio.wait_for(client.stop(), 5)
     except Problem:
         raise
-    except BlockingIOError:
-        raise Busy("Another Soulseek search or transfer is active.") from None
     except ImportError:
         raise Problem("Install the Finder requirements to enable Soulseek.") from None
     except (TimeoutError, ConnectionError):
         raise Stalled("Connection timed out.") from None
     except Exception as exc:
         if type(exc).__name__ == "AuthenticationError":
-            raise Problem("The dedicated login was rejected.") from None
+            raise Problem("The Soulseek login was rejected.") from None
         if type(exc).__name__ in ("ConnectionFailedError", "ConnectionReadError", "ConnectionWriteError"):
             raise Stalled("Soulseek connection interrupted.") from None
         raise Problem(f"Session failed ({type(exc).__name__}).") from None
-    finally:
-        lock.close()
 
 
 async def register():
@@ -208,7 +234,84 @@ def configure(action):
         ENABLED.unlink(missing_ok=True)
     if not ENABLED.is_file():
         return "Soulseek off"
-    return "Soulseek on · " + ("completed M4Bs shared" if preferences.settings()["sharing"] else "sharing off")
+    return "Soulseek on · " + ("sharing enabled during sessions" if preferences.settings()["sharing"] else "sharing off")
+
+
+def scope():
+    return "Mac app" if getattr(sys, "frozen", False) else "Terminal"
+
+
+def session_label(client):
+    if not client.session or client.network.server_connection.state.name != "CONNECTED":
+        return "Disconnected · sharing inactive"
+    count = sum(len(d.items) for d in client.shares.shared_directories)
+    return f"{scope()} signed in · {count} M4Bs indexed for sharing"
+
+
+async def session_status():
+    """Ask the authenticated local session. A preference or a socket alone is not proof."""
+    try:
+        with login_lock():
+            return "Idle · signed out · sharing inactive"
+    except Busy:
+        pass
+    path = ENABLED.with_suffix(".sock")
+    if not path.parent.stat().st_mode & 0o077:
+        try:
+            async with asyncio.timeout(2):
+                reader, writer = await asyncio.open_unix_connection(path)
+                try:
+                    writer.write(b'{"status":true}\n')
+                    await writer.drain()
+                    state = json.loads(await reader.readline())
+                    if isinstance(state, str):
+                        return state
+                finally:
+                    writer.close()
+        except (OSError, ValueError, TimeoutError):
+            pass
+    return "Busy or connecting · sharing unconfirmed"
+
+
+async def check_login(identity):
+    async with session(probe=True, identity=identity):
+        if identity:
+            credentials(replacement=identity)
+
+
+def account(command="status", username="", password=""):
+    """The public response never contains a password. Probes never share files."""
+    note = ""
+    if command == "forget":
+        with login_lock():
+            credentials(forget=True)
+            ENABLED.unlink(missing_ok=True)
+        note = "Local login forgotten. Soulseek is off."
+    elif command in ("test", "login"):
+        identity = None
+        if command == "login":
+            if (not isinstance(username, str) or not isinstance(password, str)
+                    or not username.strip() or not username.isprintable() or len(username) > 128
+                    or not password or not password.isprintable() or len(password) > 512):
+                raise Problem("Enter a username and password without control characters.")
+            identity = dict(username=username.strip(), password=password)
+        asyncio.run(check_login(identity))
+        note = ("Login verified and saved in Keychain." if identity else
+                "Sign-in and server reply verified. Test session closed.")
+    elif command != "status":
+        raise Problem("Unknown account action.")
+    login = credentials(optional=True)
+    prefs = preferences.settings()
+    return dict(username=login["username"] if login else "", scope=scope(), enabled=ENABLED.is_file(),
+                session=asyncio.run(session_status()), sharing=prefs["sharing"], note=note,
+                eligible=len(completed(Path(prefs["share"]))) if prefs["sharing"] else 0)
+
+
+def account_lines(profile):
+    name = profile["username"] or "No saved login"
+    sharing = f'{profile["eligible"]} eligible M4Bs · sharing during sessions' if profile["sharing"] else "Sharing disabled"
+    return [f'{profile["scope"]} login · {name}', profile["session"], sharing,
+            "Search enabled" if profile["enabled"] else "Search disabled", *([profile["note"]] if profile["note"] else [])]
 
 
 def partial_path(book, directory):
@@ -341,7 +444,7 @@ async def search(client, author, title, seconds=9):
 
 @asynccontextmanager
 async def share_searches(client, *, enabled=True):
-    """Reuse a logged-in peer connection for a concurrent local search only."""
+    """Accept local searches and session checks over the private socket."""
     path = ENABLED.with_suffix(".sock")
     if not enabled or path.parent.stat().st_mode & 0o077:
         yield
@@ -351,6 +454,10 @@ async def share_searches(client, *, enabled=True):
         try:
             async with asyncio.timeout(15):
                 request = json.loads(await reader.readline())
+                if request == {"status": True}:
+                    writer.write(json.dumps(session_label(client)).encode() + b"\n")
+                    await writer.drain()
+                    return
                 if not (isinstance(request, list) and len(request) == 2
                         and all(isinstance(q, str) and len(q) <= 512 for q in request)):
                     return

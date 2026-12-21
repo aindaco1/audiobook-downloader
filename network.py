@@ -32,11 +32,11 @@ def probe(name):
                 return result("Off", "Enable in Settings")
             async def verify():
                 async with soulseek.session(probe=True):
-                    return result("Reachable", "Login and server reply verified · peers vary")
+                    return result("Reachable", "Login and reply verified · test session closed")
             try:
                 return asyncio.run(verify())
             except soulseek.Busy:
-                return result("In use", "Existing session left connected")
+                return result("In use", asyncio.run(soulseek.session_status()))
             except Stalled as exc:
                 return result("Stalled", str(exc))
             except Problem as exc:

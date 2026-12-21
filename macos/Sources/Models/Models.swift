@@ -73,10 +73,18 @@ struct Batch: Decodable {
     var live: Bool { running && Date().timeIntervalSince1970 - updated < 45 }
 }
 
+struct SoulseekAccount: Decodable {
+    let username, scope, session, note: String
+    let enabled, sharing: Bool
+    let eligible: Int
+}
+
 struct Event: Decodable {
+    var account: SoulseekAccount?
     var settings: Options?
     var enabled: Bool?
     var wishes: [Wish]?
+    var removedWishIDs: [String]?
     var recommendedID: Int?
     var books: [Edition]?
     var ticket: String?

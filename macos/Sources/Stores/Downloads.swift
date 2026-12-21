@@ -173,6 +173,9 @@ extension Store {
             return
         } else if let path = event.path {
             item.stage = .completed
+            if let removed = event.removedWishIDs, !removed.isEmpty {
+                wishes.removeAll { removed.contains($0.id) }
+            }
             let summary = event.message?.replacingOccurrences(of: " · " + item.edition.title, with: "")
             item.message = [summary, event.detail].compactMap { $0 }.joined(separator: " · ")
             if results?.ticket == item.ticket, let row = results?.books?.firstIndex(where: { $0.id == item.edition.id }) {

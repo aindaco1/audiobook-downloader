@@ -242,7 +242,8 @@ class SessionHealth(unittest.TestCase):
                  patch("soulseek.index_audio") as share:
                 row = network.probe("Soulseek")
                 self.assertEqual(row["state"],"Stalled")
-                self.assertIn("Signed in", row["detail"])
+                self.assertIn("Login accepted", row["detail"])
+                self.assertIn("Session closed", row["detail"])
                 client.execute.side_effect = None
                 self.assertEqual(network.probe("Soulseek")["state"], "Reachable")
                 share.assert_not_called()

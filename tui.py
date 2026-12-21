@@ -59,14 +59,15 @@ def message(win, title, lines, wait=True, footer=None):
         win.get_wch()
 
 
-def prompt(win, label):
+def prompt(win, label, *, secret=False):
     value = ""
     while True:
         screen(win, label, "Enter  Continue     Esc  Back")
-        draw(win, 4, "> " + value[-max(1, win.getmaxyx()[1]-8):] + "▏")
+        display = "•" * len(value) if secret else value
+        draw(win, 4, "> " + display[-max(1, win.getmaxyx()[1]-8):] + "▏")
         key = win.get_wch()
         if key in ENTER or key == "\x1b":
-            return "" if key == "\x1b" else value.strip()
+            return "" if key == "\x1b" else (value if secret else value.strip())
         if key in (curses.KEY_BACKSPACE, "\x7f", "\b"):
             value = value[:-1]
         elif isinstance(key, str) and key.isprintable():
@@ -169,12 +170,14 @@ def check_peers(win, b, preview, result=None):
             return not preview and key in ("d", "D")
 
 
-def process(win, path, fix, joined=None):
+def process(win, path, fix, joined=None, *, downloaded=None):
     status = "Joined · originals in M4B Originals" if joined else "Checked"
     if fix:
         result = fix_copy(path, indicator(win, path.name))
         status = "Repaired · original in M4B Originals" if result["status"] == "verified" else "Checked · unchanged"
     r = joined or audio.inspect(path)
+    if downloaded:
+        wishlist.fulfill(downloaded, r)
     m = r["metadata"]
     lines = [str(path), f"{m['author'] or '?'}   ·   Read by {m['narrator'] or '?'}",
              f"{m['language'] or '?'}   ·   {r['codec']} {r['kbps'] or '?'} kb/s   ·   {len(r['chapters'])} markers",
@@ -334,7 +337,7 @@ def results(win, field, query, author=""):
                                 progress(availability.lines()[0] + " · Checking other sources…")
                             alternate = fallback.alternatives(client, b, progress=progress) if auto else None
                             if alternate:
-                                process(win, alternate[0], prefs["repair"])
+                                process(win, alternate[0], prefs["repair"], downloaded=b)
                                 continue
                             if not check_peers(win, b, False, availability):
                                 continue
@@ -364,13 +367,61 @@ def results(win, field, query, author=""):
                             continue
                     progress("Connecting…")
                     path, info = fallback.download(client, b, progress=progress, auto=auto, artwork=prefs["artwork"])
-                    process(win, path, prefs["repair"] and not b.parts, info if b.parts else None)
+                    process(win, path, prefs["repair"] and not b.parts, info if b.parts else None, downloaded=b)
                 except KeyboardInterrupt:
                     message(win, "Stopped", ["Completed downloads remain in your library."])
                 except (Problem, OSError, RuntimeError) as exc:
                     message(win, "Could not finish", [str(exc)])
                 finally:
                     rows[index] = label(b)
+
+
+def soulseek_screen(win):
+    while True:
+        try:
+            lines = soulseek.account_lines(soulseek.account())
+        except Problem as exc:
+            lines = [soulseek.configure("status"), str(exc)]
+        message(win, "Soulseek account", lines + ["The Mac app has a separate Keychain login."],
+                False, "E On/off   T Test   L Login   F Forget   R Refresh   Esc Back")
+        key = win.get_wch()
+        if isinstance(key, str):
+            key = key.lower()
+        if key in BACK or key in ENTER:
+            return
+        if key == "e":
+            action = "off" if soulseek.ENABLED.is_file() else "on"
+            prefs = preferences.settings()
+            lines = (["Keep the login in Keychain and stop including Soulseek results."] if action == "off" else
+                     ["Create or reuse a free login in this Mac’s Keychain.",
+                      "Peers can see searches and your IP.",
+                      "Share completed M4Bs while connected in " + prefs["share"]
+                      if prefs["sharing"] else "Sharing is off."])
+            message(win, "Soulseek", lines, False, f"Enter Turn {action}    Esc Back")
+            if win.get_wch() in ENTER:
+                message(win, "Soulseek", ["Changing settings…"], False)
+                soulseek.configure(action)
+            continue
+        username = password = ""
+        if key == "l":
+            username = prompt(win, "Replace terminal login · unused names may register · username")
+            if not username:
+                continue
+            password = prompt(win, "Password · Enter to test and save in Keychain", secret=True)
+            if not password:
+                continue
+        elif key == "f":
+            message(win, "Forget terminal login?", ["This turns off Soulseek in both interfaces.",
+                    "A generated password may be lost. The Mac app login stays in Keychain."],
+                    False, "Y Forget    Any other key Cancel")
+            if win.get_wch() not in ("y", "Y"):
+                continue
+        elif key != "t":
+            continue
+        message(win, "Soulseek", ["Working…"], False)
+        profile = soulseek.account({"t": "test", "l": "login", "f": "forget"}[key], username, password)
+        password = ""
+        message(win, "Soulseek account", soulseek.account_lines(profile))
 
 
 def main(win):
@@ -382,7 +433,7 @@ def main(win):
              "N   Network status", "C   Check local file", "R   Repair local file", ""]
     index = 0
     while True:
-        items[-1] = "K   " + soulseek.configure("status")
+        items[-1] = "K   Soulseek account · " + soulseek.configure("status").removeprefix("Soulseek ")
         key, index = choose(win, "Audiobooks", items, "↑ ↓  Choose     Enter  Select     Q  Quit", index)
         if key in ENTER:
             key = items[index][0].lower()
@@ -394,17 +445,7 @@ def main(win):
             elif key == "d":
                 downloads(win)
             elif key == "k":
-                enabled = soulseek.ENABLED.is_file()
-                action = "off" if enabled else "on"
-                lines = (["Keep the dedicated login in Keychain and stop including Soulseek results."] if enabled else
-                         ["Create or reuse a dedicated free login in this Mac’s Keychain.",
-                          "Peers can see searches and your IP.",
-                          "Share completed M4Bs while connected in " + preferences.settings()["share"]
-                          if preferences.settings()["sharing"] else "Sharing is off."])
-                message(win, "Soulseek", lines, False, f"Enter Turn {action}    Esc Back")
-                if win.get_wch() in ENTER:
-                    message(win, "Soulseek", ["Changing settings…"], False)
-                    message(win, "Soulseek", [soulseek.configure(action)])
+                soulseek_screen(win)
             elif key == "n":
                 network_screen(win)
             elif key in ("t", "a"):

@@ -1,0 +1,28 @@
+# Troubleshooting
+
+Start with the failed row in **Downloads** and the provider's status in **Network**. The status screen checks connectivity from this Mac. It cannot guarantee that a particular edition has a responding peer.
+
+| Symptom | What to do |
+| --- | --- |
+| An author or title returns too few matches | Try a surname or two distinctive words. Remove quotes and author filters. Turn on alternate editions. Check notices for offline providers and cached listings. |
+| No peers or an unknown seed count | An unanswered check means availability is unknown. Let fallback try another source, or inspect a direct edition. Keep the original partial if you plan to retry. |
+| AudioBook Bay is rate limited | Wait for the displayed cooldown. Repeated searches during the cooldown may use saved listings. |
+| Soulseek signs in, then stalls | Refresh Network on another connection. A login alone does not establish that server replies or peer transfers work. Keep the Mac app open with network retry enabled. A paused job needs Resume. |
+| Soulseek login unavailable | Open [Manage Soulseek Account](user-guide.md#soulseek-account) in Settings. Check the Mac login and unlocked Keychain, then choose **Test Login**. Terminal credentials are separate. Never paste a password into a report. |
+| Sharing enabled but session idle | The client signs out between sessions. Refresh the account screen during a search or transfer. Eligible files and live indexed files can differ. |
+| A Golden track fails to decode | Keep the numbered originals and `source.sha256` together. Retry from the same edition. If strict verification still fails, choose another recording. Do not splice unmatched tracks. |
+| Joined size is missing | One or more headers could not be read within the time budget. A future search can refresh cached data. Source size and joined size describe different files. |
+| No chapters after repair | Check the edition, duration and narrator. Without reliable times the file stays unchaptered. Use a recording with an embedded table or provide a verified edition reference. |
+| A wish remains after a transfer | Check for a failed verification, skipped repair, author mismatch or list write warning. Inspect the saved copy before removing the wish manually. A partial search phrase is not an exact title. |
+| Results expired | Search again and select a fresh edition. Leave existing cache files for any jobs still using them. |
+| File already exists or an originals folder is occupied | Inspect that file. For a different edition choose another output directory. Never delete the original to force a retry. |
+| A file extension is still visible | Check Finder's global **Show all filename extensions** preference. The physical filename retains `.m4b`. |
+
+## Update and recovery
+
+1. Let active work finish. Open **Settings → Updates** and note the installed version, last check and automatic check setting.
+2. Use **Check for Updates**. If offline, try again after reconnecting. The library remains available without the update service.
+3. Confirm the version after relaunch. If the update never appears, compare it with the [latest release](https://github.com/aindaco1/audiobook-downloader/releases/latest). Verify you opened the copy in Applications. Preserve the current app and library before replacing anything.
+4. For a reproducible failure, include the app and macOS versions, provider, stage, approximate progress and a redacted error. Follow [security reporting guidance](../SECURITY.md). Developers can use the [release checks](release-runbook.md).
+
+The app keeps state in `~/Library/Application Support/Audiobook Downloader`. Back it up while the app and terminal workers are idle before troubleshooting a damaged list or queue. Deleting the entire folder can lose pending selections and preferences.

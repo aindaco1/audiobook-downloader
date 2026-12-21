@@ -6,7 +6,12 @@ import AppKit
     @Published var tab: Tab = .search
     @Published var options: Options?
     @Published var enabled = false
+    @Published var account: SoulseekAccount?
+    @Published var accountChecked: Date?
+    @Published var accountError: String?
     @Published var wishes = [Wish]()
+    private var wishlistRead: Date?
+    private var completedBatch = Set<String>()
     @Published var wishTitle = ""
     @Published var wishAuthor = ""
     @Published var authorFilter = ""
@@ -32,7 +37,7 @@ import AppKit
     }
     @Published var confirm: Confirmation?
 
-    enum Operation: Hashable { case transfer(UUID), probe, foreground }
+    enum Operation: Hashable { case transfer(UUID), probe, foreground, account }
     struct Activity {
         let title: String
         var message: String
@@ -82,7 +87,7 @@ import AppKit
     func run(_ action: String, _ label: String, _ args: [String: Any] = [:], edition: Edition? = nil,
              ticket: String? = nil) {
         let job = (args["job"] as? String).flatMap(UUID.init(uuidString:))
-        let op: Operation = job.map(Operation.transfer) ?? (action == "probe" ? .probe : .foreground)
+        let op: Operation = job.map(Operation.transfer) ?? (action == "account" ? .account : action == "probe" ? .probe : .foreground)
         guard activities[op] == nil else { return }
         var payload = args
         payload["action"] = action
@@ -90,10 +95,10 @@ import AppKit
         let generation = networkGeneration
         if let edition { payload["id"] = edition.id; payload["ticket"] = selection }
         activities[op] = Activity(title: edition?.title ?? label, message: label)
-        failure = nil
+        if op == .account { accountError = nil } else { failure = nil }
         if action == "find" || action == "saved" { info = nil }
         do {
-            processes[op] = try start(payload) { [weak self] event in
+            processes[op] = try start(payload) { [weak self, args = args.filter { $0.key != "password" }] event in
                 guard let self, let task = self.activities[op] else { return }
                 if let text = event.progress {
                     guard !task.stopping else { return }
@@ -114,6 +119,15 @@ import AppKit
                     return
                 }
                 if task.stopping { return }
+                if op == .account {
+                    self.accountError = event.error
+                    if let profile = event.account {
+                        self.account = profile
+                        self.enabled = profile.enabled
+                        self.accountChecked = Date()
+                    }
+                    return
+                }
                 if let error = event.error {
                     self.failure = op == .probe ? "\(task.title) · \(error)" : error
                     return
@@ -154,7 +168,8 @@ import AppKit
             activities[op] = nil
             if let job {
                 finish(job, Event(error: error.localizedDescription))
-            } else { failure = error.localizedDescription }
+            } else if op == .account { accountError = error.localizedDescription }
+            else { failure = error.localizedDescription }
         }
     }
 
@@ -196,6 +211,7 @@ import AppKit
 
     func wishlist(_ command: String = "list", id: String = "", book: Edition? = nil) {
         let by = book?.author ?? wishAuthor
+        wishlistRead = wishlistDate
         info = nil
         run("wishlist", "Updating wishlist…", ["command":command, "wish":id,
             "title":book?.title ?? wishTitle, "author":by == "Unknown author" ? "" : by, "fromForm":book == nil])
@@ -239,11 +255,25 @@ import AppKit
         } catch { failure = error.localizedDescription }
     }
 
+    private var wishlistDate: Date? {
+        try? directory?.appendingPathComponent("wishlist.json")
+            .resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
     func refreshBatch() async {
         guard let url = directory?.appendingPathComponent("queue.json") else { return }
         batch = await Task.detached(priority: .utility) { () -> Batch? in
             guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return nil }
             return try? JSONDecoder().decode(Batch.self, from: Data(contentsOf: url))
         }.value
+        // A terminal session or the independent batch can finish while this tab is open.
+        guard !foregroundBusy, !quitting else { return }
+        let completed = Set(batchItems.compactMap { $0.stage == "completed" ? $0.id : nil })
+        let newCompletions = !completed.isSubset(of: completedBatch)
+        completedBatch = completed
+        if newCompletions || (tab == .wishlist && wishlistRead != wishlistDate) {
+            wishlistRead = wishlistDate
+            run("wishlist", "Refreshing wishlist…")
+        }
     }
 }

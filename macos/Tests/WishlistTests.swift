@@ -17,6 +17,28 @@ import XCTest
         return store
     }
 
+    func testAccountStatusIsIndependentOfSearchAndQueue() async throws {
+        let store = makeStore()
+        store.run("find", "Searching")
+        store.run("account", "Checking", ["command": "status"])
+        XCTAssertEqual(requests[1]["action"] as? String, "account")
+        XCTAssertNil(requests[1]["password"])
+        XCTAssertTrue(store.foregroundBusy)
+        let reply = Data(#"{"account":{"scope":"Mac app","username":"reader","enabled":false,"sharing":true,"session":"Idle","eligible":2,"note":""}}"#.utf8)
+        replies[1](try JSONDecoder().decode(Event.self, from: reply))
+        XCTAssertEqual(store.account?.eligible, 2)
+        XCTAssertFalse(store.enabled)
+        XCTAssertNotNil(store.accountChecked)
+        store.run("account", "Testing", ["command": "test"])
+        replies[2](Event(error: "Timeout"))
+        XCTAssertEqual(store.accountError, "Timeout")
+        XCTAssertEqual(store.account?.username, "reader")
+        XCTAssertTrue(store.foregroundBusy)
+        XCTAssertNil(store.failure)
+        replies[0](Event(books: []))
+        XCTAssertFalse(store.busy)
+    }
+
     func testSaveAndFindQueuesOnlyByExplicitRequest() async throws {
         let store = makeStore()
         store.wishTitle = wish.title
@@ -52,6 +74,22 @@ import XCTest
         XCTAssertFalse(network.changed(to: nil))
         XCTAssertTrue(network.changed(to: "wifi-2"))
         XCTAssertFalse(network.changed(to: "wifi-2"))
+    }
+
+    func testVerifiedDownloadRemovesOnlyConfirmedWishlistIDs() async throws {
+        let store = makeStore()
+        let other = Wish(id: "2", title: wish.title, author: "Other", cached: false, owned: false)
+        store.wishes = [wish, other]
+        store.enqueue(edition, ticket: "ticket")
+        store.tab = .wishlist
+        replies[0](Event(error: "Stalled", networkStall: true))
+        XCTAssertEqual(store.wishes.count, 2)
+        store.resume(store.downloads[0].id)
+        let data = Data(#"{"path":"/books/First.m4b","removedWishIDs":["1"]}"#.utf8)
+        replies[1](try JSONDecoder().decode(Event.self, from: data))
+        XCTAssertEqual(store.wishes.map(\.id), [other.id])
+        XCTAssertEqual(store.tab, .wishlist)
+        XCTAssertEqual(store.downloads.first?.stage, .completed)
     }
 
     func testRetryReusesJobAndHonorsPauseRemoveAndSettings() async {

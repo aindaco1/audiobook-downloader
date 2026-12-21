@@ -12,3 +12,11 @@ dist/
 *.part
 *.partial/
 saved.json
+wishlist.json
+wishlist.lock
+downloads.json
+queue.json
+batch-actions.json
+settings.json
+Transfers/
+Cache/

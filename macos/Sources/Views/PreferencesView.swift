@@ -34,6 +34,9 @@ struct PreferencesView: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 .disabled(store.busy)
+                Section {
+                    SoulseekAccountButton(store: store)
+                }
                 Section("After downloading") {
                     Toggle("Standardize metadata and repair chapter numbering", isOn: model.repair)
                     Toggle("Find missing chapters and match titles to the recording", isOn: model.names).disabled(!options.repair)

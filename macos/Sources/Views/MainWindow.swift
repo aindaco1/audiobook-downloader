@@ -222,6 +222,7 @@ struct MainWindow: View {
                 Text(store.checked.map { "Checked at " + $0.formatted(date: .omitted, time: .standard) } ?? "Check connections from this Mac.")
                     .foregroundStyle(.secondary)
                 Spacer()
+                SoulseekAccountButton(store: store)
                 Button("Refresh") { store.checkNetwork() }.disabled(store.foregroundBusy)
             }
             ForEach(store.endpoints) { row in

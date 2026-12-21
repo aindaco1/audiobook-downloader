@@ -13,7 +13,7 @@ struct WishlistView: View {
                 Button("Add") { add() }.buttonStyle(.borderedProminent)
                     .disabled(empty)
             }.textFieldStyle(.roundedBorder).controlSize(.large).onSubmit { add() }
-            Text("Find editions to compare them. Find & queue starts an exact single-file match and leaves uncertain matches for you to review.")
+            Text("Find & queue starts an exact single-file match. You can review other editions. Verified downloads leave your wishlist automatically.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .disabled(store.foregroundBusy)

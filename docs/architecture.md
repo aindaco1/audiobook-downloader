@@ -1,0 +1,49 @@
+# Architecture
+
+The native app owns windows and scheduling. The Python engine owns books, provider access, storage and verification. The CLI and terminal menu call the same Python functions directly. No web service runs between the app and the engine.
+
+~~~text
+SwiftUI → Store → Engine.start → BookEngine (engine.py)
+                                      ↓
+m4b → cli.py or tui.py → finder / book_actions / fallback
+                                      ↓
+                         audio or join_audio → repair
+                                      ↓
+                         library file → wishlist.fulfill
+~~~
+
+The [app–engine contract](cli-app-contract.md) documents requests, events, settings and storage. Follow the [testing guide](testing.md) to run a workflow without a live provider.
+
+## Search and selection
+
+1. [search_query.py](../search_query.py) parses partial terms, phrases and Boolean operators. [finder.py](../finder.py) dispatches provider queries and applies local checks. [net.py](../net.py) manages requests and caches.
+2. [shelf.py](../shelf.py), [bay.py](../bay.py), [golden.py](../golden.py) and [soulseek.py](../soulseek.py) turn provider data into the shared `Book` model in [select_books.py](../select_books.py). Treat unknown fields as unknown. Listing facts can differ from verified media facts.
+3. Selection groups editions by work. [library.py](../library.py) owns path components. [book_actions.py](../book_actions.py) resolves saved files, joins, direct links, peer routes and active jobs. Never derive a destination directly from a peer's path.
+4. [wishlist.py](../wishlist.py) applies stricter rules for **Find & queue** than discovery. It needs an exact title and one unambiguous author. The Swift client checks the route before enqueueing. A manual choice is required for joins.
+
+## Queue and network
+
+[Store.swift](../macos/Sources/Stores/Store.swift) separates search, probe, account and per-job operations. [Downloads.swift](../macos/Sources/Stores/Downloads.swift) persists jobs and manages slots. A working transfer has its own process. A peer wait of 15 seconds can yield a slot under pressure. Interrupted work is recoverable from saved state. The older batch queue has separate status and controls.
+
+[peer.py](../peer.py) handles BitTorrent probes and transfers. [fallback.py](../fallback.py) compares work identity, source, language, edition and file shape, then verifies a replacement before accepting it. Never treat a peer count as a guarantee. [network.py](../network.py) probes configured services independently.
+
+[soulseek_pool.py](../soulseek_pool.py) multiplexes app downloads over one login. A private local socket lets searches and status checks use the active session. The login lock prevents a second session from evicting the first. [NetworkChanges.swift](../macos/Sources/Services/NetworkChanges.swift) observes route changes. The store limits automatic retries to eligible stalls. User-paused work remains paused.
+
+## Media processing
+
+| Stage | Owner | Invariant |
+| --- | --- | --- |
+| Download and inspect | [audio.py](../audio.py) | Check container, audio packets, duration, chapters and tags. Keep incomplete bytes separate. |
+| Join | [join_audio.py](../join_audio.py), [mp3_repair.py](../mp3_repair.py) | Preserve and fingerprint ordered sources. Accept only recognized repairs. Convert mixed rates and channel layouts for one AAC encode and verify the result. |
+| Repair | [repair.py](../repair.py) | Edit a copy, retain the original, verify audio packet identity and planned changes before replacement. |
+| Match chapters and covers | [chapters.py](../chapters.py), [covers.py](../covers.py) | Preserve names and timing when a recording match is uncertain. Normalize generic labels without inventing chapter boundaries. |
+
+Recording rules live in [repairs.json](../repairs.json), [joins.json](../joins.json) and [covers.json](../covers.json). A matching title alone cannot justify reusing another recording's timing or edits.
+
+## Verified completion
+
+The app's `engine.report` receives a downloaded book only on a successful transfer or successful continuation of its pending repair. The CLI and TUI call `wishlist.fulfill` at the equivalent point. The function locks the list, re-reads it, compares normalized full titles and any specified author, and atomically saves the remaining rows. It returns removed IDs. Swift applies those IDs without replacing other wishes added meanwhile.
+
+The original shortlist seeds the list once. An empty wishlist is valid. The legacy batch path reconciles only a known release with a completed **Saved and verified** record and the expected regular file. A file's presence alone can display **In library**. It cannot fulfill a wish.
+
+If list access fails, surface a warning and keep the verified output. Avoid retrying a transfer to fix a list. See [regression tests](../tests/test_wishlist.py) for failure, concurrency, same-title and title-only cases.
