@@ -40,7 +40,7 @@ def file_hash(path):
 def packet_hash(path):
     # Stream hashes include packet boundaries, DTS, PTS, duration and codec configuration.
     cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file",
-           "-i", str(path), "-map", "0:a", "-c:a", "copy", "-f", "framehash", "-hash", "sha256", "-"]
+           "-i", str(path), "-map", "0:a", "-c:a", "copy", "-fflags", "+bitexact", "-f", "framehash", "-hash", "sha256", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         result = digest(proc.stdout)
         if proc.wait():
@@ -88,6 +88,55 @@ def chapter_metadata(chapters):
     return ("\n".join(lines)+"\n").encode()
 
 
+def preserve_gapless_edits(target, tags):
+    """FFmpeg 8 can remove the encoder delay but leave end padding in the edit list.
+    Shorten only the three matching container durations on our temporary copy.
+    The encoded media, timestamps and sample table must remain untouched.
+    """
+    values = tags.get("----:com.apple.iTunes:iTunSMPB")
+    if not values or not isinstance(values[0], bytes):
+        return
+    gapless = audio.gapless_samples(values[0].decode("ascii", "replace"))
+    if not gapless or not gapless[1]:
+        return
+    delay, padding, samples = gapless
+    with target.open("r+b") as stream:
+        atoms = Atoms(stream)
+        try:
+            movie = atoms[b"moov.mvhd"]
+            track = atoms[b"moov.trak.tkhd"]
+            media = atoms[b"moov.trak.mdia.mdhd"]
+            edits = atoms[b"moov.trak.edts"]
+        except KeyError:
+            return
+        # Version 0 stores 32-bit times. Version 1 uses 64 bits.
+        def header(atom, track=False):
+            data = atom.read(stream)[1]
+            width = 8 if data[0] == 1 else 4
+            offset = 4 + 2 * width + (8 if track else 4)
+            return (atom.offset + 8 + offset, width, int.from_bytes(data[offset:offset+width], "big"),
+                    int.from_bytes(data[offset-4:offset], "big"))
+
+        mv, tk, md = header(movie), header(track, True), header(media)
+        edit = edits.read(stream)[1]
+        if len(edit) not in (28, 36) or edit[4:8] != b"elst" or edit[12:16] != b"\0\0\0\1":
+            return
+        width = 8 if edit[8] == 1 else 4
+        if len(edit) != 20 + 2*width or edit[-4:] != b"\0\1\0\0":
+            return
+        el = (edits.offset + 8 + 16, width, int.from_bytes(edit[16:16+width], "big"), None)
+        if int.from_bytes(edit[16+width:-4], "big") != delay or md[2] != sum(gapless):
+            return
+        scale, rate = mv[3], md[3]
+        if not rate or not scale or samples * scale % rate:
+            return
+        fields = (mv, tk, el)
+        if all(value * rate == (samples + padding) * scale for _, _, value, _ in fields):
+            for offset, size, _, _ in fields:
+                stream.seek(offset)
+                stream.write((samples * scale // rate).to_bytes(size, "big"))
+
+
 def write_copy(source, target, tags, chapters, language, remux):
     if remux:
         # Write both QuickTime text and Nero chapters. No audio encoder runs.
@@ -103,6 +152,8 @@ def write_copy(source, target, tags, chapters, language, remux):
     else:
         shutil.copyfile(source, target)
     write_tags(target, tags)
+    if remux:
+        preserve_gapless_edits(target, tags)
 
 
 def write_tags(target, tags):
@@ -168,6 +219,48 @@ def verify(source, target, tags, chapters, language, before, remux):
     return fingerprint
 
 
+def normalize(tags, *, title="", author=""):
+    """Return a consistent set of MP4 library fields, preserving edition details."""
+    from select_books import Book, edition_title, norm
+    def first(key):
+        return str((tags.get(key) or [""])[0]).strip()
+
+    artist, album_artist = first("©ART"), first("aART")
+    if not author or norm(author) == "unknown author":
+        author = artist or album_artist
+    narrator = first("©nrt")
+    # Some stores append the readers to the author. Never infer a narrator
+    # from an uncorroborated composer or split a list of actual coauthors.
+    if album_artist and artist.startswith(album_artist + ", "):
+        rest = artist[len(album_artist) + 2:]
+        if norm(rest) in (norm(narrator), norm(first("©wrt"))):
+            author, narrator = album_artist, narrator or rest
+    raw = first("©nam")
+    if not title:
+        use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
+        title = first("©alb") if use_album and first("©alb") else raw
+    if raw and library.component(raw, "") == title:
+        title = raw  # retain punctuation that cannot appear in a filename
+    title = edition_title(Book(title, author, narrator)) if title else ""
+    updated = dict(tags)
+    updated.update({"stik": [2], "©gen": ["Audiobook"]})
+    for key, value in (("©nam", title), ("©alb", title), ("©ART", author), ("aART", author), ("©nrt", narrator)):
+        if value:
+            updated[key] = [value]
+    for key, value in (("sonm", title), ("soal", title), ("soar", author), ("soaa", author)):
+        if key in tags and value:
+            updated[key] = [value]
+    # Keep subject classifications available without allowing duplicate
+    # freeform GENRE tags to override the standard iTunes musical genre.
+    old = updated.pop("----:com.apple.iTunes:GENRE", [])
+    if first("©gen") and norm(first("©gen")) not in ("audiobook", "audiobooks", "audio book"):
+        old = [*old, *(str(g).encode() for g in tags["©gen"])]
+    if old:
+        key = "----:com.apple.iTunes:ORIGINAL GENRE"
+        updated[key] = list(dict.fromkeys([*tags.get(key, []), *old]))
+    return updated
+
+
 def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progress=lambda msg: None):
     path = Path(path).expanduser().absolute()
     if path.is_symlink() or not path.is_file() or path.suffix.casefold() != ".m4b":
@@ -181,6 +274,10 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
     original = file_hash(path)
     rule = RECIPES.get(original, {})
     before = audio.inspect(path)
+    if not names and not before["chapters"] and rule.get("packet_sha256") and rule.get("chapters", {}).get("asin"):
+        rule = {k: v for k, v in rule.items() if k != "chapters"}
+    if not rule and names and not before["chapters"]:
+        rule = chapter_names.unmarked(before, RECIPES.values(), lambda: packet_hash(path)) or {}
     rebuild = bool((rule.get("chapters") or {}).get("starts"))
     try:
         # Only a fingerprint-matched timeline can replace an unreadable index.
@@ -188,6 +285,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
         tags = dict(reader(path).tags or {})
     except MutagenError as exc:
         raise Problem("Unreadable M4B metadata. Original retained.") from exc
+    initial = dict(tags)
     if not rule:
         progress("Matching story and chapter titles to this recording…")
         plan = chapter_names.recorded(before, RECIPES.values(), lambda: packet_hash(path))
@@ -206,18 +304,26 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
     changes = {key: [value] for key, value in rule.get("tags", {}).items()}
     if len(tags.get("©pub", [])) > 1 and len(set(tags["©pub"])) == 1:
         changes.setdefault("©pub", tags["©pub"][:1])
-    if tags.get("stik") != [2]:
-        changes["stik"] = [2]  # iTunes media kind: audiobook
-    if not tags.get("aART") and tags.get("©ART"):
-        changes["aART"] = tags["©ART"]
     if "©day" in changes and tags.get("©day") and tags["©day"] != changes["©day"]:
         changes.setdefault("----:com.apple.iTunes:ORIGINAL YEAR", [tags["©day"][0].encode()])
     publisher = "----:com.apple.iTunes:publisher"
     if "©pub" in changes and publisher in tags:
         # An ebook credit in this field can mask the corrected audiobook publisher.
         tags.setdefault("----:com.apple.iTunes:ORIGINAL PUBLISHER", []).extend(tags.pop(publisher))
-    changes = {key: value for key, value in changes.items() if tags.get(key) != value}
     tags.update(changes)
+    managed = path.parent.parent == library.root()
+    title = path.stem if managed or not (tags.get("©nam") or tags.get("©alb")) else ""
+    author = path.parent.name if managed else ""
+    tags = normalize(tags, title=title, author=author)
+    changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
+    if names and not before["chapters"] and not rule.get("chapters"):
+        import covers
+        progress("Checking published chapter times against this recording…")
+        plan = chapter_names.recover(path, tags, before, covers.catalog_asin)
+        if plan:
+            rule = dict(rule, chapters=plan)
+        else:
+            progress("No verified chapter match. Keeping the recording as supplied.")
     if artwork:
         import covers
         image = covers.upgrade(tags, before["duration"], progress)
@@ -225,6 +331,8 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
             tags["covr"] = changes["covr"] = [image]
     chapters = chapter_plan(before, rule.get("chapters"))
     language = rule.get("language")
+    if language == before["metadata"].get("language"):
+        language = None
     remux = bool(rebuild or language or chapters != before["chapters"])
     summary = {"file": path.name, "original_sha256": original, "tags": list(changes),
                "language": language, "chapters": rule.get("chapters"), "status": "unchanged"}
@@ -232,8 +340,8 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
         return summary
     if dry_run:
         return dict(summary, status="preview")
-    if "covr" in changes and backup.is_file() and not backup.is_symlink():
-        backup = backup.with_name(f"{path.stem} (before cover {original[:8]}).m4b")
+    if backup.is_file() and not backup.is_symlink() and (managed or "covr" in changes):
+        backup = backup.with_name(f"{path.stem} (before repair {original[:12]}).m4b")
     if backup.parent.is_symlink() or backup.exists() or backup.is_symlink():
         raise Problem("A backup already exists or its directory is a link. No files changed.")
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".m4b-repair-") as directory:

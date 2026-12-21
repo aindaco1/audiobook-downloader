@@ -1,6 +1,7 @@
 """Fill generic story and chapter labels only with recording-specific evidence."""
 import hashlib
 import re
+import subprocess
 
 import requests
 
@@ -44,6 +45,23 @@ def fill(local, labels):
         return {"titles": result}
 
 
+def same_recording(recipe, key):
+    # FFmpeg 8 and 9 can report different final packet lengths for gapless AAC.
+    # Accept only complete fingerprints measured on the same known recording.
+    return key and key in (recipe.get("packet_sha256"), recipe.get("alternative_packet_sha256"))
+
+
+def unmarked(report, recipes, fingerprint):
+    """Restore a known recording even if artwork or other tags have changed."""
+    if report["chapters"]:
+        return
+    candidates = [r for r in recipes if r.get("packet_sha256") and r.get("chapters", {}).get("starts")
+                  and abs(r.get("duration", -1) - report["duration"]) < .001]
+    if candidates:
+        key = fingerprint()
+        return next((r for r in candidates if same_recording(r, key)), None)
+
+
 def recorded(report, recipes, fingerprint):
     """A retagged file can keep the same audio and exact chapter boundaries."""
     marks = report["chapters"]
@@ -52,30 +70,40 @@ def recorded(report, recipes, fingerprint):
     key = timeline(report)
     for recipe in recipes:
         if (recipe.get("timeline_sha256") == key and recipe.get("packet_sha256")
-                and recipe["packet_sha256"] == fingerprint()):
+                and same_recording(recipe, fingerprint())):
             return fill(marks, recipe["chapters"]["titles"])
 
 
-def match(asin, report, data):
-    """Use the recording's actual chapter boundaries, including split stories."""
-    local = report["chapters"]
+def validated(asin, data, duration, tolerance_ms):
+    """Accept only complete, safe chapter labels for this exact edition."""
     if not asin or not isinstance(data, dict) or data.get("asin") != asin or data.get("isAccurate") is not True:
         return
-    remote = data.get("chapters")
-    if not isinstance(remote, list) or not 2 <= len(remote) <= len(local) <= 255:
+    remote, runtime = data.get("chapters"), data.get("runtimeLengthMs")
+    if not isinstance(remote, list) or not 2 <= len(remote) <= 255:
         return
-    runtime = data.get("runtimeLengthMs")
-    if type(runtime) is not int or abs(runtime - report["duration"] * 1000) > 1000:
+    if type(runtime) is not int or abs(runtime - duration * 1000) > tolerance_ms:
         return
-    titles = []
+    rows = []
     for row in remote:
         if not isinstance(row, dict):
             return
         start, length, title = (row.get(k) for k in ("startOffsetMs", "lengthMs", "title"))
         if type(start) is not int or type(length) is not int or start < 0 or length <= 0:
             return
-        if not isinstance(title, str) or not title.strip() or not title.isprintable():
+        if not isinstance(title, str) or not title.strip() or not title.isprintable() or len(title.encode()) > 255:
             return
+        rows.append((start, length, title.strip()))
+    return rows
+
+
+def match(asin, report, data):
+    """Use the recording's actual chapter boundaries, including split stories."""
+    local = report["chapters"]
+    remote = validated(asin, data, report.get("duration", 0), 1000)
+    if not remote or not len(remote) <= len(local) <= 255:
+        return
+    titles = []
+    for start, length, title in remote:
         first = len(titles)
         if first >= len(local) or abs(start - local[first]["start"] * 1000) > 500:
             return
@@ -90,7 +118,7 @@ def match(asin, report, data):
         if last > first and generic(title):
             return
         for i in range(first, last+1):
-            label = title.strip() + (f" · {i-first+1}" if last > first else "")
+            label = title + (f" · {i-first+1}" if last > first else "")
             if len(label.encode()) > 255:
                 return
             titles.append(label)
@@ -104,7 +132,7 @@ def edition(tags, report):
     if embedded or any(tags.get(k) for k in ID_FIELDS):
         return embedded
     # A recording without an ID still needs an exact author and title and a
-    # complete timing match. Never send title, author or local paths.
+    # complete timing match. Prefer an existing catalog entry.
     metadata = report.get("metadata", {})
     for ref in CATALOG["chapter_editions"]:
         if (norm(metadata.get("title")) == norm(ref["title"])
@@ -112,16 +140,63 @@ def edition(tags, report):
             return ref["asin"]
 
 
-def suggest(tags, report):
-    asin = edition(tags, report)
-    if not asin or not any(generic(c["title"]) for c in report["chapters"]):
+def table(asin):
+    if not isinstance(asin, str) or not re.fullmatch(r"[A-Z0-9]{10}", asin):
         return None
     try:
         # Only the public edition identifier leaves this machine.
         with requests.get(f"https://api.audnex.us/books/{asin}/chapters", timeout=(4, 8),
                           allow_redirects=False) as response:
             if response.status_code == 200:
-                return match(asin, report, response.json())
+                return response.json()
     except (requests.RequestException, ValueError):
         pass  # Missing or unavailable chapter metadata never blocks a local repair.
     return None
+
+
+def suggest(tags, report):
+    asin = edition(tags, report)
+    if asin and any(generic(c["title"]) for c in report["chapters"]):
+        return match(asin, report, table(asin))
+
+
+def quiet_boundary(path, second):
+    """A catalog timestamp must fall inside a real pause in this file."""
+    offset = max(0, second - 3)
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-xerror", "-protocol_whitelist", "file",
+           "-ss", str(offset), "-i", str(path), "-t", "6", "-map", "0:a:0",
+           "-af", "silencedetect=n=-38dB:d=0.65", "-f", "null", "-"]
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=12)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    gaps = re.findall(rb"silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)", result.stderr)
+    return not result.returncode and any(
+        float(end) - float(length) + .08 <= second - offset <= float(end) - .08
+        for end, length in gaps)
+
+
+def recover(path, tags, report, lookup):
+    """Never derive chapter counts or boundaries from silence alone."""
+    if report["chapters"]:
+        return
+    asin = edition(tags, report)
+    if not asin and not any(tags.get(k) for k in ID_FIELDS):
+        def first(key):
+            return (tags.get(key) or [""])[0]
+        asin = lookup(first("©nam"), first("©ART"), report["duration"], first("©nrt"))
+    data = table(asin)
+    rows = validated(asin, data, report["duration"], 500)
+    if not rows:
+        return
+    starts, titles, expected = [], [], 0
+    for start, length, title in rows:
+        if start != expected:
+            return
+        starts.append(start / 1000)
+        titles.append(title)
+        expected += length
+    if expected != data["runtimeLengthMs"] or starts[-1] >= report["duration"]:
+        return
+    if all(quiet_boundary(path, t) for t in starts[1:]):
+        return dict(asin=asin, starts=starts, titles=titles)

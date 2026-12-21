@@ -22,6 +22,14 @@ Search covers I Am Going To Read, AudioBook Bay, Golden Audiobooks and optional 
 
 Repairs preserve audio packets, keep a backup in **M4B Originals** and verify changes before replacement. Chapter titles require a known recording or an edition match with aligned times. The app can check Audnexus, Audible metadata and Open Library for suitable artwork. Missing or uncertain data may remain unchanged. Optional local Whisper speech checks are available in the Python edition with a separately installed model.
 
+### Reading results and repairing books
+
+Select the info button beside a result for provider details, including channels, artwork and abridgment. In Downloads the same button shows the latest alternate source checks. Inspecting a saved file refreshes its entry from disk.
+
+The default post-processing settings apply to the app, terminal menu and command line. **Standardize metadata** sets Title and Album to the book title, Artist and Album Artist to the author, Genre to Audiobook and Media Kind to Audiobook. Narrator, artwork and publisher stay separate. Existing descriptive genres are preserved in an Original Genre tag.
+
+For files with no markers, **Find missing chapters** first checks recording fingerprints. Otherwise the engine looks for a specific edition by identifier or a unique title, author, runtime and available narrator match. It requires a complete published table, a duration match within half a second and a local pause at every proposed transition. No recording is uploaded. If these checks fail, the book keeps its existing chapter state. For chaptered files, only matching edition data can fill generic names. The CLI accepts --no-names to skip online chapter matching.
+
 ## Privacy
 
 Use only material you have permission to download and share. No audio, logins, personal shortlists, saved transfers or listening history ship with this project. The JSON resources contain edition reference data, including known chapter timings and cover matches.
@@ -63,18 +71,18 @@ python3.11 -m venv .venv
 
 ## Development
 
-Clone with submodules to use the pinned Dust Wave Platform desktop package. Use an Apple silicon Mac with Xcode, Git and Python 3.11. The build script creates a separate environment, freezes the engine and uses the pinned Podcast Visualizer media runtime. Set FFMPEG_ROOT to a compatible local runtime to skip that checkout.
+Use an Apple silicon Mac with Xcode, Git and Python 3.11. The build script creates a separate environment, freezes the engine and uses the pinned Podcast Visualizer media runtime. Set FFMPEG_ROOT to a compatible local runtime to skip that checkout.
 
 ~~~sh
-git clone --recurse-submodules https://github.com/aindaco1/audiobook-downloader.git
+git clone https://github.com/aindaco1/audiobook-downloader.git
 cd audiobook-downloader
 ./script/build_and_run.sh --verify
 M4B_HOME="$(mktemp -d)" dist/env/bin/python -m unittest discover -s tests
 swift test --package-path macos -c release
 ~~~
 
-For a release, update both version fields in script/Info.plist. Set IDENTITY to a Developer ID Application signing identity and NOTARY_PROFILE to a notarytool profile. Run `./script/build_and_run.sh --build` followed by `./script/release.sh`. The latter requires the matching Sparkle key under the bundle ID in Keychain, checks the signature, submits to Apple, staples the ticket and signs the ZIP and feed. Publish the versioned ZIP, appcast.xml and SHA256SUMS together on the matching GitHub release. For a fork, change the bundle ID, update feed and public key before distributing builds.
+For a release, update both version fields in script/Info.plist. Set IDENTITY to a Developer ID Application signing identity and NOTARY_PROFILE to a notarytool profile. Run `./script/build_and_run.sh --build` followed by `./script/release.sh`. The latter requires the matching Sparkle key under the bundle ID in Keychain (or set SPARKLE_ACCOUNT for an existing signing key), checks the signature, submits to Apple, staples the ticket and signs the ZIP and feed. Publish the versioned ZIP, appcast.xml and SHA256SUMS together on the matching GitHub release. For a fork, change the bundle ID, update feed and public key before distributing builds.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) and [third-party notices](licenses/). The release includes library license texts. The interface reuses Podcast Visualizer’s section styling and the Dust Wave Platform updater. The optional Python speech model is not distributed with the app.
+GPL-3.0-or-later. See [LICENSE](LICENSE) and [third-party notices](licenses/). The release includes library license texts. The interface reuses Podcast Visualizer’s section styling. The optional Python speech model is not distributed with the app.

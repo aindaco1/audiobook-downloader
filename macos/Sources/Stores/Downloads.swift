@@ -26,6 +26,18 @@ extension Store {
         persist()
     }
 
+    func refreshCompleted(_ event: Event) {
+        guard let path = event.path, let facts = event.facts else { return }
+        let rows = downloads.indices.filter { downloads[$0].stage == .completed && downloads[$0].path == path }
+        guard !rows.isEmpty else { return }
+        for i in rows {
+            downloads[i].facts = facts
+            downloads[i].warnings = event.warnings
+            downloads[i].message = event.detail ?? "Verified"
+        }
+        persist()
+    }
+
     private func persist(_ batchOnly: Bool = false) {
         guard let directory else { return }
         do {
@@ -139,6 +151,7 @@ extension Store {
             }
             item.path = path
             item.warnings = event.warnings
+            item.facts = event.facts
             item.fraction = 1
             clean(id)
         } else if item.stage == .pausing || quitting {

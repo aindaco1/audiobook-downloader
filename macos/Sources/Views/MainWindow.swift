@@ -1,8 +1,7 @@
 import SwiftUI
-import DustWaveUpdates
 
 extension Color {
-    static let wave = Color(red: 0, green: 229/255, blue: 1)
+    static let highlight = Color(red: 0, green: 229/255, blue: 1)
     static let ink = Color(red: 4/255, green: 5/255, blue: 6/255)
 }
 
@@ -15,11 +14,7 @@ struct MainWindow: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("DUST//WAVE").font(.system(.caption, design: .monospaced).weight(.semibold))
-                        .tracking(1.6).foregroundStyle(Color.wave)
-                    Text("Audiobook Downloader").font(.system(size: 32, weight: .light, design: .rounded))
-                }
+                Text("Audiobook Downloader").font(.system(size: 28, weight: .medium, design: .rounded))
                 Spacer()
                 Button { store.openLibrary() } label: { Label("Library", systemImage: "folder") }
                     .disabled(store.folder == nil).help("Open download folder")
@@ -53,7 +48,7 @@ struct MainWindow: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if store.tab != .network, let info = store.info, let title = info.message {
                         SectionCard(title: title, systemImage: "checkmark.circle") {
-                            if let detail = info.detail { Text(detail).foregroundStyle(.secondary) }
+                            if let detail = info.detail { BookFacts(facts: info.facts, fallback: detail) }
                             notes(info.warnings)
                             HStack {
                                 if let path = info.path {
@@ -76,7 +71,7 @@ struct MainWindow: View {
         }
         .padding(.horizontal, 24).padding(.top, 16)
         .frame(minWidth: 720, maxWidth: 1080, minHeight: 530)
-        .frame(maxWidth: .infinity).background(Color.ink).tint(.wave).preferredColorScheme(.dark)
+        .frame(maxWidth: .infinity).background(Color.ink).tint(.highlight).preferredColorScheme(.dark)
         .toolbar {
             Button { updater.checkForUpdates() } label: { Image(systemName: "arrow.down.circle") }
                 .help("Check for updates").disabled(!updater.canCheckForUpdates || store.busy)
@@ -164,11 +159,11 @@ struct MainWindow: View {
                     Divider()
                     HStack(spacing: 16) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text([book.source, book.route, book.collection ? "Collection" : ""].filter { !$0.isEmpty }.joined(separator: "   ·   "))
-                                .font(.system(.caption, design: .monospaced)).foregroundStyle(Color.wave)
+                            Text([book.source, book.route, book.collection ? "Collection" : "", book.facts?["Availability"] ?? ""].filter { !$0.isEmpty }.joined(separator: "   ·   "))
+                                .font(.system(.caption, design: .monospaced)).foregroundStyle(Color.highlight)
                             Text(book.title).font(.title3.weight(.medium)).textSelection(.enabled)
                             Text(book.author + (book.narrator.isEmpty ? "" : "   ·   Read by " + book.narrator))
-                            Text(book.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            BookFacts(facts: book.facts, fallback: book.detail, listing: true)
                         }
                         Spacer()
                         if store.existing(book) != nil || store.batchItems.contains(where: { $0.title == book.title && $0.stage != "completed" && store.batch?.live == true }) {
@@ -224,7 +219,7 @@ struct MainWindow: View {
                 Divider()
                 HStack {
                     Image(systemName: row.state == "Reachable" ? "checkmark.circle.fill" : row.state == "Off" ? "minus.circle" : "exclamationmark.triangle")
-                        .foregroundStyle(row.state == "Reachable" ? Color.wave : row.state == "Off" ? Color.gray : Color.orange)
+                        .foregroundStyle(row.state == "Reachable" ? Color.highlight : row.state == "Off" ? Color.gray : Color.orange)
                     Text(row.name).fontWeight(.medium)
                     Spacer()
                     VStack(alignment: .trailing) {

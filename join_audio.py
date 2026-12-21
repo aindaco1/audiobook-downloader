@@ -197,7 +197,6 @@ def tags_for(book, tracks, rule, cover=None):
               "©day": rule.get("year") or first.get("TDRC"), "©gen": rule.get("genre") or first.get("TCON"),
               "©pub": rule.get("publisher") or first.get("TPUB"), "©nrt": rule.get("narrator")}
     tags = {key: [str(value)] for key, value in values.items() if value}
-    tags["stik"] = [2]
     if rule.get("damaged"):
         tags["©cmt"] = ["Source MP3s contain damaged frames. " +
                         rule.get("damage_note", "Some speech may be missing.")]
@@ -209,7 +208,7 @@ def tags_for(book, tracks, rule, cover=None):
                 fmt = MP4Cover.FORMAT_PNG if pic.mime == "image/png" else MP4Cover.FORMAT_JPEG
                 tags["covr"] = [MP4Cover(pic.data, imageformat=fmt)]
                 break
-    return tags
+    return repair.normalize(tags, title=library.title_name(book), author=book.author or author)
 
 
 def finalize(target, tags, chapters, rate, channels, language, progress):

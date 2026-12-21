@@ -62,7 +62,7 @@ struct DownloadList: View {
                     Button("Clear Completed") { store.clearCompleted() }
                 }
                 ForEach(finished.reversed()) { job in
-                    completed(job.edition.title, job.message, job.path, job.warnings ?? [])
+                    completed(job.edition.title, job.message, job.path, job.warnings ?? [], job.facts)
                 }
                 ForEach(saved, id: \.title) { item in
                     completed(item.title, item.status, item.path, [])
@@ -71,12 +71,12 @@ struct DownloadList: View {
         }
     }
 
-    @ViewBuilder private func completed(_ title: String, _ message: String, _ path: String?, _ warnings: [String]) -> some View {
+    @ViewBuilder private func completed(_ title: String, _ message: String, _ path: String?, _ warnings: [String], _ facts: [String: String]? = nil) -> some View {
         Divider()
         HStack {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.headline)
-                Text(message).font(.callout).foregroundStyle(.secondary)
+                BookFacts(facts: facts, fallback: message)
                 ForEach(warnings, id: \.self) { Text($0).font(.callout).foregroundStyle(.orange) }
             }
             Spacer()
@@ -95,6 +95,7 @@ private struct TransferRow<Controls: View>: View {
     let active: Bool
     let failed: Bool
     @ViewBuilder let controls: Controls
+    @State private var showDetails = false
 
     var body: some View {
         Divider()
@@ -104,8 +105,36 @@ private struct TransferRow<Controls: View>: View {
                 Spacer()
                 controls
             }
-            Text(message).monospacedDigit().foregroundStyle(failed ? Color.orange : .secondary)
-                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            let status = TransferStatus(message, fraction: fraction, failed: failed)
+            HStack(spacing: 12) {
+                if let fraction, !message.contains("% of ") {
+                    Text(fraction, format: .percent.precision(.fractionLength(1)))
+                        .fontWeight(.medium).foregroundStyle(.primary)
+                }
+                if status.waiting {
+                    Label(status.headline, systemImage: "person.2.slash").foregroundStyle(.orange)
+                } else {
+                    Text(status.headline).foregroundStyle(failed ? Color.orange : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 2)
+                if let retry = status.retry {
+                    Label("Retry in \(retry)", systemImage: "clock.arrow.circlepath")
+                        .foregroundStyle(.secondary).fixedSize()
+                }
+                if !status.details.isEmpty {
+                    Button { showDetails.toggle() } label: { Image(systemName: "info.circle").font(.body) }
+                        .buttonStyle(.plain).foregroundStyle(Color.highlight)
+                        .accessibilityLabel("Source checks for \(title)").help("Show alternate source checks")
+                        .popover(isPresented: $showDetails) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Alternate sources").font(.headline)
+                                Divider()
+                                ForEach(status.details.indices, id: \.self) { i in Text(status.details[i]) }
+                            }.padding(16).frame(width: 280)
+                        }
+                }
+            }.monospacedDigit().font(.callout)
             if active || fraction != nil {
                 ProgressView(value: fraction).progressViewStyle(.linear)
                     .accessibilityLabel("Progress for \(title)")

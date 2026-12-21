@@ -29,16 +29,22 @@ def require_probe():
         raise Problem("Install FFmpeg to check or save audio. On macOS run brew install ffmpeg.")
 
 
-def playback_duration(stream, tags, duration):
-    # In some Nero AAC files ffprobe counts priming and end padding until a
-    # stream copy writes an edit list. Require exact agreement in samples.
-    fields = tags.get("itunsmpb", "").split()
-    rate = int(stream.get("sample_rate", 0))
-    if (stream["codec_name"] == "aac" and rate and stream.get("time_base") == f"1/{rate}"
-            and len(fields) >= 4 and all(re.fullmatch("[0-9a-fA-F]{8,16}", s) for s in fields[1:4])):
+def gapless_samples(value):
+    """Read the AAC encoder delay, end padding and playable sample count."""
+    fields = value.split()
+    if len(fields) >= 4 and all(re.fullmatch("[0-9a-fA-F]{8,16}", s) for s in fields[1:4]):
         delay, padding, samples = (int(s, 16) for s in fields[1:4])
-        if (0 < delay == stream.get("start_pts") and samples > 0
-                and samples + delay + padding == stream.get("duration_ts")):
+        if delay and samples:
+            return delay, padding, samples
+
+
+def playback_duration(stream, tags, duration):
+    # Unedited Nero files include encoder delay and padding in the stream duration.
+    gapless = gapless_samples(tags.get("itunsmpb", ""))
+    rate = int(stream.get("sample_rate", 0))
+    if gapless and stream["codec_name"] == "aac" and rate and stream.get("time_base") == f"1/{rate}":
+        delay, padding, samples = gapless
+        if delay == stream.get("start_pts") and sum(gapless) == stream.get("duration_ts"):
             return round(samples / rate, 6)
     return duration
 
@@ -95,6 +101,8 @@ def inspect(path):
                 "publisher": tags.get("publisher") or extra.get("Publisher"),
                 "language": tags.get("language"),
                 "cover": any(s["disposition"]["attached_pic"] for s in streams)}
+    if audio.get("tags", {}).get("language") in ("eng", "spa"):
+        metadata["language"] = audio["tags"]["language"]
     if metadata["language"] == "und":
         metadata["language"] = None
     warnings = ["Unknown or missing " + name for name, value in metadata.items() if not value]

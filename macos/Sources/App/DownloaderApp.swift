@@ -1,10 +1,9 @@
 import SwiftUI
-import DustWaveUpdates
 
 @main
 struct DownloaderApp: App {
     @StateObject private var store = Store(directory: Engine.home)
-    @StateObject private var updater = AppUpdateController(checkingOnLaunch: false)
+    @StateObject private var updater = AppUpdateController()
     var body: some Scene {
         Window("Audiobook Downloader", id: "main") {
             MainWindow(store: store, updater: updater)

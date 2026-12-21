@@ -22,5 +22,5 @@ open -n "$app"
 case "${1:-}" in
   --verify) sleep 3; pgrep -x "Audiobook Downloader" ;;
   --logs) exec log stream --level info --predicate 'process == "Audiobook Downloader"' ;;
-  --telemetry) exec log stream --level debug --predicate 'subsystem == "com.dustwave.audiobook-downloader"' ;;
+  --telemetry) exec log stream --level debug --predicate 'subsystem == "io.github.aindaco1.audiobook-downloader"' ;;
 esac

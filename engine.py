@@ -38,26 +38,32 @@ def offer(b, index):
     route = book_actions.route(b)
     source = ("Soulseek" if b.soul else "Golden Audiobooks" if b.golden else
               "I Am Going To Read" if b.shelf else "AudioBook Bay")
-    detail = cli.describe(b)
+    facts = cli.facts(b)
     if b.soul:
-        detail += " · " + soulseek.availability(b)
+        facts["Availability"] = soulseek.availability(b)
     if b.parts:
         rule = join_audio.listing(b)
-        detail += " · " + ("Verified chapter map" if rule else "Part markers")
+        facts["Chapters"] = "Verified chapter map" if rule else "Part markers"
         if rule and rule.get("damaged"):
-            detail += " · Damaged tracks, some speech may be missing"
+            facts["Warning"] = "Damaged tracks, some speech may be missing"
     return dict(id=index, title=library.title_name(b), author=b.author or "Unknown author",
-                narrator=b.narrator, collection=b.collection, source=source, route=route, detail=detail)
+                narrator=b.narrator, collection=b.collection, source=source, route=route, facts=facts, detail=" · ".join(facts.values()))
 
 
 def report(path, info=None, status="Checked"):
     r = info or audio.inspect(path)
     m = r["metadata"]
-    parts = [m.get("author"), m.get("narrator"), m.get("language") or "Language unknown",
-             f'{r["codec"]} {r["kbps"] or "?"} kb/s', f'{len(r["chapters"])} chapters',
-             "Cover embedded" if m.get("cover") else "No cover"]
-    return dict(path=str(path), message=status + " · " + path.stem,
-                detail=" · ".join(filter(None, parts)), warnings=r["warnings"],
+    language = m.get("language") or ""
+    count = len(r["chapters"])
+    facts = {"Author": m.get("author"), "Narrator": m.get("narrator"),
+             "Language": {"eng": "English", "spa": "Spanish"}.get(language.lower(), language.capitalize()),
+             "Audio": f'{r["codec"].upper()} {r["kbps"] or "?"} kb/s',
+             "Chapters": f"{count} chapters" if count != 1 else "1 chapter",
+             "Artwork": "Cover embedded" if m.get("cover") else "No cover",
+             "Publisher": m.get("publisher"), "Released": m.get("date")}
+    facts = {k: str(v) for k, v in facts.items() if v}
+    return dict(path=str(path), message=status + " · " + path.stem, facts=facts,
+                detail=" · ".join(facts.values()), warnings=r["warnings"],
                 chapters=[c["title"] for c in r["chapters"]])
 
 
@@ -177,7 +183,9 @@ def run(request):
             book_actions.fix(path, progress)
             info = None
         except (Problem, OSError) as exc:
-            return report(path, info, "Saved · repair skipped (" + str(exc) + ")")
+            result = report(path, info, "Saved")
+            result["warnings"] = ["Repair skipped. " + str(exc), *result["warnings"]]
+            return result
     return report(path, info, "Saved and verified")
 
 

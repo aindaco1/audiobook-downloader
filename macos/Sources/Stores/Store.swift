@@ -125,6 +125,7 @@ import AppKit
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(link, forType: .string)
                 }
+                self.refreshCompleted(event)
                 if event.message != nil { self.info = event }
             }
         } catch {

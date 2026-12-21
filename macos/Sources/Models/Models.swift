@@ -17,6 +17,7 @@ struct Edition: Codable, Identifiable {
     var route: String
     let detail: String
     let collection: Bool
+    var facts: [String: String]?
     var action: String {
         switch route {
         case "Saved": return "Inspect"
@@ -59,6 +60,7 @@ struct Event: Decodable {
     var progress, message, detail, link, path, error, prompt: String?
     var fraction: Double?
     var peerIdle: Int?
+    var facts: [String: String]?
 }
 
 struct Download: Codable, Identifiable {
@@ -74,4 +76,39 @@ struct Download: Codable, Identifiable {
     var fraction: Double?
     var path: String?
     var warnings: [String]?
+    var facts: [String: String]?
+}
+
+/// Legacy queue reports store the retry and provider check in the same line.
+struct TransferStatus {
+    let headline: String
+    let retry: String?
+    let details: [String]
+    let waiting: Bool
+
+    init(_ message: String, fraction: Double?, failed: Bool) {
+        var parts = message.components(separatedBy: " · ")
+        if failed {
+            headline = message
+            retry = nil
+            details = []
+            waiting = false
+            return
+        }
+        if fraction != nil, let i = parts.firstIndex(where: { $0.range(of: #"^\d+(\.\d+)?%$"#, options: .regularExpression) != nil }) {
+            parts.remove(at: i)
+        }
+        if let i = parts.firstIndex(where: { $0.lowercased().hasPrefix("retry in ") }) {
+            retry = String(parts.remove(at: i).dropFirst("retry in ".count))
+        } else { retry = nil }
+        let extra = parts.firstIndex { $0.hasPrefix("No alternate ") || $0.hasPrefix("unavailable ") } ?? parts.endIndex
+        details = parts[extra...].map { value in
+            if value.hasPrefix("No alternate ") { return "No alternative found at " + value.dropFirst("No alternate ".count) }
+            if value.hasPrefix("unavailable ") { return "Unavailable providers\n" + value.dropFirst("unavailable ".count) }
+            return value
+        }
+        headline = extra == 0 ? "Downloading" : parts[..<extra].joined(separator: " · ")
+        waiting = retry != nil || headline.localizedCaseInsensitiveContains("waiting for peer")
+            || headline.localizedCaseInsensitiveContains("no connected peers")
+    }
 }

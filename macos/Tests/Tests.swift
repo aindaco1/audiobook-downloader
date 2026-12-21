@@ -282,3 +282,33 @@ final class Tests: XCTestCase {
         XCTAssertEqual(requests.count, 3)
     }
 }
+
+final class MetadataTests: XCTestCase {
+    func testPeerReportKeepsRetryAndSeparatesSourceChecks() {
+        let message = "19.6% · No connected peers · retry in 23:21 · No alternate 08:46 · unavailable A, B"
+        let row = TransferStatus(message, fraction: 0.196, failed: false)
+        XCTAssertEqual(row.headline, "No connected peers")
+        XCTAssertTrue(row.waiting)
+        XCTAssertEqual(row.retry, "23:21")
+        XCTAssertEqual(row.details, ["No alternative found at 08:46", "Unavailable providers\nA, B"])
+        XCTAssertEqual(TransferStatus(message, fraction: nil, failed: true).headline, message)
+        let active = "28.2% of 300 MB · 2 connected · 115 kB/s"
+        XCTAssertEqual(TransferStatus(active, fraction: 0.282, failed: false).headline, active)
+    }
+
+    @MainActor func testInspectionRefreshesStaleRowsAndPersists() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = #"{"id":1,"title":"Book","author":"A","narrator":"","source":"Source","route":"Direct","detail":"Old","collection":false}"#
+        let edition = try JSONDecoder().decode(Edition.self, from: Data(old.utf8))
+        XCTAssertNil(edition.facts)
+        let store = Store(directory: root)
+        store.downloads = [Download(edition: edition, ticket: "a", force: false, stage: .completed,
+                                    path: "/Book.m4b", warnings: ["No embedded chapters"])]
+        let info = Event(warnings: [], detail: "49 chapters", path: "/Book.m4b", facts: ["Chapters": "49 chapters"])
+        store.refreshCompleted(info)
+        let updated = try XCTUnwrap(Store(directory: root).downloads.first)
+        XCTAssertEqual(updated.facts?["Chapters"], "49 chapters")
+        XCTAssertEqual(updated.warnings, [])
+    }
+}

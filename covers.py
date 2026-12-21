@@ -129,21 +129,27 @@ def matches(row, title, author):
             any(author_matches(a["name"], author) for a in row.get("authors", [])))
 
 
-def discover(tags, book, title, author, seconds):
-    """Exact edition, then a matching public catalog recording, then a book jacket."""
-    asin = chapters.identifier(tags)
-    if not asin:
-        # Search by title and author only. Confirm narration and running time locally.
-        for region in ("com", "co.uk"):
-            data = lookup(f"https://api.audible.{region}/1.0/catalog/products", title=title,
-                          author=author, num_results=5, response_groups="contributors,media,product_attrs")
+def catalog_asin(title, author, seconds, narrator=""):
+    """Search by title and author only. Confirm runtime and narration locally."""
+    if not title or not author or norm(author) == "unknown author":
+        return
+    for region in ("com", "co.uk"):
+        data = lookup(f"https://api.audible.{region}/1.0/catalog/products", title=title,
+                      author=author, num_results=5, response_groups="contributors,media,product_attrs")
+        try:
             results = [r for r in data.get("products", []) if matches(r, title, author)
                        and abs(int(r.get("runtime_length_min") or 0)*60-seconds) <= 90
-                       and (not book.narrator or norm(book.narrator) ==
+                       and (not narrator or norm(narrator) ==
                             norm(", ".join(n["name"] for n in r.get("narrators", []))))]
-            if len(results) == 1:
-                asin = results[0].get("asin")
-                break
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            continue
+        if results:
+            return results[0].get("asin") if len(results) == 1 else None
+
+
+def discover(tags, book, title, author, seconds):
+    """Exact edition, then a matching public catalog recording, then a book jacket."""
+    asin = chapters.identifier(tags) or catalog_asin(title, author, seconds, book.narrator)
     if asin and re.fullmatch(r"[A-Z0-9]{10}", asin):
         data = lookup("https://api.audnex.us/books/" + asin)
         url = data.get("image", "")

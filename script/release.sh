@@ -8,7 +8,7 @@ plist="$app/Contents/Info.plist"
 value() { plutil -extract "$1" raw -o - "$plist"; }
 version="$(value CFBundleShortVersionString)"
 build="$(value CFBundleVersion)"
-account="$(value CFBundleIdentifier)"
+account="${SPARKLE_ACCOUNT:-$(value CFBundleIdentifier)}"
 feed="$out/appcast.xml"
 name="Audiobook-Downloader-$version.zip"
 tools=macos/.build/artifacts/sparkle/Sparkle/bin

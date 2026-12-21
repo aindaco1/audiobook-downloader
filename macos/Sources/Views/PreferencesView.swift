@@ -1,5 +1,4 @@
 import SwiftUI
-import DustWaveUpdates
 
 struct PreferencesView: View {
     @ObservedObject var store: Store
@@ -34,8 +33,8 @@ struct PreferencesView: View {
                 }
                 .disabled(store.busy)
                 Section("After downloading") {
-                    Toggle("Repair metadata and chapter numbering", isOn: model.repair)
-                    Toggle("Match story and chapter titles to the recording", isOn: model.names).disabled(!options.repair)
+                    Toggle("Standardize metadata and repair chapter numbering", isOn: model.repair)
+                    Toggle("Find missing chapters and match titles to the recording", isOn: model.names).disabled(!options.repair)
                     Toggle("Look for higher-quality covers", isOn: model.artwork)
                     Toggle("Hide filename extensions in Finder", isOn: model.hide)
                     Text("Finder’s “Show all filename extensions” setting takes precedence.").font(.callout).foregroundStyle(.secondary)
@@ -50,7 +49,7 @@ struct PreferencesView: View {
             } else { ProgressView("Loading settings…") }
         }
         .formStyle(.grouped).frame(width: 580, height: 740)
-        .preferredColorScheme(.dark).tint(.wave)
+        .preferredColorScheme(.dark).tint(.highlight)
         .alert("Enable Soulseek?", isPresented: $confirm) {
             Button("Enable") { store.run("soulseek", "Connecting…", ["enable":true]) }
             Button("Cancel", role: .cancel) {}

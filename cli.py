@@ -19,32 +19,34 @@ def safe(value):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(value))
 
 
-def describe(b):
-    details = [b.lang or "language unknown", b.edition or "abridgment unknown"]
+def facts(b):
+    """Keep listing claims separate from locally verified metadata."""
     count = len(b.files)
+    details = {"Language": b.lang, "Edition": b.edition.capitalize(),
+               "Files": f"{count} M4B" + (" files" if count > 1 else "") if count else ""}
     if b.parts:
-        details.append(f"Join {b.parts} MP3 tracks into one 128 kbps AAC M4B")
-    else:
-        details.append(f"{count} M4B" + (" files" if count > 1 else "") if count else "M4B count unknown")
+        details["Files"] = f"{b.parts} MP3 tracks"
+        details["Output"] = "One M4B · 128 kb/s AAC"
     if any("booktrack" in f.lower() for f in b.files):
-        details.append("Booktrack edition")
-    chapters = b.chapters or "unknown"
-    if b.named and chapters != "named":
-        chapters += " (named)"
-    details.append(f"chapters {chapters}")
-    if b.kbps:
-        details.append(f"{b.kbps} kb/s")
-    if b.codec:
-        details.append(b.codec)
+        details["Version"] = "Booktrack"
+    if b.chapters and b.chapters != "named":
+        details["Chapters"] = f"{b.chapters} " + ("named " if b.named else "") + ("chapter" if b.chapters == "1" else "chapters")
+    elif b.named or b.chapters == "named":
+        details["Chapters"] = "Named chapters"
+    details["Audio"] = " ".join(filter(None, [b.codec, f"{b.kbps} kb/s" if b.kbps else ""]))
     if b.channels:
-        details.append(f"{b.channels} ch")
+        details["Channels"] = {1: "Mono", 2: "Stereo"}.get(b.channels, f"{b.channels} channels")
     if b.tags:
-        details.append("tags reported")
+        details["Metadata"] = "Tags reported"
     if b.cover:
-        details.append("embedded cover reported")
+        details["Artwork"] = "Cover reported"
     if b.size:
-        details.append(f"{b.size / 1_000_000:.0f} MB")
-    return " · ".join(details)
+        details["Size"] = f"{b.size / 1_000_000:.0f} MB"
+    return {k: v for k, v in details.items() if v}
+
+
+def describe(b):
+    return " · ".join(facts(b).values())
 
 
 def render(groups, hidden, more, page, show_all):
@@ -187,7 +189,7 @@ def main():
     for action in (get, repair):
         action.add_argument("--no-cover", action="store_true", default=not prefs["artwork"], help="Keep existing artwork and skip cover searches")
         action.add_argument("--names", action=argparse.BooleanOptionalAction, default=prefs["names"],
-                            help="Match story and chapter titles with Audnexus using the edition ID and timing")
+                            help="Find missing chapters and match labels using edition metadata and recording timing")
         action.add_argument("--listen", action="store_true", help="Use local Whisper on unfamiliar recordings")
     check = commands.add_parser("check", help="Inspect the actual audio and chapters")
     check.add_argument("file", type=Path)
