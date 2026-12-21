@@ -15,11 +15,13 @@
 
 Soulseek starts disabled. Sharing is configured on by default for Soulseek sessions. Before enabling, choose a dedicated folder in Settings containing only files you intend and have permission to share. The default is `~/Desktop/Audiobooks`. The folder includes subfolders. Turn off **Share completed M4Bs during Soulseek sessions** for searches without uploads.
 
+Opting into **Stay connected while the Mac app is open** makes eligible files available even while the app is idle if sharing is on. Quitting ends that connection. Terminal commands can independently start on-demand sessions.
+
 The engine checks candidate M4Bs before indexing. It excludes hidden paths, links, partials and `M4B Originals`. It can include eligible files you placed in that folder yourself. Eligibility, live indexing and successful uploads are different observations. Finish or stop active sessions before relying on a change of settings.
 
 ## Credentials and local data
 
-Use [Manage Soulseek Account](docs/user-guide.md#soulseek-account) in the app or the [terminal account menu](docs/terminal.md#soulseek-account). The signed helper and the terminal each own a Keychain entry. A replacement requires a successful login and reply. A test closes without sharing. Forgetting a login deletes one local entry and turns off the shared switch. It does not delete a remote account.
+Use [Manage Soulseek Account](docs/user-guide.md#soulseek-account) in the app or the [terminal account menu](docs/terminal.md#soulseek-account). The Mac app and terminal use the same Keychain entry. Automatic app connections never prompt for Keychain access. A replacement or import requires a successful login and reply without sharing. Forgetting the shared login disables Soulseek across all clients. It preserves the remote account and any separate legacy terminal entry.
 
 Preferences, wishlist entries, queue rows, recent results, provider identifiers and partial transfers can disclose reading history. See the [storage map](docs/cli-app-contract.md#local-state). Keep those files private. Avoid sharing terminal history, screenshots with usernames, copied links or raw JSON. A separate `M4B_HOME` does not isolate Keychain or the default Desktop folder.
 

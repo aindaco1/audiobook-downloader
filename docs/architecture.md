@@ -27,7 +27,9 @@ The [app–engine contract](cli-app-contract.md) documents requests, events, set
 
 [peer.py](../peer.py) handles BitTorrent probes and transfers. [fallback.py](../fallback.py) compares work identity, source, language, edition and file shape, then verifies a replacement before accepting it. Never treat a peer count as a guarantee. [network.py](../network.py) probes configured services independently.
 
-[soulseek_pool.py](../soulseek_pool.py) multiplexes app downloads over one login. A private local socket lets searches and status checks use the active session. The login lock prevents a second session from evicting the first. [NetworkChanges.swift](../macos/Sources/Services/NetworkChanges.swift) observes route changes. The store limits automatic retries to eligible stalls. User-paused work remains paused.
+[soulseek_pool.py](../soulseek_pool.py) shares one login across app and terminal transfers, searches and status checks using private local sockets. The login lock prevents a second session from evicting the first. Normally the pool closes after a short idle period. With **Stay connected** enabled, Store starts a dedicated BookEngine child that keeps the pool open, checks server replies, refreshes verified shares and backs off after temporary failures. It watches the app PID and sharing preferences even while connecting.
+
+[NetworkChanges.swift](../macos/Sources/Services/NetworkChanges.swift) observes route changes. The store limits automatic download retries to eligible stalls. Reconnecting the session leaves paused jobs alone.
 
 ## Media processing
 

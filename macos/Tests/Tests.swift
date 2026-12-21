@@ -30,6 +30,7 @@ final class Tests: XCTestCase {
         let options = try JSONDecoder().decode(Options.self, from: data)
         XCTAssertNotEqual(options.download, options.share)
         XCTAssertEqual(options.limit, 3)
+        XCTAssertFalse(options.keepSoulseekOpen)
         XCTAssertEqual(try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(options)), options)
     }
 }
@@ -39,6 +40,48 @@ final class Tests: XCTestCase {
                           source: "Soulseek", route: "Soulseek", detail: "", collection: false)
     var requests: [[String: Any]] = []
     var replies: [@MainActor (Event) -> Void] = []
+
+    func testAppOwnedSessionIsOptInAndIndependentOfWork() async throws {
+        let store = Store { payload, reply in
+            self.requests.append(payload)
+            self.replies.append(reply)
+            return Process()
+        }
+        var options = Options(download: "/a", share: "/b", sharing: false, auto: true,
+                              artwork: true, names: true, repair: true, expanded: false, hide: true)
+        store.enabled = true
+        store.save(options)
+        XCTAssertTrue(requests.isEmpty)
+        options.keepSoulseekOpen = true
+        store.run("settings", "Opening")
+        replies[0](Event(settings: options, enabled: true))
+        XCTAssertEqual(requests[1]["action"] as? String, "soulseek-session")
+        XCTAssertEqual(requests[1]["parent"] as? Int32, ProcessInfo.processInfo.processIdentifier)
+        XCTAssertNil(requests[1]["password"])
+        replies[1](Event(progress: "Signed in"))
+        XCTAssertEqual(store.soulseekStatus, "Signed in")
+        XCTAssertFalse(store.busy)
+        options.sharing = true
+        store.save(options)
+        XCTAssertEqual(requests.count, 2)
+        store.run("find", "Searching")
+        XCTAssertTrue(store.foregroundBusy)
+        replies[2](Event(books: []))
+        store.run("soulseek", "Off", ["enable": false])
+        replies[3](Event(enabled: false))
+        XCTAssertNil(store.soulseekStatus)
+        store.save(options)
+        XCTAssertEqual(requests.count, 4)
+        store.run("soulseek", "On", ["enable": true])
+        replies[4](Event(enabled: true))
+        replies[5](Event(progress: "Reconnected"))
+        replies[1](Event(error: "Late error"))
+        XCTAssertEqual(store.soulseekStatus, "Reconnected")
+        store.stopAll()
+        replies[5](Event(progress: "Late progress"))
+        XCTAssertNil(store.soulseekStatus)
+        XCTAssertFalse(store.busy)
+    }
 
     func testFallbackProviderTracksProgressAndSurvivesRestart() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

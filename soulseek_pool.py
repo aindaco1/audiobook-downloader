@@ -1,4 +1,4 @@
-"""One short-lived local Soulseek connection shared by independent app jobs."""
+"""One local Soulseek connection for transfers, searches and optional app-wide sharing."""
 import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import asdict
@@ -11,6 +11,7 @@ import sys
 import time
 
 import library
+import preferences
 import soulseek
 from net import Problem, Stalled
 from progress import PeerWait, Transfer
@@ -78,22 +79,93 @@ async def connect(stack):
     raise Stalled("The Soulseek account is in use.")
 
 
-async def serve(idle_seconds=4):
+async def maintain(parent, notify):
+    """Keep the pool alive only while its Mac parent and the opt-in both exist."""
+    task = previous = None
+    try:
+        while parent > 1 and os.getppid() == parent and soulseek.ENABLED.is_file():
+            prefs = preferences.settings()
+            if not prefs["stayConnected"]:
+                break
+            sharing = prefs["share"] if prefs["sharing"] else None
+            if task is None or sharing != previous:
+                if task:
+                    await cancel(task)
+                previous = sharing
+                task = asyncio.create_task(reconnect(notify))
+            done, _ = await asyncio.wait([task], timeout=1)
+            if done:
+                return await task
+    finally:
+        if task:
+            await cancel(task)
+
+
+async def cancel(*tasks):
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def reconnect(notify):
+    delay = 10
+    while True:
+        started = time.monotonic()
+        try:
+            notify("Connecting to Soulseek…")
+            await serve(online=notify)
+        except soulseek.Busy:
+            # An existing short-lived pool owns its transfers until idle.
+            await asyncio.sleep(2)
+        except Stalled:
+            # Back off even if login succeeds but the connection drops immediately.
+            if time.monotonic() - started >= 60:
+                delay = 10
+            notify(f"Soulseek disconnected · retrying in {delay}s")
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 300)
+
+
+async def monitor(client, notify):
+    notify(soulseek.session_label(client))
+    checked = time.monotonic()
+    while True:
+        await asyncio.sleep(1)
+        if not soulseek.connected(client):
+            raise Stalled("Soulseek disconnected.")
+        if time.monotonic() - checked < 60:
+            continue
+        await soulseek.check_session(client)
+        prefs = preferences.settings()
+        if prefs["sharing"]:
+            before = client.shares.get_stats()
+            await soulseek.refresh_audio(client, Path(prefs["share"]))
+            if client.shares.get_stats() != before:
+                await client.shares.report_shares()
+                notify(soulseek.session_label(client))
+        checked = time.monotonic()
+
+
+async def serve(idle_seconds=4, *, online=None):
     path = socket_path()
     async with AsyncExitStack() as stack:
         lock = stack.enter_context(path.with_suffix(".lock").open("a"))
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if online:
+                raise soulseek.Busy("Waiting for the active pool.") from None
             return  # Another job started the helper first.
         if path.is_socket():
             path.unlink()
         active = set()
+        handlers = set()
         login = None
         last = time.monotonic()
 
         async def handle(reader, writer):
             nonlocal last, login
+            handlers.add(asyncio.current_task())
             key = None
             complete = False
 
@@ -144,7 +216,8 @@ async def serve(idle_seconds=4):
                 pass
             finally:
                 active.discard(key)
-                if key and not active and not complete:
+                handlers.discard(asyncio.current_task())
+                if not online and key and not active and not complete:
                     # A retry must not inherit a failed login or a stale socket.
                     server.close()
                 last = time.monotonic()
@@ -153,5 +226,15 @@ async def serve(idle_seconds=4):
         server = await asyncio.start_unix_server(handle, path, limit=16384)
         stack.callback(path.unlink, missing_ok=True)
         async with server:
-            while active or (server.is_serving() and time.monotonic() - last < idle_seconds):
-                await asyncio.sleep(.2)
+            try:
+                if online:
+                    login = login or asyncio.create_task(connect(stack))
+                    await monitor(await login, online)
+                else:
+                    while active or (server.is_serving() and time.monotonic() - last < idle_seconds):
+                        await asyncio.sleep(.2)
+            finally:
+                server.close()
+                await cancel(*handlers)
+                if login:
+                    await cancel(login)

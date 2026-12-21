@@ -1,4 +1,4 @@
-"""Exercise scoped account changes with a fake vault and a local Unix socket."""
+"""Exercise the shared account with a fake vault and a local Unix socket."""
 import asyncio
 import json
 from pathlib import Path
@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import cli
 import engine
+import network
 import soulseek
 import tui
 from net import Problem, Stalled
@@ -22,8 +23,8 @@ class AccountTests(TestCase):
         self.enterContext(patch("soulseek.completed", return_value=[1, 2]))
         self.index = self.enterContext(patch("soulseek.index_audio"))
         self.vault = self.enterContext(patch("keyring.backends.macOS.Keyring")).return_value
-        self.saved = {soulseek.SERVICE: json.dumps(dict(username="original", password="previous")),
-                      soulseek.APP_SERVICE: "other"}
+        self.saved = {soulseek.APP_SERVICE: json.dumps(dict(username="original", password="previous")),
+                      soulseek.LEGACY_SERVICE: json.dumps(dict(username="older", password="old"))}
         self.vault.get_password.side_effect = lambda service, _: self.saved.get(service)
         self.vault.set_password.side_effect = lambda service, _, value: self.saved.update({service: value})
         self.vault.delete_password.side_effect = lambda service, _: self.saved.pop(service)
@@ -35,6 +36,7 @@ class AccountTests(TestCase):
     def test_local_status_and_nonsharing_test(self):
         profile = soulseek.account()
         self.assertEqual(profile["username"], "original")
+        self.assertEqual(profile["scope"], "Shared")
         self.assertEqual(profile["eligible"], 2)
         self.assertFalse(profile["enabled"])
         self.assertIn("signed out", profile["session"])
@@ -46,6 +48,7 @@ class AccountTests(TestCase):
         self.vault.set_password.assert_not_called()
 
     def test_replace_forget_and_no_password_in_reply(self):
+        older = self.saved[soulseek.LEGACY_SERVICE]
         soulseek.ENABLED.touch()
         result = engine.run(dict(action="account", command="login", username=" updated ", password="private value"))
         self.assertNotIn("private value", json.dumps(result))
@@ -60,7 +63,36 @@ class AccountTests(TestCase):
         result = engine.run(dict(action="account", command="forget"))
         self.assertEqual(result["account"]["username"], "")
         self.assertFalse(result["enabled"])
-        self.assertEqual(self.saved, {soulseek.APP_SERVICE: "other"})
+        self.assertEqual(self.saved, {soulseek.LEGACY_SERVICE: older})
+
+    def test_terminal_and_packaged_app_read_same_verified_login(self):
+        with patch("sys.frozen", True, create=True):
+            self.assertEqual(soulseek.account()["username"], "original")
+            soulseek.account("login", "shared", "fixture")
+        self.assertEqual(soulseek.account()["username"], "shared")
+        soulseek.account("login", "another", "fixture")
+        with patch("sys.frozen", True, create=True):
+            self.assertEqual(soulseek.account()["username"], "another")
+            soulseek.account("forget")
+        self.assertIsNone(soulseek.credentials(optional=True))
+
+    def test_legacy_import_requires_empty_shared_item_and_server_reply(self):
+        before = self.saved.copy()
+        with self.assertRaisesRegex(Problem, "already exists"):
+            soulseek.account("import")
+        self.client.start.assert_not_called()
+        self.assertEqual(self.saved, before)
+        del self.saved[soulseek.APP_SERVICE]
+        self.client.execute.side_effect = TimeoutError
+        self.assertRaises(Stalled, soulseek.account, "import")
+        self.vault.set_password.assert_not_called()
+        self.client.execute.side_effect = None
+        profile = soulseek.account("import")
+        self.assertEqual(profile["username"], "older")
+        self.assertNotIn("password", json.dumps(profile))
+        self.assertEqual(self.saved[soulseek.LEGACY_SERVICE], before[soulseek.LEGACY_SERVICE])
+        self.assertEqual(self.saved[soulseek.APP_SERVICE], before[soulseek.LEGACY_SERVICE])
+        self.index.assert_not_called()
 
     def test_timeout_rejection_and_bad_input_preserve_previous_login(self):
         for name, password in [("", "fake"), ("reader", ""), ("bad\nname", "fake")]:
@@ -76,7 +108,7 @@ class AccountTests(TestCase):
 
     def test_failed_keychain_readback_restores_previous_value(self):
         before = self.saved.copy()
-        self.vault.get_password.side_effect = [self.saved[soulseek.SERVICE], None]
+        self.vault.get_password.side_effect = [self.saved[soulseek.APP_SERVICE], None]
         self.assertRaises(Problem, soulseek.account, "login", "new", "fake")
         self.assertEqual(before, self.saved)
 
@@ -86,6 +118,17 @@ class AccountTests(TestCase):
                 self.assertIn("unconfirmed", await soulseek.session_status())
                 async with soulseek.share_searches(self.client):
                     self.assertIn("signed in · 2 M4Bs", await soulseek.session_status())
+                    self.client.execute.assert_not_called()
+                    soulseek.ENABLED.touch()
+                    self.client.execute.return_value = Obj(shared_file_count=1)
+                    row = await asyncio.to_thread(network.probe, "Soulseek")
+                    self.assertEqual(row["state"], "Reachable")
+                    self.assertIn("2 M4Bs indexed", row["detail"])
+                    self.assertIn("server reports 1 shared", row["detail"])
+                    self.client.execute.side_effect = TimeoutError
+                    row = await asyncio.to_thread(network.probe, "Soulseek")
+                    self.assertNotEqual(row["state"], "Reachable")
+                    self.assertIn("unconfirmed", row["detail"])
                     self.client.network.server_connection.state.name = "CLOSED"
                     self.assertIn("Disconnected", await soulseek.session_status())
             self.assertIn("signed out", await soulseek.session_status())

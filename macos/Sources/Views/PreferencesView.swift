@@ -29,7 +29,12 @@ struct PreferencesView: View {
                         if value { confirm = true }
                         else { store.run("soulseek", "Disconnecting…", ["enable":false]) }
                     }))
+                    Toggle("Stay connected while the Mac app is open", isOn: model.keepSoulseekOpen)
+                        .disabled(!store.enabled && !options.keepSoulseekOpen)
                     Toggle("Share completed M4Bs during Soulseek sessions", isOn: model.sharing)
+                    if let status = store.soulseekStatus {
+                        Text(status).font(.callout).foregroundStyle(.secondary)
+                    }
                     Text("Peers can see your IP, searches and shared book names, and can download shared audio. Choose only files you have permission to share.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -63,7 +68,8 @@ struct PreferencesView: View {
             Button("Enable") { store.run("soulseek", "Connecting…", ["enable":true]) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Create or reuse a dedicated login in Keychain. Peers can see your searches and IP. " +
+            Text("Use one Keychain login for the app and terminal. Peers can see your searches and IP. " +
+                 (store.options?.keepSoulseekOpen == true ? "Soulseek will stay connected while the app is open. " : "") +
                  (store.options?.sharing == true ? "Completed M4Bs will be shared from " + (store.options?.share ?? "") : "File sharing is off."))
         }
     }

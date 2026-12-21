@@ -20,7 +20,7 @@ Record failures and skipped tests. Check the full output after changing FFmpeg o
 | --- | --- |
 | Search and provider facts | `test_finder.py`, `test_listing_facts.py`, `test_sources.py` |
 | Wishlist, automatic selection and fallback | `test_wishlist.py`, `test_fallback.py` and `WishlistTests.swift` |
-| Account storage, session checks and sharing | `test_account.py`, `test_app.py` and `test_sources.py` |
+| Account storage, session checks and sharing | `test_account.py`, `test_soulseek_session.py`, `test_app.py` and `test_sources.py` |
 | Joins, audio fidelity, chapter timing and covers | `test_join.py`, `test_postprocessing.py` and `test_covers.py` |
 | Queue and reconnection | `Tests.swift` and `WishlistTests.swift` |
 | Guide links and current release heading | `test_docs.py` |
@@ -55,6 +55,7 @@ Expect the helper to reject changed source tracks and preserve three wishes. Wit
 ## Manual acceptance
 
 - In Search, add a wish and check that saving alone starts no transfer. Find editions. Exercise a pause, restart and resume. Verify the chosen edition, provider, output path and wish after completion.
-- Check Settings and Network for the same account controls. Distinguish enabled, connected and eligible files. Test a rejected replacement using a fake account backend. Never delete a real user's generated login to test the dialog.
+- Check Settings and Network for the same account controls and compare the saved username with the terminal. Distinguish enabled, connected and eligible files. Test a rejected replacement using a fake account backend. Never delete a real user's generated login to test the dialog.
+- With **Stay connected** on, check for one idle login after launch. Try a terminal search, change sharing, then quit. Check that the app session closes. Repeat with the option off and check that launching leaves Soulseek idle.
 - Use consenting peers and synthetic material for any live sharing test. A successful login test proves only authentication and a server response. A simulated route change covers scheduling logic. Test a real transition separately before claiming network recovery.
 - Validate an actual signed upgrade using the [release runbook](release-runbook.md).

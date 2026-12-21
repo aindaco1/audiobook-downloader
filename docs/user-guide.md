@@ -51,15 +51,25 @@ Keep the Mac app open to retry stalled Soulseek jobs after a network change. The
 
 ## Soulseek account
 
-Open **Settings → Manage Soulseek Account…** or use the same button in **Network**. Choose **Refresh** to read a local snapshot. The username identifies the saved Mac login. The terminal has a separate [account menu](terminal.md#soulseek-account).
+The Mac app, [terminal menu and CLI](terminal.md#soulseek-account) use one Keychain login. Open **Manage Soulseek Account…** in Settings or Network to check the saved username. If you had two logins, the app login is now shared. The older terminal login stays in Keychain.
 
-- **Idle** means the app is signed out. It connects for searches and transfers, then disconnects. A checkmark beside **Search Soulseek** means permission to connect.
-- **Signed in** reports the active client and how many files it indexed for that session. **Eligible** counts files in the configured folder that pass local checks. Neither count proves that another person has downloaded a file. During connection setup the app may report sharing as unconfirmed.
-- **Test Login** connects without sharing or searching, checks for a server reply and closes the test session. Wait for other Soulseek activity to finish before testing or changing an account.
-- **Test & Save Login** checks the entered username and password before replacing the Mac Keychain entry. An unused name may create an account. This action leaves the search switch as it was. Use **Settings → Search Soulseek** to enable searches.
-- **Forget Login** deletes the local Mac login after confirmation and turns off the shared search switch. You can lose a generated password this way. To keep it, turn off **Search Soulseek** instead.
+### Stay signed in
 
-Review **Share on Soulseek** and **Share completed M4Bs during Soulseek sessions** in Settings before enabling searches. See [security and privacy](../SECURITY.md).
+1. In **Settings**, choose a dedicated **Share on Soulseek** folder. Check **Share completed M4Bs during Soulseek sessions**. Turn that switch off if you want to stay signed in without uploading.
+2. Enable **Search Soulseek**, then turn on **Stay connected while the Mac app is open**. This second switch starts off, including after an upgrade.
+3. Check **Network** for the current connection or use **Refresh** in the account sheet. The app signs in now and at launch, checks for server replies, and retries temporary interruptions. While sharing, it refreshes the list of eligible books about once a minute.
+
+Quitting the Mac app ends its connection. Turning off **Stay connected** returns to connecting only for searches and transfers. Turning off **Search Soulseek** disables the provider across all three interfaces and keeps your login. A separate terminal session can still run when the Mac app is closed.
+
+**Idle** means signed out. **Signed in** shows the active client and how many files it indexed. **Eligible** counts files that pass local checks. While signed in, use **Network → Refresh** to compare the local index with the file count reported by the Soulseek server. None of these counts proves a peer has received a file. See [security and privacy](../SECURITY.md).
+
+### Manage the shared login
+
+Turn off **Stay connected** and finish Soulseek activity before testing, changing or forgetting a login.
+
+- **Test Login** signs in without sharing or searching, checks for a server reply and closes the test session.
+- **Test & Save Login** replaces the shared login after a successful test. An unused name may create an account. This leaves the search switch unchanged.
+- **Forget Login** deletes the shared Keychain entry after confirmation and turns off Soulseek everywhere. You can lose a generated password this way. The remote account remains.
 
 ## Files, chapters and sound
 

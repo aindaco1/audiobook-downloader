@@ -15,6 +15,7 @@
 | `check`, `repair` | Local `path` | Report for a regular M4B |
 | `network` | None | Provider rows with state, detail and elapsed milliseconds |
 | `soulseek` | Boolean `enable` | Result message and effective switch |
+| `soulseek-session` | Mac app process ID in `parent` | Connection updates via `progress`, then `enabled` on shutdown or `error` |
 | `account` | See below | Safe account snapshot and effective switch |
 | `diagnostics` | None | Packaged dependencies and readiness |
 
@@ -34,7 +35,11 @@ Progress carries `progress` and optionally `fraction`, `peerIdle` and `provider`
 
 ## Soulseek account
 
-The `command` defaults to `status`. Local status reads the scoped Keychain entry and checks the active client over a private socket. `test` signs in with the saved login without indexing files. `login` takes a username and password through stdin only, verifies the login and server reply, then stores the credential. `forget` requires confirmation in the client and takes the login lock. It deletes the current scope's Keychain item and removes the shared enablement file.
+The `command` defaults to `status`. Local status reads the shared Keychain entry and checks the active client over a private socket. All three clients use the existing app service with `scope` set to `Shared` in replies. `test` signs in with the saved login without indexing files. `login` takes a username and password through stdin only, verifies the login and server reply, then stores the credential. `import` performs the same check on the previous terminal item only when the shared item is empty. `forget` requires confirmation in the client and takes the login lock. It deletes the shared item and removes the enablement file. No command edits the legacy terminal item.
+
+`soulseek-session` runs for the lifetime of the opted-in Mac app. It requires the actual parent PID, `soulseek.on` and `stayConnected`. It uses the existing pool lock, login lock and private sockets. It never accepts credentials or local file paths from socket clients. The store handles these progress events separately from foreground operations and queue jobs. The helper stops on parent exit, disablement or a permanent login failure.
+
+Local account status reads the session label without a network request. During a session, `network` asks the signed-in client for its own server statistics and includes the returned shared-file count in the provider detail. A missing response leaves sharing unconfirmed.
 
 The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `session` and `note` inside `account`. No password belongs in replies, logs, queue rows, persistent settings, arguments or fixtures from real accounts. Test with a fake Keychain. See [account tests](../tests/test_account.py).
 
@@ -51,6 +56,6 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 | `Cache/` | Provider results, window tickets and share eligibility fingerprints |
 | `soulseek.on`, `soulseek.lock` and local sockets | Shared enablement, session ownership and communication |
 
-`download` and `share` default to the Desktop Audiobooks folder. `concurrentDownloads` defaults to 3 and accepts 1–8. `expanded` defaults off. `sharing`, `auto`, `artwork`, `names`, `repair`, `hide` and `retryOnNetworkChange` default on. The Soulseek provider starts off independently of `sharing`. A partial settings file without valid sharing data disables sharing. Update both Python defaults and Swift decoding when changing these fields.
+`download` and `share` default to the Desktop Audiobooks folder. `concurrentDownloads` defaults to 3 and accepts 1–8. `expanded` and `stayConnected` default off. `sharing`, `auto`, `artwork`, `names`, `repair`, `hide` and `retryOnNetworkChange` default on. The Soulseek provider starts off independently of `sharing`. A partial settings file without valid sharing data disables sharing. Update both Python defaults and Swift decoding when changing these fields.
 
 See [architecture](architecture.md) for ownership and [security](../SECURITY.md) for privacy considerations.

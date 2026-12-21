@@ -16,7 +16,7 @@ On an Apple silicon Mac with macOS 15 or later, download the release ZIP, unzip 
 
 ## Before connecting
 
-Manage the saved Mac login in **Settings → Manage Soulseek Account…** or **Network → Manage Soulseek Account…**. [Check your session](docs/user-guide.md#soulseek-account) to see which files qualify for sharing. The [terminal account](docs/terminal.md#soulseek-account) has its own Keychain entry.
+The Mac app, [terminal menu and CLI](docs/terminal.md#soulseek-account) use one Soulseek login in Keychain. In **Settings**, review the sharing folder and enable **Search Soulseek**. Choose **Stay connected while the Mac app is open** to sign in automatically and keep sharing between jobs. [Check your session](docs/user-guide.md#soulseek-account) to see which files qualify.
 
 Use material you have permission to download and share. Searches contact enabled providers. BitTorrent peers can exchange pieces and see your IP. Soulseek is optional and starts off. Enabling it also enables sharing of completed M4Bs in the configured folder by default. Review both settings before connecting. See [privacy and security](SECURITY.md).
 

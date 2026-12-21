@@ -106,7 +106,8 @@ def run(request):
         return dict(message="Ready", torrent=peer.library().version, imaging=Image.__version__)
     if action == "migrate-login":
         # Local upgrade over an anonymous stdin pipe only. No credential output.
-        soulseek.credentials(migrate=request["login"])
+        with soulseek.login_lock():
+            soulseek.credentials(migrate=request["login"])
         return dict(message="App login verified")
     if action == "settings":
         return dict(settings=prefs, enabled=soulseek.ENABLED.is_file())
@@ -119,6 +120,11 @@ def run(request):
     if action == "soulseek":
         message = soulseek.configure("on" if request["enable"] else "off")
         return dict(message=message, enabled=soulseek.ENABLED.is_file())
+    if action == "soulseek-session":
+        import asyncio
+        from soulseek_pool import maintain
+        asyncio.run(maintain(request["parent"], progress))
+        return dict(enabled=soulseek.ENABLED.is_file())
     if action == "network":
         return dict(network=network.check())
     if action in ("check", "repair"):

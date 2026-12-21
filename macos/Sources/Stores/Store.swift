@@ -9,6 +9,8 @@ import AppKit
     @Published var account: SoulseekAccount?
     @Published var accountChecked: Date?
     @Published var accountError: String?
+    @Published private(set) var soulseekStatus: String?
+    private var sessionProcess: Process?
     @Published var wishes = [Wish]()
     private var wishlistRead: Date?
     private var completedBatch = Set<String>()
@@ -79,7 +81,9 @@ import AppKit
             }
             if new.expanded != options?.expanded { expanded = new.expanded }
             if new.download != options?.download { results = nil }
+            let connectionChanged = new.keepSoulseekOpen != options?.keepSoulseekOpen
             options = new
+            if connectionChanged { syncSoulseek() }
             pump()
         } catch { failure = error.localizedDescription }
     }
@@ -125,6 +129,7 @@ import AppKit
                         self.account = profile
                         self.enabled = profile.enabled
                         self.accountChecked = Date()
+                        self.syncSoulseek()
                     }
                     return
                 }
@@ -143,7 +148,10 @@ import AppKit
                         self.tab = .wishlist
                     }
                 }
-                if let enabled = event.enabled { self.enabled = enabled }
+                if let enabled = event.enabled {
+                    self.enabled = enabled
+                    self.syncSoulseek()
+                }
                 if let list = event.network { self.endpoints = list; self.checked = Date() }
                 if event.books != nil {
                     self.results = event
@@ -173,10 +181,41 @@ import AppKit
         }
     }
 
+    // The idle login must never occupy a queue slot or block Settings, updates or quit.
+    private func syncSoulseek() {
+        guard !quitting, enabled, options?.keepSoulseekOpen == true else {
+            if let process = sessionProcess { interrupt(process) }
+            sessionProcess = nil
+            soulseekStatus = nil
+            return
+        }
+        guard sessionProcess == nil else { return }
+        soulseekStatus = "Connecting to Soulseek…"
+        do {
+            let payload: [String: Any] = ["action": "soulseek-session", "parent": ProcessInfo.processInfo.processIdentifier]
+            var session: Process?
+            session = try start(payload) { [weak self] event in
+                guard let self, let session, session === self.sessionProcess else { return }
+                if let text = event.progress {
+                    self.soulseekStatus = text
+                    return
+                }
+                self.sessionProcess = nil
+                self.soulseekStatus = event.error
+                if let enabled = event.enabled { self.enabled = enabled }
+            }
+            sessionProcess = session
+        } catch { soulseekStatus = "Could not start the Soulseek session." }
+    }
+
     func stop(_ op: Operation) {
         guard let process = processes[op] else { return }
         activities[op]?.stopping = true
         activities[op]?.message = "Stopping…"
+        interrupt(process)
+    }
+
+    private func interrupt(_ process: Process) {
         guard process.isRunning else { return }
         process.interrupt()
         Task {
@@ -187,6 +226,7 @@ import AppKit
 
     func stopAll() {
         quitting = true
+        syncSoulseek()
         Array(processes.keys).forEach(stop)
     }
 
@@ -261,6 +301,14 @@ import AppKit
     }
 
     func refreshBatch() async {
+        // The terminal can enable or disable Soulseek while the app is running.
+        if let directory, options != nil, !quitting, !foregroundBusy, activities[.account] == nil {
+            let on = FileManager.default.fileExists(atPath: directory.appendingPathComponent("soulseek.on").path)
+            if enabled != on {
+                enabled = on
+                syncSoulseek()
+            }
+        }
         guard let url = directory?.appendingPathComponent("queue.json") else { return }
         batch = await Task.detached(priority: .utility) { () -> Batch? in
             guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return nil }

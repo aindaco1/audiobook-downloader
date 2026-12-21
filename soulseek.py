@@ -1,12 +1,14 @@
-"""Short, outbound-only Soulseek sessions for M4B searches and transfers."""
+"""Outbound-only Soulseek sessions shared by the Mac app and terminal."""
 import asyncio
 import preferences
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import asdict
+import errno
 import fcntl
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
@@ -19,26 +21,28 @@ from net import Problem, Stalled
 from progress import PeerWait, Transfer
 from select_books import Book, CATALOG, author_matches, clean_title, matches, norm, search_match, without_sequence
 
-SERVICE = "M4B Finder - Soulseek"
+LEGACY_SERVICE = "M4B Finder - Soulseek"
 APP_SERVICE = "Audiobook Downloader - Soulseek"
 ENABLED = preferences.HOME / "soulseek.on"
 
 
-def credentials(create=False, *, migrate=None, optional=False, replacement=None, forget=False):
-    """The signed helper owns its item. The terminal keeps its original login."""
+def credentials(create=False, *, migrate=None, optional=False, replacement=None, forget=False,
+                interactive=False, legacy=False):
+    """Use one Keychain item. Read the former terminal item only on explicit import."""
     app = getattr(sys, "frozen", False)
-    service = APP_SERVICE if app else SERVICE
+    service = LEGACY_SERVICE if legacy else APP_SERVICE
     try:
         from keyring.backends.macOS import Keyring
-        if app:
-            # This process handles one request. A locked or inaccessible item must
-            # never block the other providers behind a macOS password dialog.
+        if app and not interactive:
+            # Only explicit account management may request Keychain access.
             import ctypes
             security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
             if security.SecKeychainSetUserInteractionAllowed(False):
                 raise Problem("Could not open Keychain without interaction.")
         vault = Keyring()
         saved = vault.get_password(service, "Finder")
+        if legacy and (forget or create or replacement or migrate):
+            raise Problem("The previous terminal login is read-only.")
         if forget:
             if saved is not None:
                 vault.delete_password(service, "Finder")
@@ -68,14 +72,15 @@ def credentials(create=False, *, migrate=None, optional=False, replacement=None,
         if saved is None and optional:
             return None
         if not saved:
-            raise Problem("Turn Soulseek off and on in Settings to set up the app login." if app
-                          else "Run ./m4b soulseek on to set up the terminal login.")
+            if legacy:
+                raise Problem("No previous terminal login was found.")
+            raise Problem("Set up the shared login in Settings or run ./m4b soulseek on.")
         data = json.loads(saved)
         return dict(username=data["username"], password=data["password"])
     except Problem:
         raise
     except Exception:
-        raise Problem("Soulseek login unavailable. Check that the login keychain is unlocked.") from None
+        raise Problem("Soulseek login unavailable. Unlock Keychain and check access in Manage Soulseek Account.") from None
 
 
 class Busy(Problem):
@@ -105,6 +110,7 @@ def make_client(folder, identity):
         credentials=identity,
         network=dict(upnp=dict(enabled=False), listening=dict(port=0, obfuscated_port=0, error_mode="any")),
         shares=dict(directories=[], scan_on_start=False, download=str(folder)),
+        searches=dict(send=dict(request_timeout=30)),
         rooms=dict(auto_join=False, private_room_invites=False),
         debug=dict(search_for_parent=False),
     )
@@ -118,7 +124,7 @@ def login_lock():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise Busy("Another Soulseek search or transfer is active.") from None
+            raise Busy("Soulseek is in use. Turn off the app’s persistent connection and finish active transfers first.") from None
         yield
 
 
@@ -134,13 +140,13 @@ async def session(folder=None, *, setup=False, probe=False, identity=None):
 @asynccontextmanager
 async def _connection(folder, setup, probe, identity):
     try:
-        client = make_client(folder or ENABLED.parent, identity or credentials(create=setup))
+        client = make_client(folder or ENABLED.parent, identity or credentials(create=setup, interactive=setup))
         try:
             async with asyncio.timeout(12):
                 await client.start()
             prefs = preferences.settings()
             if not setup and not probe and prefs["sharing"]:
-                await asyncio.to_thread(index_audio, client, Path(prefs["share"]))
+                await refresh_audio(client, Path(prefs["share"]))
             async with asyncio.timeout(12):
                 await client.login()
             await check_session(client)
@@ -228,7 +234,7 @@ def allowed(user, path, size):
 
 
 def configure(action):
-    if action == "on":
+    if action == "on" and not ENABLED.is_file():
         asyncio.run(register())
     elif action == "off":
         ENABLED.unlink(missing_ok=True)
@@ -237,46 +243,60 @@ def configure(action):
     return "Soulseek on · " + ("sharing enabled during sessions" if preferences.settings()["sharing"] else "sharing off")
 
 
-def scope():
-    return "Mac app" if getattr(sys, "frozen", False) else "Terminal"
+def connected(client):
+    return bool(client.session and client.network.server_connection.state.name == "CONNECTED")
 
 
 def session_label(client):
-    if not client.session or client.network.server_connection.state.name != "CONNECTED":
+    if not connected(client):
         return "Disconnected · sharing inactive"
     count = sum(len(d.items) for d in client.shares.shared_directories)
-    return f"{scope()} signed in · {count} M4Bs indexed for sharing"
+    owner = "Mac app" if getattr(sys, "frozen", False) else "Terminal"
+    return f"{owner} signed in · {count} M4Bs indexed for sharing"
 
 
 async def session_status():
+    label, _ = await session_info()
+    return label
+
+
+async def session_info(*, verify=False):
     """Ask the authenticated local session. A preference or a socket alone is not proof."""
     try:
         with login_lock():
-            return "Idle · signed out · sharing inactive"
+            return "Idle · signed out · sharing inactive", None
     except Busy:
         pass
     path = ENABLED.with_suffix(".sock")
     if not path.parent.stat().st_mode & 0o077:
         try:
-            async with asyncio.timeout(2):
+            async with asyncio.timeout(8 if verify else 2):
                 reader, writer = await asyncio.open_unix_connection(path)
                 try:
-                    writer.write(b'{"status":true}\n')
+                    writer.write(b'{"stats":true}\n' if verify else b'{"status":true}\n')
                     await writer.drain()
                     state = json.loads(await reader.readline())
                     if isinstance(state, str):
-                        return state
+                        return state, None
+                    if (verify and isinstance(state, dict) and isinstance(state.get("session"), str)
+                            and type(state.get("files")) is int and state["files"] >= 0):
+                        return state["session"], state["files"]
                 finally:
                     writer.close()
         except (OSError, ValueError, TimeoutError):
             pass
-    return "Busy or connecting · sharing unconfirmed"
+    return "Busy or connecting · sharing unconfirmed", None
 
 
-async def check_login(identity):
-    async with session(probe=True, identity=identity):
-        if identity:
-            credentials(replacement=identity)
+async def check_login(identity, *, import_legacy=False):
+    with login_lock():
+        if import_legacy:
+            if credentials(optional=True, interactive=True) is not None:
+                raise Problem("A shared login already exists. Both logins were kept.")
+            identity = credentials(legacy=True, interactive=True)
+        async with _connection(None, False, True, identity or credentials(interactive=True)):
+            if identity:
+                credentials(replacement=identity, interactive=True)
 
 
 def account(command="status", username="", password=""):
@@ -284,10 +304,10 @@ def account(command="status", username="", password=""):
     note = ""
     if command == "forget":
         with login_lock():
-            credentials(forget=True)
+            credentials(forget=True, interactive=True)
             ENABLED.unlink(missing_ok=True)
-        note = "Local login forgotten. Soulseek is off."
-    elif command in ("test", "login"):
+        note = "Shared login forgotten. Soulseek is off."
+    elif command in ("test", "login", "import"):
         identity = None
         if command == "login":
             if (not isinstance(username, str) or not isinstance(password, str)
@@ -295,14 +315,14 @@ def account(command="status", username="", password=""):
                     or not password or not password.isprintable() or len(password) > 512):
                 raise Problem("Enter a username and password without control characters.")
             identity = dict(username=username.strip(), password=password)
-        asyncio.run(check_login(identity))
-        note = ("Login verified and saved in Keychain." if identity else
+        asyncio.run(check_login(identity, import_legacy=command == "import"))
+        note = ("Shared login verified and saved in Keychain." if command != "test" else
                 "Sign-in and server reply verified. Test session closed.")
     elif command != "status":
         raise Problem("Unknown account action.")
-    login = credentials(optional=True)
+    login = credentials(optional=True, interactive=True)
     prefs = preferences.settings()
-    return dict(username=login["username"] if login else "", scope=scope(), enabled=ENABLED.is_file(),
+    return dict(username=login["username"] if login else "", scope="Shared", enabled=ENABLED.is_file(),
                 session=asyncio.run(session_status()), sharing=prefs["sharing"], note=note,
                 eligible=len(completed(Path(prefs["share"]))) if prefs["sharing"] else 0)
 
@@ -320,6 +340,13 @@ def partial_path(book, directory):
 
 
 def download(book, target, progress, directory, *, shared=False):
+    # Terminal jobs can join an app-owned pool too. The pool always derives
+    # its own staging path, including for CLI --output on a different volume.
+    if not shared and (ENABLED.parent / "transfers.sock").is_socket():
+        import library
+        directory = library.staging()
+        library.prepare(directory)
+        shared = True
     # Reuse bytes only for the same peer, remote path and advertised size.
     partial = partial_path(book, directory)
     if target.exists() or target.is_symlink() or partial.is_symlink():
@@ -346,7 +373,14 @@ def download(book, target, progress, directory, *, shared=False):
                 asyncio.run(fetch())
             if partial.is_symlink() or not partial.is_file() or partial.stat().st_size != book.size:
                 raise Stalled("Incomplete Soulseek file.")
-            partial.rename(target)
+            try:
+                os.link(partial, target)
+            except OSError as exc:
+                if exc.errno != errno.EXDEV:
+                    raise
+                with partial.open("rb") as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
+            partial.unlink()
         finally:
             if partial.is_file() and not partial.is_symlink() and not partial.stat().st_size:
                 partial.unlink()
@@ -454,8 +488,20 @@ async def share_searches(client, *, enabled=True):
         try:
             async with asyncio.timeout(15):
                 request = json.loads(await reader.readline())
-                if request == {"status": True}:
-                    writer.write(json.dumps(session_label(client)).encode() + b"\n")
+                if request in ({"status": True}, {"stats": True}):
+                    reply = session_label(client)
+                    if "stats" in request and connected(client):
+                        # Only an explicit network check asks the server. Never
+                        # accept a remote username from a local socket client.
+                        from aioslsk.commands import GetUserStatsCommand
+                        try:
+                            stats = await client.execute(GetUserStatsCommand(client.session.user.name),
+                                                         response=True, timeout=6)
+                            if connected(client):
+                                reply = dict(session=session_label(client), files=stats.shared_file_count)
+                        except Exception:
+                            reply = "No server reply · sharing unconfirmed"
+                    writer.write(json.dumps(reply).encode() + b"\n")
                     await writer.drain()
                     return
                 if not (isinstance(request, list) and len(request) == 2
@@ -516,10 +562,13 @@ async def collect(author, title, seconds=9):
         return await search(client, author, title, seconds)
 
 
+def file_identity(stat):
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
 def completed(root):
     """Allow regular, verified M4Bs only. Never let the client scan the folder."""
     import audio
-    import os
     from net import Client
     if (not root.is_dir() or root == Path.home() or root == Path.home() / "Desktop"
             or root.parent == root or any(d.is_symlink() or d.name.startswith(".")
@@ -539,13 +588,13 @@ def completed(root):
                 stat = path.stat()
                 if not path.is_file() or stat.st_nlink != 1:
                     continue
-                fingerprint = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+                fingerprint = file_identity(stat)
                 if known.get(str(path)) != fingerprint:
                     audio.inspect(path)
-                if path.is_symlink() or path.stat().st_ctime_ns != stat.st_ctime_ns:
+                if path.is_symlink() or file_identity(path.stat()) != fingerprint:
                     continue
                 current[str(path)] = fingerprint
-                files.append((path, stat.st_mtime))
+                files.append((path, stat))
             except (OSError, Problem, ValueError, KeyError):
                 continue
     try:
@@ -555,20 +604,41 @@ def completed(root):
     return files
 
 
-def index_audio(client, root):
+async def refresh_audio(client, root):
+    # Only the event loop may replace the index used by active searches and uploads.
+    files = await asyncio.to_thread(completed, root)
+    return index_audio(client, root, files)
+
+
+def index_audio(client, root, files=None):
     from aioslsk.shares.model import SharedItem
     class VerifiedItem(SharedItem):
-        def get_absolute_path(self):
+        def __init__(self, share, path, stat):
+            subdir = str(path.parent.relative_to(root)) if path.parent != root else ""
+            super().__init__(share, subdir, path.name, stat.st_mtime)
+            self.identity = file_identity(stat)
+
+        def __fspath__(self):
             path = Path(super().get_absolute_path())
-            if any(p.is_symlink() for p in (path, *path.parents)) or path.stat().st_mtime != self.modified:
+            if (any(p.is_symlink() for p in (path, *path.parents))
+                    or file_identity(path.stat()) != self.identity):
                 raise FileNotFoundError("The shared audiobook changed.")
             return str(path)
 
-    files = completed(root)
-    if not files:
-        return 0
-    share = client.shares.add_shared_directory(str(root))
-    share.items = {VerifiedItem(share, str(path.parent.relative_to(root)) if path.parent != root else "",
-                              path.name, modified) for path, modified in files}
+        def get_absolute_path(self):
+            # aioslsk retains this path while an upload waits in its queue.
+            # Check now and again when the file is opened, even after a rescan.
+            os.fspath(self)
+            return self
+
+    if files is None:
+        files = completed(root)
+    for directory in list(client.shares.shared_directories):
+        if not files or directory.directory != str(root):
+            client.shares.remove_shared_directory(directory)
+    if files:
+        current = client.shares.shared_directories
+        share = current[0] if current else client.shares.add_shared_directory(str(root))
+        share.items = {VerifiedItem(share, path, stat) for path, stat in files}
     client.shares.rebuild_term_map()
-    return len(share.items)
+    return len(files)

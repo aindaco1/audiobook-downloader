@@ -5,6 +5,11 @@ struct Options: Codable, Equatable {
     var sharing, auto, artwork, names, repair, expanded, hide: Bool
     var concurrentDownloads: Int?
     var retryOnNetworkChange: Bool?
+    var stayConnected: Bool?
+    var keepSoulseekOpen: Bool {
+        get { stayConnected ?? false }
+        set { stayConnected = newValue }
+    }
     var networkRetry: Bool {
         get { retryOnNetworkChange ?? true }
         set { retryOnNetworkChange = newValue }

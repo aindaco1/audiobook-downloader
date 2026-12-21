@@ -188,11 +188,11 @@ def manage_account(args):
         print(soulseek.configure(args.action))
         return
     if args.action == "forget" and not args.yes:
-        raise Problem("Use ./m4b soulseek forget --yes to delete the terminal login and turn off Soulseek. Save any needed credentials first.")
+        raise Problem("Use ./m4b soulseek forget --yes to delete the shared login and turn off Soulseek everywhere. Save any needed credentials first.")
     if args.action == "login":
         if not sys.stdin.isatty():
             raise Problem("Run ./m4b soulseek login in an interactive terminal.")
-        print("Test and replace the terminal login in Keychain. An unused name may create a new account.")
+        print("Test and replace the shared login in Keychain. An unused name may create a new account.")
         try:
             name = input("Soulseek username: ")
             with warnings.catch_warnings():
@@ -226,9 +226,9 @@ def main():
                         default="all", help="Default includes all enabled providers")
     lookup.add_argument("--json", action="store_true", help="Includes temporary URLs. Keep output private.")
     settings = commands.add_parser("soulseek", help="Manage the built-in client. On creates a dedicated Keychain login and shares queries and IP with peers. By default shares complete M4Bs in the selected folder during sessions.")
-    settings.add_argument("action", choices=("on", "off", "status", "test", "login", "forget"), default="status", nargs="?",
-                          help="Check local status, test without sharing, save a tested terminal login or forget it")
-    settings.add_argument("--yes", action="store_true", help="Confirm forgetting the terminal login and turning off Soulseek")
+    settings.add_argument("action", choices=("on", "off", "status", "test", "login", "import", "forget"), default="status", nargs="?",
+                          help="Check, test, save or forget the shared login. Import tests and copies a previous terminal login if no shared login exists.")
+    settings.add_argument("--yes", action="store_true", help="Confirm forgetting the shared login and turning off Soulseek everywhere")
     get = commands.add_parser("get", help="Download and verify a result ID")
     get.add_argument("id")
     get.add_argument("--no-fallback", action="store_true", default=not prefs["auto"], help="Stay on the selected source after a stall")

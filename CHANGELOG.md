@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.8.0 · 2026-12-21
+
+- Turn on **Stay connected while the Mac app is open** in Settings to sign in automatically and reconnect after temporary interruptions. This option starts off. You can keep sharing turned off independently.
+- The app, keyboard menu and CLI now share the Mac app’s Keychain login and can use one connection for searches and transfers. If you only had a terminal login, use `./m4b soulseek import` to verify and copy it. The original terminal entry stays in Keychain.
+- While connected, the app refreshes shared M4Bs about once a minute and rechecks files before queued uploads. Use Network to compare the local index with the file count reported by Soulseek.
+
 ## 1.7.0 · 2026-12-21
 
 - Verified downloads clear matching wishlist entries across the app, menu and CLI. Failed verification, skipped repairs and local inspection preserve wishes. Older batch jobs require a verified completion record.

@@ -1,10 +1,12 @@
 """The release must work without a shortlist, login, or access to real home folders."""
 import asyncio
 import json
+import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import requests
 import audio
@@ -32,6 +34,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(settings["download"], settings["share"])
         self.assertTrue(settings["sharing"] and settings["hide"] and settings["auto"])
         self.assertFalse(settings["expanded"])
+        self.assertFalse(settings["stayConnected"])
 
     def test_folders_are_independent(self):
         settings = preferences.settings()
@@ -43,6 +46,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(preferences.settings()["share"], str(self.home / "audio"))
         (self.home / "settings.json").write_text("{")
         self.assertFalse(preferences.settings()["sharing"])
+        self.assertFalse(preferences.settings()["stayConnected"])
 
     def test_no_sharing_of_unverified_or_transient_files(self):
         root = self.home / "library"
@@ -82,6 +86,51 @@ class Integration(unittest.TestCase):
                 self.assertRaises(FileNotFoundError, item.get_absolute_path)
             finally:
                 await client.stop()
+        asyncio.run(test())
+
+    def test_share_refresh_lists_and_uploads_only_verified_audio(self):
+        from aioslsk.network.connection import PeerConnection
+        root = self.home / "share"
+        root.mkdir()
+        path = root / "Orbit.m4b"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                        "-f", "ipod", str(path)], check=True)
+        original = path.read_bytes()
+        (root / "private.m4b").write_bytes(b"not audio")
+        (root / ".partial.m4b").write_bytes(original)
+
+        async def test():
+            # Keep the real share manager, transfer state machine and file reader.
+            # The peer writes into memory and no sockets leave this machine.
+            client = soulseek.make_client(self.home, dict(username="offline", password="offline"))
+            self.assertEqual(soulseek.index_audio(client, root), 1)
+            listed, locked = client.shares.create_shares_reply("fixture")
+            self.assertEqual([f.filename for d in listed for f in d.files], [path.name])
+            self.assertFalse(locked)
+            item, = client.shares.query("Orbit")[0]
+            transfer = await client.transfers._add_upload("fixture", item.get_remote_path())
+            await transfer.state.queue()
+            await transfer.state.initialize()
+            peer = PeerConnection("127.0.0.1", 0, client.network)
+            data = bytearray()
+            peer.send_data = AsyncMock(side_effect=data.extend)
+            peer.receive_until_eof = AsyncMock()
+            await client.transfers._upload_file(transfer, peer)
+            self.assertEqual(data, original)
+            self.assertEqual(transfer.state.VALUE.name, "COMPLETE")
+            pending = await client.transfers._add_upload("later", item.get_remote_path())
+            old = path.stat()
+            path.rename(root / "New.m4b")
+            path.write_bytes(b"unverified")
+            os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+            with self.assertRaises(FileNotFoundError):
+                open(pending.local_path, "rb")
+            self.assertEqual(soulseek.index_audio(client, root), 1)
+            self.assertFalse(client.shares.query("Orbit")[0])
+            self.assertEqual(len(client.shares.query("New")[0]), 1)
+            (root / "New.m4b").unlink()
+            self.assertEqual(soulseek.index_audio(client, root), 0)
+            self.assertEqual(client.shares.create_shares_reply("fixture"), ([], []))
         asyncio.run(test())
 
     def test_network_states(self):
@@ -140,7 +189,7 @@ class Integration(unittest.TestCase):
             login.assert_called_once()
             search.assert_awaited_once_with(client, "Writer", "First")
 
-    def test_app_uses_own_noninteractive_keychain_item(self):
+    def test_app_uses_shared_keychain_item_without_background_prompts(self):
         import sys
         soulseek.ENABLED.touch()
         vault = Mock()

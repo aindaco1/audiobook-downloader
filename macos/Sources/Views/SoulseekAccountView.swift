@@ -29,7 +29,7 @@ private struct SoulseekAccountView: View {
                 Button("Refresh") { check("status") }.disabled(busy)
             }
             if let account = store.account {
-                LabeledContent("Mac app login", value: saved.isEmpty ? "None saved" : saved)
+                LabeledContent("Shared login", value: saved.isEmpty ? "None saved" : saved)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 LabeledContent("Session", value: account.session)
                 LabeledContent("Sharing", value: account.sharing ? "\(account.eligible) eligible M4Bs during sessions" : "Off")
@@ -39,8 +39,12 @@ private struct SoulseekAccountView: View {
                     if let date = store.accountChecked { Text("Checked \(date.formatted(date: .omitted, time: .standard))") }
                 }.font(.callout).foregroundStyle(.secondary)
             }
-            Text("Searches and transfers connect on demand. Login tests close automatically without sharing. The terminal uses a separate Keychain entry.")
+            Text("The Mac app and terminal use one Keychain login. Login tests close without sharing.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if store.enabled, store.options?.keepSoulseekOpen == true {
+                Text("Turn off “Stay connected” in Settings before testing, replacing or forgetting the login.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Button("Test Login") { check("test") }
                 Button("Forget Login…", role: .destructive) { confirmForget = true }
@@ -74,14 +78,14 @@ private struct SoulseekAccountView: View {
         }
         .onChange(of: saved) { _, name in username = name }
         .onDisappear { password = "" }
-        .alert("Forget the app login?", isPresented: $confirmForget) {
+        .alert("Forget the shared login?", isPresented: $confirmForget) {
             Button("Forget Login", role: .destructive) {
                 password = ""
                 check("forget")
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Removes this app’s Keychain entry and turns off Soulseek for the app and terminal. A generated password may be lost. The terminal login and remote account remain.")
+            Text("Removes the shared Keychain entry and turns off Soulseek for the app and terminal. A generated password may be lost. The remote account remains.")
         }
     }
 

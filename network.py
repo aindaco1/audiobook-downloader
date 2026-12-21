@@ -36,7 +36,10 @@ def probe(name):
             try:
                 return asyncio.run(verify())
             except soulseek.Busy:
-                return result("In use", asyncio.run(soulseek.session_status()))
+                label, files = asyncio.run(soulseek.session_info(verify=True))
+                if files is not None:
+                    return result("Reachable", f"{label} · server reports {files} shared files")
+                return result("In use", label)
             except Stalled as exc:
                 return result("Stalled", str(exc))
             except Problem as exc:

@@ -382,8 +382,8 @@ def soulseek_screen(win):
             lines = soulseek.account_lines(soulseek.account())
         except Problem as exc:
             lines = [soulseek.configure("status"), str(exc)]
-        message(win, "Soulseek account", lines + ["The Mac app has a separate Keychain login."],
-                False, "E On/off   T Test   L Login   F Forget   R Refresh   Esc Back")
+        message(win, "Soulseek account", lines + ["The Mac app and terminal use one Keychain login."],
+                False, "E On/off   T Test   L Login   I Import   F Forget   R Refresh   Esc Back")
         key = win.get_wch()
         if isinstance(key, str):
             key = key.lower()
@@ -394,7 +394,7 @@ def soulseek_screen(win):
             prefs = preferences.settings()
             lines = (["Keep the login in Keychain and stop including Soulseek results."] if action == "off" else
                      ["Create or reuse a free login in this Mac’s Keychain.",
-                      "Peers can see searches and your IP.",
+                      "The Mac app may stay connected while open. Peers can see searches and your IP.",
                       "Share completed M4Bs while connected in " + prefs["share"]
                       if prefs["sharing"] else "Sharing is off."])
             message(win, "Soulseek", lines, False, f"Enter Turn {action}    Esc Back")
@@ -404,22 +404,27 @@ def soulseek_screen(win):
             continue
         username = password = ""
         if key == "l":
-            username = prompt(win, "Replace terminal login · unused names may register · username")
+            username = prompt(win, "Replace shared login · unused names may register · username")
             if not username:
                 continue
             password = prompt(win, "Password · Enter to test and save in Keychain", secret=True)
             if not password:
                 continue
+        elif key == "i":
+            message(win, "Import previous terminal login?", ["Test and copy it to the shared Keychain entry.",
+                    "An existing shared login will be kept."], False, "Y Import    Any other key Cancel")
+            if win.get_wch() not in ("y", "Y"):
+                continue
         elif key == "f":
-            message(win, "Forget terminal login?", ["This turns off Soulseek in both interfaces.",
-                    "A generated password may be lost. The Mac app login stays in Keychain."],
+            message(win, "Forget shared login?", ["This turns off Soulseek in the app and terminal.",
+                    "A generated password may be lost."],
                     False, "Y Forget    Any other key Cancel")
             if win.get_wch() not in ("y", "Y"):
                 continue
         elif key != "t":
             continue
         message(win, "Soulseek", ["Working…"], False)
-        profile = soulseek.account({"t": "test", "l": "login", "f": "forget"}[key], username, password)
+        profile = soulseek.account({"t": "test", "l": "login", "i": "import", "f": "forget"}[key], username, password)
         password = ""
         message(win, "Soulseek account", soulseek.account_lines(profile))
 

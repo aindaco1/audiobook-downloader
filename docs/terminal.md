@@ -1,6 +1,6 @@
 # Terminal menu and CLI
 
-Follow [setup](../README.md#terminal) first. Run commands from the repository root. The launcher prefers `.venv`. Running `./m4b` opens the keyboard menu. The Mac app and terminal share preferences and the wishlist. They have separate transfer lifecycles and Keychain entries.
+Follow [setup](../README.md#terminal) first. Run commands from the repository root. The launcher prefers `.venv`. Running `./m4b` opens the keyboard menu. The Mac app and terminal share preferences, the wishlist and the Soulseek login. Only the Mac app maintains the download queue.
 
 ## Keyboard menu
 
@@ -67,14 +67,17 @@ The preview leaves the file unchanged. Online metadata requests depend on the op
 
 ## Soulseek account
 
-Press **K** on the home screen. The menu and CLI use the same terminal login. The signed app has its own Keychain entry. Both read the same search switch and sharing folder.
+Press **K** on the home screen. The menu, CLI and Mac app use the same Keychain login, search switch and sharing folder. Terminal searches and downloads can use the Mac app’s [open connection](user-guide.md#stay-signed-in). Leave the app open until those transfers finish. With the app closed, terminal commands connect on demand.
 
 | Key | Command | Effect |
 | --- | --- | --- |
-| R | `./m4b soulseek status` | Read the saved terminal username, live local session and eligible file count |
-| T | `./m4b soulseek test` | Test the terminal login and server response without searching or sharing |
-| L | `./m4b soulseek login` | Ask for a username and masked password, then test before saving |
-| E | `./m4b soulseek on` or `./m4b soulseek off` | Create or reuse a dedicated login when enabling, retain it when disabling |
-| F | `./m4b soulseek forget --yes` | Delete the terminal login and turn off the shared switch |
+| R | `./m4b soulseek status` | Read the shared username, live local session and eligible file count |
+| T | `./m4b soulseek test` | Test the login and server response without searching or sharing |
+| L | `./m4b soulseek login` | Ask for a username and masked password, then test before saving for all clients |
+| I | `./m4b soulseek import` | Test and copy the former terminal login only if the shared entry is empty |
+| E | `./m4b soulseek on` or `./m4b soulseek off` | Enable or disable Soulseek everywhere. Enabling can start the Mac app’s persistent session. |
+| F | `./m4b soulseek forget --yes` | Delete the shared login and turn off Soulseek everywhere |
 
-Use an interactive terminal for login. Never pass a password as a command argument. An unused name may register a new account. Saving a login leaves the search switch unchanged. Forgetting a generated password can lose access to the account. The app login and remote account remain intact.
+If you previously used only the terminal, import your old login before creating a new one. If the Mac app already has a login, all three clients use it. The old terminal entry stays untouched and is never selected automatically. macOS may ask you to allow Keychain access when you first use the shared login from another client.
+
+Before testing, replacing, importing or forgetting a login, turn off **Stay connected** in the app and finish Soulseek activity. Use an interactive terminal for login. Never pass a password as a command argument. An unused name may register a new account. Saving a login leaves the search switch unchanged. Forgetting a generated password can lose access to the account.
