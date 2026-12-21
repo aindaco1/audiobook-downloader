@@ -208,6 +208,10 @@ import AppKit
         } catch { soulseekStatus = "Could not start the Soulseek session." }
     }
 
+    func wakeSoulseek() {
+        if let sessionProcess { Engine.routeChanged(sessionProcess) }
+    }
+
     func stop(_ op: Operation) {
         guard let process = processes[op] else { return }
         activities[op]?.stopping = true

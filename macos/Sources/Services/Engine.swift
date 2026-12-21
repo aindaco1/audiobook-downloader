@@ -19,10 +19,23 @@ enum Engine {
         ]
         let data = try JSONSerialization.data(withJSONObject: payload)
         try process.run()
-        input.fileHandleForWriting.write(data)
-        input.fileHandleForWriting.closeFile()
+        try send(data, to: input.fileHandleForWriting, session: payload["action"] as? String == "soulseek-session")
         observe(process, output: output.fileHandleForReading, update: update)
         return process
+    }
+
+    static func send(_ data: Data, to writer: FileHandle, session: Bool) throws {
+        // Keep the session's existing pipe open for a route-change notification.
+        // A helper can exit at any time, including just before a write.
+        let keepOpen = session && fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0
+        try writer.write(contentsOf: data + Data([10]))
+        if !keepOpen { writer.closeFile() }
+    }
+
+    static func routeChanged(_ session: Process) {
+        guard session.isRunning, let pipe = session.standardInput as? Pipe,
+              pipe.fileHandleForWriting.fileDescriptor >= 0 else { return }
+        try? pipe.fileHandleForWriting.write(contentsOf: Data([10]))
     }
 
     static func observe(_ process: Process, output: FileHandle, update: @escaping @MainActor (Event) -> Void) {

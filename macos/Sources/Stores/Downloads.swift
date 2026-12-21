@@ -77,7 +77,9 @@ extension Store {
     var networkRetryEnabled: Bool { enabled && options?.networkRetry != false }
 
     func networkChanged() {
-        guard !quitting, networkRetryEnabled else { return }
+        guard !quitting else { return }
+        wakeSoulseek()
+        guard networkRetryEnabled else { return }
         networkGeneration += 1
         for i in downloads.indices where downloads[i].edition.source == "Soulseek" {
             let item = downloads[i]

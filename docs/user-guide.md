@@ -49,6 +49,8 @@ A peer check precedes BitTorrent transfers. With fallback enabled, a stall trigg
 
 Keep the Mac app open to retry stalled Soulseek jobs after a network change. The app waits for the route to settle, then uses the existing job and partial file. **Settings → Search and transfers** controls this separately from alternate sources. Paused jobs, sign-in rejections and storage failures require your attention.
 
+In **Network**, **Audible metadata** checks for one catalog result using *Pride and Prejudice* by Jane Austen. It tries the US catalog first and falls back to the UK when needed. It stops on a rate limit. No title from your library or searches is used.
+
 ## Soulseek account
 
 The Mac app, [terminal menu and CLI](terminal.md#soulseek-account) use one Keychain login. Open **Manage Soulseek Account…** in Settings or Network to check the saved username. If you had two logins, the app login is now shared. The older terminal login stays in Keychain.
@@ -58,6 +60,8 @@ The Mac app, [terminal menu and CLI](terminal.md#soulseek-account) use one Keych
 1. In **Settings**, choose a dedicated **Share on Soulseek** folder. Check **Share completed M4Bs during Soulseek sessions**. Turn that switch off if you want to stay signed in without uploading.
 2. Enable **Search Soulseek**, then turn on **Stay connected while the Mac app is open**. This second switch starts off, including after an upgrade.
 3. Check **Network** for the current connection or use **Refresh** in the account sheet. The app signs in now and at launch, checks for server replies, and retries temporary interruptions. While sharing, it refreshes the list of eligible books about once a minute.
+
+If the app is waiting to reconnect, a network change wakes it after the route settles. A working session stays open. The app checks a missed heartbeat once more before reconnecting. This works independently of the setting for retrying stalled downloads.
 
 Quitting the Mac app ends its connection. Turning off **Stay connected** returns to connecting only for searches and transfers. Turning off **Search Soulseek** disables the provider across all three interfaces and keeps your login. A separate terminal session can still run when the Mac app is closed.
 

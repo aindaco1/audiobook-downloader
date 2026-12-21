@@ -123,7 +123,7 @@ def run(request):
     if action == "soulseek-session":
         import asyncio
         from soulseek_pool import maintain
-        asyncio.run(maintain(request["parent"], progress))
+        asyncio.run(maintain(request["parent"], progress, route_fd=sys.stdin.fileno()))
         return dict(enabled=soulseek.ENABLED.is_file())
     if action == "network":
         return dict(network=network.check())

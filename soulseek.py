@@ -87,6 +87,10 @@ class Busy(Problem):
     pass
 
 
+class ReplyTimeout(Stalled):
+    """The login succeeded, but the server stopped answering commands."""
+
+
 async def check_session(client):
     """A login can succeed while subsequent server messages stall in transit."""
     from aioslsk.commands import GetUserStatusCommand
@@ -95,7 +99,8 @@ async def check_session(client):
     try:
         await client.execute(GetUserStatusCommand(client.session.user.name), response=True, timeout=6)
     except TimeoutError:
-        raise Stalled("Login accepted, but server replies timed out. Session closed. Try another network.") from None
+        raise ReplyTimeout("Login accepted, but server replies timed out. Session closed. "
+                           "Check whether this network allows Soulseek.") from None
 
 
 def make_client(folder, identity):

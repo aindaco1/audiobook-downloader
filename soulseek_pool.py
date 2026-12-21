@@ -79,9 +79,20 @@ async def connect(stack):
     raise Stalled("The Soulseek account is in use.")
 
 
-async def maintain(parent, notify):
+async def maintain(parent, notify, *, route_fd=None):
     """Keep the pool alive only while its Mac parent and the opt-in both exist."""
     task = previous = None
+    changed = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def route_changed():
+        if os.read(route_fd, 4096):
+            changed.set()
+        else:
+            loop.remove_reader(route_fd)
+
+    if route_fd is not None:
+        loop.add_reader(route_fd, route_changed)
     try:
         while parent > 1 and os.getppid() == parent and soulseek.ENABLED.is_file():
             prefs = preferences.settings()
@@ -92,11 +103,13 @@ async def maintain(parent, notify):
                 if task:
                     await cancel(task)
                 previous = sharing
-                task = asyncio.create_task(reconnect(notify))
+                task = asyncio.create_task(reconnect(notify, changed))
             done, _ = await asyncio.wait([task], timeout=1)
             if done:
                 return await task
     finally:
+        if route_fd is not None:
+            loop.remove_reader(route_fd)
         if task:
             await cancel(task)
 
@@ -107,23 +120,29 @@ async def cancel(*tasks):
     await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def reconnect(notify):
+async def reconnect(notify, changed):
     delay = 10
     while True:
         started = time.monotonic()
+        changed.clear()
         try:
             notify("Connecting to Soulseek…")
             await serve(online=notify)
         except soulseek.Busy:
             # An existing short-lived pool owns its transfers until idle.
             await asyncio.sleep(2)
-        except Stalled:
+        except Stalled as exc:
             # Back off even if login succeeds but the connection drops immediately.
             if time.monotonic() - started >= 60:
                 delay = 10
-            notify(f"Soulseek disconnected · retrying in {delay}s")
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, 300)
+            reason = ("Soulseek login accepted, server replies timed out"
+                      if isinstance(exc, soulseek.ReplyTimeout) else "Soulseek disconnected")
+            notify(f"{reason} · retrying in {delay}s")
+            try:
+                await asyncio.wait_for(changed.wait(), timeout=delay)
+                delay = 10
+            except TimeoutError:
+                delay = min(delay * 2, 300)
 
 
 async def monitor(client, notify):
@@ -135,7 +154,13 @@ async def monitor(client, notify):
             raise Stalled("Soulseek disconnected.")
         if time.monotonic() - checked < 60:
             continue
-        await soulseek.check_session(client)
+        try:
+            await soulseek.check_session(client)
+        except soulseek.ReplyTimeout:
+            # One missed heartbeat shouldn't cancel a working peer transfer.
+            notify("Checking Soulseek again · sharing unconfirmed")
+            await soulseek.check_session(client)
+            notify(soulseek.session_label(client))
         prefs = preferences.settings()
         if prefs["sharing"]:
             before = client.shares.get_stats()

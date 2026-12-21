@@ -1,6 +1,6 @@
 # App–engine contract
 
-[Engine.swift](../macos/Sources/Services/Engine.swift) starts the packaged [engine.py](../engine.py) as `BookEngine` for one request. It writes one JSON object to stdin and closes the pipe. Stdout contains newline-delimited JSON. Progress events precede one final event. Keep all diagnostics away from stdout. The CLI imports Python directly and its human-readable output is a separate interface.
+[Engine.swift](../macos/Sources/Services/Engine.swift) starts the packaged [engine.py](../engine.py) as `BookEngine` for one request. It writes one JSON line to stdin and closes the pipe except for [the persistent Soulseek session](#soulseek-account). Stdout contains newline-delimited JSON. Progress events precede one final event. Keep all diagnostics away from stdout. The CLI imports Python directly and its human-readable output is a separate interface.
 
 ## Requests and replies
 
@@ -38,6 +38,8 @@ Progress carries `progress` and optionally `fraction`, `peerIdle` and `provider`
 The `command` defaults to `status`. Local status reads the shared Keychain entry and checks the active client over a private socket. All three clients use the existing app service with `scope` set to `Shared` in replies. `test` signs in with the saved login without indexing files. `login` takes a username and password through stdin only, verifies the login and server reply, then stores the credential. `import` performs the same check on the previous terminal item only when the shared item is empty. `forget` requires confirmation in the client and takes the login lock. It deletes the shared item and removes the enablement file. No command edits the legacy terminal item.
 
 `soulseek-session` runs for the lifetime of the opted-in Mac app. It requires the actual parent PID, `soulseek.on` and `stayConnected`. It uses the existing pool lock, login lock and private sockets. It never accepts credentials or local file paths from socket clients. The store handles these progress events separately from foreground operations and queue jobs. The helper stops on parent exit, disablement or a permanent login failure.
+
+Only for `soulseek-session`, the Mac app may keep stdin open after the JSON request line. A blank line signals a settled network change. It wakes a pending retry without stopping a working session. EOF closes this notification channel. The parent and preferences still control session lifetime.
 
 Local account status reads the session label without a network request. During a session, `network` asks the signed-in client for its own server statistics and includes the returned shared-file count in the provider detail. A missing response leaves sharing unconfirmed.
 

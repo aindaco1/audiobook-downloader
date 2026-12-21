@@ -95,20 +95,62 @@ class AppSessionTests(IsolatedAsyncioTestCase):
             self.assertFalse(list(self.root.glob("*.sock")))
 
     async def test_network_loss_reconnects_but_rejection_stops(self):
-        sleep = asyncio.sleep
-        async def fast_retry(delay):
-            await sleep(0 if delay == 10 else delay)
-        with patch("asyncio.sleep", fast_retry):
-            task = await self.start_session()
-            self.client.network.server_connection.state.name = "CLOSED"
-            self.client.login.side_effect = type("AuthenticationError", (Exception,), {})("private")
-            await self.expect("retrying in 10s")
-            await self.expect("Connecting")
-            with self.assertRaisesRegex(Problem, "^The Soulseek login was rejected"):
-                await asyncio.wait_for(task, 3)
-            self.assertEqual(self.client.login.await_count, 2)
-            self.assertEqual(self.client.stop.await_count, 2)
-            self.assertFalse(list(self.root.glob("*.sock")))
+        changed = asyncio.Event()
+        task = asyncio.create_task(pool.reconnect(self.events.put_nowait, changed))
+        self.addAsyncCleanup(pool.cancel, task)
+        await self.expect("Connecting")
+        await self.expect("signed in")
+        self.client.network.server_connection.state.name = "CLOSED"
+        self.client.login.side_effect = type("AuthenticationError", (Exception,), {})("private")
+        await self.expect("retrying in 10s")
+        changed.set()
+        await self.expect("Connecting")
+        with self.assertRaisesRegex(Problem, "^The Soulseek login was rejected"):
+            await asyncio.wait_for(task, 3)
+        self.assertEqual(self.client.login.await_count, 2)
+        self.assertEqual(self.client.stop.await_count, 2)
+        self.assertFalse(list(self.root.glob("*.sock")))
+
+    async def test_route_change_wakes_retry_and_leaves_healthy_session_alone(self):
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, write)
+        self.client.execute.side_effect = [TimeoutError, None]
+        task = asyncio.create_task(pool.maintain(os.getppid(), self.events.put_nowait, route_fd=read))
+        self.addAsyncCleanup(pool.cancel, task)
+        await self.expect("Connecting")
+        await self.expect("login accepted, server replies timed out · retrying in 10s")
+        os.write(write, b"\n")
+        await self.expect("Connecting")
+        await self.expect("signed in")
+        os.write(write, b"\n")
+        await asyncio.sleep(.1)
+        self.assertIn("signed in", await soulseek.session_status())
+        self.assertEqual(self.client.login.await_count, 2)
+        self.client.stop.assert_awaited_once()
+
+    async def test_missed_heartbeat_confirms_with_same_session(self):
+        self.client.execute.side_effect = [TimeoutError, None]
+        with patch.object(pool, "time", Mock(monotonic=Mock(side_effect=[0, 61, 62]))), \
+             patch("asyncio.sleep", AsyncMock(side_effect=[None, asyncio.CancelledError])):
+            with self.assertRaises(asyncio.CancelledError):
+                await pool.monitor(self.client, self.events.put_nowait)
+        await self.expect("signed in")
+        await self.expect("unconfirmed")
+        await self.expect("signed in")
+        self.assertEqual(self.client.execute.await_count, 2)
+        self.client.stop.assert_not_called()
+        self.client.login.assert_not_called()
+
+    async def test_two_missed_heartbeats_still_report_a_stall(self):
+        self.client.execute.side_effect = TimeoutError
+        with patch.object(pool, "time", Mock(monotonic=Mock(side_effect=[0, 61]))), \
+             patch("asyncio.sleep", AsyncMock()):
+            with self.assertRaises(soulseek.ReplyTimeout):
+                await pool.monitor(self.client, self.events.put_nowait)
+        await self.expect("signed in")
+        await self.expect("unconfirmed")
+        self.assertTrue(self.events.empty())
 
     async def test_health_check_refreshes_shares_without_another_login(self):
         self.prefs["sharing"] = True

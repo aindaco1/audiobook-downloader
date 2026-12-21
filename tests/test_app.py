@@ -143,6 +143,35 @@ class Integration(unittest.TestCase):
             get.return_value.__enter__.return_value.status_code = 429
             self.assertEqual(network.probe("AudioBook Bay")["state"], "Rate limited")
 
+    def test_audible_checks_real_catalog_with_fixed_query_and_region_fallback(self):
+        with patch("network.requests.get") as get:
+            response = get.return_value.__enter__.return_value
+            response.status_code = 200
+            response.iter_content.return_value = [b'{"products":[{"asin":"B012345678","title":"Example"}]}']
+            self.assertEqual(network.probe("Audible metadata")["detail"], "US catalog returned metadata")
+            get.assert_called_once()
+            self.assertEqual(get.call_args.args, ("https://api.audible.com/1.0/catalog/products",))
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            self.assertEqual(get.call_args.kwargs["params"], dict(title="Pride and Prejudice",
+                             author="Jane Austen", num_results=1, response_groups="contributors,media,product_attrs"))
+            get.side_effect = [requests.Timeout, get.return_value]
+            self.assertEqual(network.probe("Audible metadata")["detail"], "UK catalog returned metadata")
+            self.assertEqual(get.call_args.args, ("https://api.audible.co.uk/1.0/catalog/products",))
+
+    def test_audible_rejects_bad_metadata_and_stops_on_rate_limit(self):
+        with patch("network.requests.get") as get:
+            response = get.return_value.__enter__.return_value
+            response.status_code = 200
+            for body in (b"<html>", b'{"products":[]}', b'{"products":[{}]}', b"x"*262145):
+                response.iter_content.return_value = [body]
+                self.assertEqual(network.probe("Audible metadata")["state"], "Unavailable")
+            response.status_code = 403
+            self.assertEqual(network.probe("Audible metadata")["state"], "Access restricted")
+            get.reset_mock()
+            response.status_code = 429
+            self.assertEqual(network.probe("Audible metadata")["state"], "Rate limited")
+            get.assert_called_once()
+
     def test_no_peers_does_not_start_the_selected_transfer(self):
         b = Book("Orbit", "A. Writer", release="b"*40, magnet="magnet:test", files=["Orbit.m4b"])
         req = dict(action="find", query="Orbit", field="title", expanded=False, page=1)

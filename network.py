@@ -1,10 +1,12 @@
-"""Small parallel provider checks. No search or sharing during a probe."""
+"""Small parallel provider checks. Never send personal titles or share during a test login."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import json
 import time
 
 import requests
 
+import covers
 from net import API, BAY, GOLDEN, USER_AGENT, Client, Problem, Stalled
 import soulseek
 
@@ -15,8 +17,44 @@ SITES = {
     "Soulseek": None,
     "Audnexus": "https://api.audnex.us/robots.txt",
     "Open Library": "https://openlibrary.org/robots.txt",
-    "Audible metadata": "https://api.audible.com/robots.txt",
+    "Audible metadata": covers.AUDIBLE_CATALOGS,
 }
+
+
+def check_http(url, *, catalog=False):
+    options = dict(headers={"User-Agent": USER_AGENT})
+    if catalog:
+        # Audible can deny robots.txt while the catalog used for covers works.
+        options.update(headers=covers.HEADERS, allow_redirects=False,
+                       params=covers.catalog_params("Pride and Prejudice", "Jane Austen", limit=1))
+    try:
+        with requests.get(url, stream=True, timeout=(4, 5), **options) as response:
+            status = response.status_code
+            if status == 429:
+                return "Rate limited", "HTTP 429"
+            if status in (401, 403, 451):
+                return "Access restricted", f"HTTP {status}"
+            if catalog:
+                if status != 200:
+                    return "Unavailable", f"HTTP {status}"
+                try:
+                    data = json.loads(covers.read_limited(response, 256 * 1024))
+                except (ValueError, RecursionError):
+                    return "Unavailable", "Invalid catalog response"
+                products = data.get("products") if isinstance(data, dict) else None
+                if (isinstance(products, list) and products and isinstance(products[0], dict)
+                        and products[0].get("asin") and products[0].get("title")):
+                    return "Reachable", "catalog returned metadata"
+                return "Unavailable", "No catalog metadata"
+            if status >= 500 or (status >= 400 and not url.endswith("/robots.txt")):
+                return "Unavailable", f"HTTP {status}"
+            return "Reachable", f"HTTP {status}"
+    except (TimeoutError, requests.Timeout):
+        return "Timed out", ""
+    except requests.exceptions.SSLError:
+        return "TLS error", ""
+    except (OSError, requests.RequestException):
+        return "Unreachable", ""
 
 
 def probe(name):
@@ -27,6 +65,12 @@ def probe(name):
         return dict(name=name, state=state, detail=note, ms=round(1000 * (time.monotonic() - start)))
 
     try:
+        if name == "Audible metadata":
+            for region, catalog in url.items():
+                state, note = check_http(catalog, catalog=True)
+                if state in ("Reachable", "Rate limited"):
+                    break
+            return result(state, f"{region} {note}".strip())
         if not url:
             if not soulseek.ENABLED.is_file():
                 return result("Off", "Enable in Settings")
@@ -48,20 +92,10 @@ def probe(name):
             wait = Client().bay_wait()
             if wait:
                 return result("Waiting", wait)
-        with requests.get(url, headers={"User-Agent": USER_AGENT}, stream=True, timeout=(4, 5)) as response:
-            status = response.status_code
-            if status == 429:
-                return result("Rate limited", "HTTP 429")
-            if status in (401, 403, 451):
-                return result("Access restricted", f"HTTP {status}")
-            if status >= 500 or (status >= 400 and not url.endswith("/robots.txt")):
-                return result("Unavailable", f"HTTP {status}")
-            return result("Reachable", f"HTTP {status}")
-    except (TimeoutError, requests.Timeout):
+        return result(*check_http(url))
+    except TimeoutError:
         return result("Timed out")
-    except requests.exceptions.SSLError:
-        return result("TLS error")
-    except (OSError, requests.RequestException):
+    except OSError:
         return result("Unreachable")
 
 

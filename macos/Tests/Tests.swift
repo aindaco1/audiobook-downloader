@@ -41,6 +41,34 @@ final class Tests: XCTestCase {
     var requests: [[String: Any]] = []
     var replies: [@MainActor (Event) -> Void] = []
 
+    func testRouteChangeWakesSessionWithDownloadRetriesDisabled() async throws {
+        let session = Process(), input = Pipe(), output = Pipe()
+        session.executableURL = URL(fileURLWithPath: "/bin/cat")
+        session.standardInput = input
+        session.standardOutput = output
+        let store = Store { payload, reply in
+            self.requests.append(payload)
+            self.replies.append(reply)
+            guard payload["action"] as? String == "soulseek-session" else { return Process() }
+            try session.run()
+            try Engine.send(Data("{}".utf8), to: input.fileHandleForWriting, session: true)
+            return session
+        }
+        defer { input.fileHandleForWriting.closeFile() }
+        let options = Options(download: "/a", share: "/b", sharing: true, auto: true,
+                              artwork: true, names: true, repair: true, expanded: false, hide: true,
+                              retryOnNetworkChange: false, stayConnected: true)
+        store.run("settings", "Opening")
+        replies[0](Event(settings: options, enabled: true))
+        store.networkChanged()
+        input.fileHandleForWriting.closeFile()
+        let received = try output.fileHandleForReading.readToEnd()
+        XCTAssertEqual(received, Data("{}\n\n".utf8))
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(store.networkGeneration, 0)
+        store.stopAll()
+    }
+
     func testQuietSessionCannotHoldAnotherHelpersReply() async throws {
         func reader(_ reply: @escaping @MainActor (Event) -> Void) throws -> FileHandle {
             let process = Process(), input = Pipe(), output = Pipe()

@@ -20,6 +20,22 @@ LIMIT = 8 * 1024 * 1024
 HOSTS = {"m.media-amazon.com", "upload.wikimedia.org", "covers.openlibrary.org",
          "api.audnex.us", "openlibrary.org", "api.audible.com", "api.audible.co.uk"}
 HEADERS = {"User-Agent": "M4BFinder/1.0 (personal audiobook catalog)"}
+AUDIBLE_CATALOGS = {"US": "https://api.audible.com/1.0/catalog/products",
+                    "UK": "https://api.audible.co.uk/1.0/catalog/products"}
+
+
+def catalog_params(title, author, limit=5):
+    return dict(title=title, author=author, num_results=limit,
+                response_groups="contributors,media,product_attrs")
+
+
+def read_limited(response, limit=LIMIT):
+    data = bytearray()
+    for block in response.iter_content(65536):
+        if len(data) + len(block) > limit:
+            return b""
+        data.extend(block)
+    return bytes(data)
 
 
 def fetch(url, **params):
@@ -37,12 +53,7 @@ def fetch(url, **params):
                 continue
             if response.status_code != 200:
                 return b""
-            data = bytearray()
-            for block in response.iter_content(65536):
-                if len(data) + len(block) > LIMIT:
-                    return b""
-                data.extend(block)
-            return bytes(data)
+            return read_limited(response)
     return b""
 
 
@@ -133,9 +144,8 @@ def catalog_asin(title, author, seconds, narrator=""):
     """Search by title and author only. Confirm runtime and narration locally."""
     if not title or not author or norm(author) == "unknown author":
         return
-    for region in ("com", "co.uk"):
-        data = lookup(f"https://api.audible.{region}/1.0/catalog/products", title=title,
-                      author=author, num_results=5, response_groups="contributors,media,product_attrs")
+    for url in AUDIBLE_CATALOGS.values():
+        data = lookup(url, **catalog_params(title, author))
         try:
             results = [r for r in data.get("products", []) if matches(r, title, author)
                        and abs(int(r.get("runtime_length_min") or 0)*60-seconds) <= 90

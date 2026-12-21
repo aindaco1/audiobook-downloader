@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.8.2 · 2026-12-21
+
+- Network checks Audible with a fixed public catalog query and verifies the returned metadata. A denied request for `robots.txt` no longer produces a false alarm.
+- Stay connected retries promptly when the network changes. It checks a missed heartbeat a second time before closing a session and reports when Soulseek accepts a login but stops responding.
+
 ## 1.8.1 · 2026-12-21
 
 - Fixed a delay that could hold up searches, Network checks and download progress while the persistent Soulseek connection was idle or waiting to reconnect.
