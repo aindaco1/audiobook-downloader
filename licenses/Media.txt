@@ -1,0 +1,6 @@
+The arm64 FFmpeg and FFprobe runtime (LGPL 2.1 or later) and accompanying libraries are from Podcast Visualizer.
+Binary and build recipe: https://github.com/aindaco1/podcast-visualizer/tree/d7853fc04336788743f59191a611176a81d81800/runtime/macos-arm64
+Source: https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz
+SHA256: 464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c
+See the runtime manifest for configure flags and the Media directory for the license.
+FFmpeg is a trademark of Fabrice Bellard. FFmpeg and FFprobe run as separate processes.

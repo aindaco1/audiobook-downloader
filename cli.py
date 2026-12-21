@@ -1,0 +1,230 @@
+"""M4B Finder. Command-line and double-click entry points share the same commands."""
+import argparse
+import json
+import re
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+import audio
+import fallback
+import preferences
+import network
+import soulseek
+from finder import find, lookup, remember
+from net import Client, Problem
+
+
+def safe(value):
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(value))
+
+
+def describe(b):
+    details = [b.lang or "language unknown", b.edition or "abridgment unknown"]
+    count = len(b.files)
+    if b.parts:
+        details.append(f"Join {b.parts} MP3 tracks into one 128 kbps AAC M4B")
+    else:
+        details.append(f"{count} M4B" + (" files" if count > 1 else "") if count else "M4B count unknown")
+    if any("booktrack" in f.lower() for f in b.files):
+        details.append("Booktrack edition")
+    chapters = b.chapters or "unknown"
+    if b.named and chapters != "named":
+        chapters += " (named)"
+    details.append(f"chapters {chapters}")
+    if b.kbps:
+        details.append(f"{b.kbps} kb/s")
+    if b.codec:
+        details.append(b.codec)
+    if b.channels:
+        details.append(f"{b.channels} ch")
+    if b.tags:
+        details.append("tags reported")
+    if b.cover:
+        details.append("embedded cover reported")
+    if b.size:
+        details.append(f"{b.size / 1_000_000:.0f} MB")
+    return " · ".join(details)
+
+
+def render(groups, hidden, more, page, show_all):
+    print("\nListings report format and chapters. Use check to verify the file.")
+    for number, group in enumerate(groups, 1):
+        for i, b in enumerate(group):
+            label = "Join fallback" if b.parts else "Pick" if not i else "Alternative"
+            kind = " · published collection" if b.published else " · possible bundle" if b.collection else ""
+            author = (b.author or "unknown author") + (" (inferred)" if b.inferred and b.author else "")
+            print("\n" + safe(f"{number}. {label}  {b.title} — {author}{kind}"))
+            print(safe(f"   Read by {b.narrator or 'unknown'} · {describe(b)}"))
+            provider = "Golden Audiobooks" if b.golden else "I Am Going To Read"
+            ident = b.release if b.golden or b.soul else b.shelf[:12]
+            if b.soul:
+                print(f"   Soulseek · {soulseek.availability(b)} · ./m4b get {ident}")
+                print("   " + safe(soulseek.link(b)))
+            elif b.parts:
+                from join_audio import listing
+                print(f"   {provider} · ./m4b get {ident} · keeps original MP3s")
+                if (listing(b) or {}).get("damaged"):
+                    print("   Damaged source · some speech may be missing.")
+            elif b.direct:
+                print(f"   {provider} · ./m4b get {ident}")
+                print("   Direct link  " + safe(b.direct))
+            if b.magnet:
+                if len(b.files) <= 1:
+                    print("   BitTorrent · ./m4b get bay-" + safe(b.release))
+                print("   AudioBook Bay · Magnet  " + safe(b.magnet))
+            if not (b.direct or b.magnet or b.parts or b.soul):
+                print("   Page only · no usable download link")
+            for url in b.pages:
+                print("   " + safe(url))
+            if b.published:
+                print("   Catalog  " + safe(b.published))
+    if not groups:
+        print("No matching M4B on this page.")
+    if hidden and not show_all:
+        print(f"\n{hidden} collections or other-language editions hidden. Use --all to see them.")
+    if more:
+        print(f"More results may be available on page {page+1}.")
+
+
+def print_report(report):
+    print(f"Audio checked · {report['codec']} · {report['channels']} ch · "
+          f"{report['kbps'] or '?'} kb/s · {report['duration']:.1f}s")
+    print(safe(" · ".join(f"{k}={v if v is not None else '?'}" for k, v in report["metadata"].items())))
+    print(f"{len(report['chapters'])} embedded chapters")
+    for i, ch in enumerate(report["chapters"], 1):
+        print(safe(f"  {i:3}  {ch['start']:9.2f}–{ch['end']:9.2f}  {ch['title']}"))
+    for warning in report["warnings"]:
+        print("Warning: " + warning)
+
+
+def fix(path, dry_run=False, listen=False, names=False, artwork=True):
+    try:
+        from repair import run
+    except ImportError:
+        raise Problem("Install the packages in requirements.txt to enable repair.") from None
+    result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork)
+    print(safe(f"{path.name} · {result['status']}"))
+    if result["tags"]:
+        print("   Fields  " + ", ".join("cover art" if tag == "covr" else tag for tag in result["tags"]))
+    if result["language"]:
+        print("   Audio language  " + result["language"])
+    if "titles" in (result["chapters"] or {}):
+        print(f"   Verified section labels  {len(result['chapters']['titles'])}")
+        if dry_run:
+            for i, title in enumerate(result["chapters"]["titles"], 1):
+                print(safe(f"   {i:3}  {title}"))
+    elif result["chapters"]:
+        ch = result["chapters"]
+        print(f"   Front matter {len(ch['before'])} · Chapters {ch['count']} · Closing sections {len(ch['after'])}")
+    if result.get("backup"):
+        print("   Original  " + safe(result["backup"]))
+    return result
+
+
+def save(client, ident, directory, repair=False, listen=False, names=False, auto=True, artwork=True):
+    book = lookup(client, ident)
+    print(safe(f"Saving {book.title} and checking the audio…"), flush=True)
+    def progress(item):
+        if sys.stderr.isatty():
+            print("\r\033[K" + safe(item), end="", file=sys.stderr, flush=True)
+        elif isinstance(item, str):
+            print(safe(item), file=sys.stderr, flush=True)
+    path, report = fallback.download(client, book, directory, progress, auto=auto, artwork=artwork)
+    if sys.stderr.isatty():
+        print(file=sys.stderr)
+    print("Saved " + safe(path))
+    if repair and not book.parts:
+        fix(path, listen=listen, names=names, artwork=artwork)
+        report = audio.inspect(path)
+    print_report(report)
+
+
+def search(client, args):
+    terms = dict(author=args.author, title=args.title, show_all=args.all)
+    if sys.stderr.isatty():
+        print("Searching…", file=sys.stderr, flush=True)
+    groups, hidden, more = find(client, **terms, page=args.page, source=args.source)
+    for group in groups:
+        for book in group:
+            try:
+                remember(client, book)
+            except OSError:
+                client.warnings.append("Could not save CLI selection. Check cache directory permissions.")
+    warnings = list(dict.fromkeys(client.warnings))
+    if args.json:
+        rows = [[dict(asdict(b), pages=b.pages, published=b.published) for b in group] for group in groups]
+        print(json.dumps(dict(books=rows, hidden=hidden, more=more, warnings=warnings), ensure_ascii=False))
+        return
+    render(groups, hidden, more, args.page, args.all)
+    for warning in warnings:
+        print("Warning: " + safe(warning), file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="m4b", description="Find single-file audiobooks. Run without arguments for the menu.")
+    commands = parser.add_subparsers(dest="command")
+    prefs = preferences.settings()
+    commands.add_parser("network", help="Check provider connectivity")
+    lookup = commands.add_parser("find", help="Search by author, title or both")
+    lookup.add_argument("--author", default="")
+    lookup.add_argument("--title", default="")
+    lookup.add_argument("--page", type=int, default=1)
+    lookup.add_argument("--all", action="store_true", default=prefs["expanded"], help="Include alternate editions, collections and other languages")
+    lookup.add_argument("--source", choices=("all", "both", "shelf", "bay", "golden", "soulseek", "saved"),
+                        default="all", help="Default includes all enabled providers")
+    lookup.add_argument("--json", action="store_true", help="Includes temporary URLs. Keep output private.")
+    settings = commands.add_parser("soulseek", help="Manage the built-in client. On creates a dedicated Keychain login and shares queries and IP with peers. By default shares complete M4Bs in the selected folder during sessions.")
+    settings.add_argument("action", choices=("on", "off", "status"), default="status", nargs="?")
+    get = commands.add_parser("get", help="Download and verify a result ID")
+    get.add_argument("id")
+    get.add_argument("--no-fallback", action="store_true", default=not prefs["auto"], help="Stay on the selected source after a stall")
+    get.add_argument("--output", type=Path, help="Override the default Desktop/Audiobooks/Author directory")
+    get.add_argument("--repair", action=argparse.BooleanOptionalAction, default=prefs["repair"], help="Repair the selected file after download and keep a backup")
+    repair = commands.add_parser("repair", help="Verify and repair M4Bs, retaining originals")
+    repair.add_argument("files", nargs="+", type=Path)
+    repair.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
+    for action in (get, repair):
+        action.add_argument("--no-cover", action="store_true", default=not prefs["artwork"], help="Keep existing artwork and skip cover searches")
+        action.add_argument("--names", action=argparse.BooleanOptionalAction, default=prefs["names"],
+                            help="Match story and chapter titles with Audnexus using the edition ID and timing")
+        action.add_argument("--listen", action="store_true", help="Use local Whisper on unfamiliar recordings")
+    check = commands.add_parser("check", help="Inspect the actual audio and chapters")
+    check.add_argument("file", type=Path)
+    check.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    if args.command == "network":
+        for row in network.check():
+            print(network.describe(row))
+    elif args.command == "find":
+        search(Client(), args)
+    elif args.command == "soulseek":
+        print(soulseek.configure(args.action))
+    elif args.command == "get":
+        if args.listen and not args.repair:
+            parser.error("get --listen requires --repair")
+        save(Client(), args.id, args.output, args.repair, args.listen, args.names, not args.no_fallback, artwork=args.repair and not args.no_cover)
+    elif args.command == "repair":
+        for path in args.files:
+            fix(path, args.dry_run, args.listen, args.names, artwork=not args.no_cover)
+    elif args.command == "check":
+        report = audio.inspect(args.file)
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False))
+        else:
+            print_report(report)
+    else:
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            parser.print_help()
+            return
+        import tui
+        tui.run()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Problem, OSError) as exc:
+        sys.exit("Error: " + safe(exc))
+    except (KeyboardInterrupt, EOFError):
+        sys.exit(130)

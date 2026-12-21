@@ -1,0 +1,160 @@
+"""Fetch original-size jackets and replace only weaker embedded art."""
+import hashlib
+import preferences
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+from urllib.parse import urljoin, urlsplit
+
+from mutagen.mp4 import MP4Cover
+from PIL import Image
+import requests
+
+import chapters
+import library
+from select_books import Book, norm, author_matches
+
+KNOWN = json.loads(Path(__file__).with_name("covers.json").read_text(encoding="utf-8"))
+LIMIT = 8 * 1024 * 1024
+HOSTS = {"m.media-amazon.com", "upload.wikimedia.org", "covers.openlibrary.org",
+         "api.audnex.us", "openlibrary.org", "api.audible.com", "api.audible.co.uk"}
+HEADERS = {"User-Agent": "M4BFinder/1.0 (personal audiobook catalog)"}
+
+
+def fetch(url, **params):
+    # Open Library stores many of its covers on the Internet Archive.
+    archive = urlsplit(url).netloc == "covers.openlibrary.org"
+    for _ in range(4):
+        u = urlsplit(url)
+        storage = archive and (u.netloc == "archive.org" or u.netloc.endswith(".archive.org"))
+        if u.scheme != "https" or not (u.netloc in HOSTS or storage):
+            return b""
+        with requests.get(url, params=params, headers=HEADERS, timeout=(4, 8),
+                          allow_redirects=False, stream=True) as response:
+            if archive and response.is_redirect:
+                url = urljoin(url, response.headers["Location"])
+                continue
+            if response.status_code != 200:
+                return b""
+            data = bytearray()
+            for block in response.iter_content(65536):
+                if len(data) + len(block) > LIMIT:
+                    return b""
+                data.extend(block)
+            return bytes(data)
+    return b""
+
+
+def picture(data):
+    """Validate the actual image, without cropping, resampling or recompressing it."""
+    if not data or len(data) > LIMIT:
+        return
+    try:
+        with Image.open(BytesIO(data), formats=("JPEG", "PNG")) as im:
+            if im.width * im.height > 20_000_000 or getattr(im, "is_animated", False):
+                return
+            im.load()
+            fmt = MP4Cover.FORMAT_JPEG if im.format == "JPEG" else MP4Cover.FORMAT_PNG
+            return MP4Cover(data, imageformat=fmt), im.size
+    except (OSError, Image.DecompressionBombError, ValueError, SyntaxError):
+        return
+
+
+def upgrade(tags, seconds, progress=lambda line: None):
+    """Return a verified replacement or leave the original tag alone."""
+    old = tags.get("covr", [])
+    if len(old) > 1 or (old and len(old[0]) > LIMIT):
+        return
+    current = picture(old[0]) if old else None
+    width, height = current[1] if current else (0, 0)
+    if min(width, height) >= 1200:
+        return
+    def tag(k):
+        return str((tags.get(k) or [""])[0])
+    book = Book(tag("©nam") or tag("©alb"), tag("©ART") or tag("aART"), tag("©nrt"))
+    if not norm(book.author) or not norm(book.title):
+        return
+    title, author = library.title_name(book), library.author_name(book.author)
+    progress("Checking cover art for " + title + "…")
+    try:
+        for url, expected in options(tags, book, title, author, seconds):
+            if expected and old and hashlib.sha256(old[0]).hexdigest() == expected:
+                return
+            cached = preferences.CACHE / f"cover-{expected}.jpg"
+            try:
+                if (expected and cached.is_file() and not cached.is_symlink()
+                        and cached.stat().st_size <= LIMIT):
+                    data = cached.read_bytes()
+                else:
+                    data = fetch(url)
+            except (requests.RequestException, OSError):
+                continue
+            if expected and hashlib.sha256(data).hexdigest() != expected:
+                continue
+            result = picture(data)
+            if result:
+                cover, (w, h) = result
+                if (min(w, h) >= (600 if old else 300) and max(w, h) >= 450
+                        and .56 <= w/h <= 1.12 and w >= width and h >= height
+                        and w*h > width*height*1.2):
+                    progress(f"Matched cover · {w} × {h}")
+                    return cover
+    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        pass  # Unavailable art must never prevent an audio repair.
+
+
+def options(tags, book, title, author, seconds):
+    for ref in KNOWN:
+        if (norm(ref["title"]) == norm(title) and norm(ref["author"]) == norm(author)
+                and abs(ref["seconds"]-seconds) < ref.get("tolerance", 2)
+                and (not book.narrator or norm(book.narrator) == norm(ref["narrator"]))):
+            yield ref["url"], ref["sha256"]
+            return
+    yield from discover(tags, book, title, author, seconds)
+
+
+def lookup(url, **params):
+    try:
+        result = json.loads(fetch(url, **params))
+        if isinstance(result, dict):
+            return result
+    except (requests.RequestException, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def matches(row, title, author):
+    return (norm(row.get("title")) == norm(title) and
+            any(author_matches(a["name"], author) for a in row.get("authors", [])))
+
+
+def discover(tags, book, title, author, seconds):
+    """Exact edition, then a matching public catalog recording, then a book jacket."""
+    asin = chapters.identifier(tags)
+    if not asin:
+        # Search by title and author only. Confirm narration and running time locally.
+        for region in ("com", "co.uk"):
+            data = lookup(f"https://api.audible.{region}/1.0/catalog/products", title=title,
+                          author=author, num_results=5, response_groups="contributors,media,product_attrs")
+            results = [r for r in data.get("products", []) if matches(r, title, author)
+                       and abs(int(r.get("runtime_length_min") or 0)*60-seconds) <= 90
+                       and (not book.narrator or norm(book.narrator) ==
+                            norm(", ".join(n["name"] for n in r.get("narrators", []))))]
+            if len(results) == 1:
+                asin = results[0].get("asin")
+                break
+    if asin and re.fullmatch(r"[A-Z0-9]{10}", asin):
+        data = lookup("https://api.audnex.us/books/" + asin)
+        url = data.get("image", "")
+        if (data.get("asin") == asin and matches(data, title, author)
+                and url.startswith("https://m.media-amazon.com/images/I/")):
+            yield url, None
+    data = lookup("https://openlibrary.org/search.json", title=title, author=author,
+                  fields="title,author_name,cover_i", limit=5)
+    for row in data.get("docs", []):
+        number = row.get("cover_i")
+        if (type(number) is int and number > 0 and norm(row.get("title")) == norm(title)
+                and any(author_matches(a, author) for a in row.get("author_name", []))):
+            yield f"https://covers.openlibrary.org/b/id/{number}-L.jpg", None
+            break

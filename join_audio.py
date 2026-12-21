@@ -1,0 +1,301 @@
+"""Build one chaptered 128 kbps AAC audiobook from ordered MP3 tracks."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
+
+from mutagen import MutagenError
+from mutagen.mp3 import MP3
+from mutagen.mp4 import MP4, MP4Cover
+
+import audio
+import covers
+import library
+import golden
+import repair
+from net import API, FILES, Problem
+from progress import Stage, Transfer
+from select_books import Book, HASH, norm
+
+
+def tracks(client, book):
+    if not HASH.fullmatch(book.shelf) or not 2 <= book.parts <= 255 or not book.size:
+        raise Problem("Incomplete multi-file listing.")
+    data = client.read(API + "/chapters?hash=" + book.shelf, as_json=True)
+    rows = data.get("tracks")
+    if not isinstance(rows, list) or len(rows) != book.parts:
+        raise Problem("Track count differs from the shelf listing.")
+    paths = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("url"), str):
+            raise Problem("Missing track URL.")
+        url = urlsplit(row.get("url", ""))
+        name = unquote(url.path[1:])
+        path = PurePosixPath(name)
+        if (url.scheme + "://" + url.netloc != FILES or url.query or url.fragment or
+                not url.path.startswith("/") or path.is_absolute() or ".." in path.parts or
+                path.suffix.lower() != ".mp3" or row.get("name") != path.name or
+                (paths and path.parent != paths[0].parent)):
+            raise Problem("Expected MP3 tracks in a single shelf folder.")
+        paths.append(path)
+    check_order(paths)
+    return paths
+
+
+def check_order(paths):
+    # Verify the sequence supplied by the player. Never rely on lexicographic order.
+    if len({p.parent for p in paths}) != 1:
+        raise Problem("Expected MP3 tracks in a single folder.")
+    tokens = [re.split(r"(\d+)", norm(p.stem)) for p in paths]
+    if len({len(row) for row in tokens}) != 1:
+        raise Problem("Inconsistent track names. Check the edition manually.")
+    changing = [col for col in zip(*tokens) if len(set(col)) > 1]
+    if (len(changing) != 1 or not all(n.isdecimal() and len(n) <= 6 for n in changing[0])
+            or [int(n) for n in changing[0]] != list(range(1, len(paths) + 1))):
+        raise Problem("Missing, duplicate or ambiguous track numbers. No files joined.")
+
+
+def download_parts(client, book, folder, progress):
+    paths = golden.tracks(client, book) if book.golden else tracks(client, book)
+    if len(paths) != book.parts:
+        raise Problem("Track count changed. Search again.")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=False)
+    files = []
+    start = time.monotonic()
+    done = 0
+    for i, path in enumerate(paths, 1):
+        target = folder / f"{i:03}.mp3"
+        def update(item):
+            if not book.size:
+                progress(Stage(f"Downloading track {i} of {book.parts}", (i-1 + item.fraction) / book.parts))
+                return
+            total = done + item.done
+            if total > book.size:
+                raise Problem("Tracks exceed the listed size.")
+            progress(Transfer(total, book.size, total / max(.001, time.monotonic() - start)))
+        audio.receive(client, Book(target.name, path=str(path), golden=book.golden), target, update, part=True)
+        done += target.stat().st_size
+        files.append(target)
+    if book.size and done != book.size:
+        raise Problem("Combined size differs from the source listing.")
+    return files
+
+
+def fingerprint(files):
+    return hashlib.sha256(b"".join(bytes.fromhex(repair.file_hash(path)) for path in files)).hexdigest()
+
+
+def decode(files, pcm, progress, damaged=()):
+    """Preserve track padding behavior by decoding each file independently."""
+    if not 2 <= len(files) <= 255 or not shutil.which("ffmpeg"):
+        raise Problem("Joining requires FFmpeg and 2–255 ordered tracks.")
+    try:
+        tracks = [MP3(f) for f in files]
+    except MutagenError as exc:
+        raise Problem("Unreadable MP3 source. Originals retained.") from exc
+    rates = {t.info.sample_rate for t in tracks}
+    layouts = {t.info.channels for t in tracks}
+    if not layouts <= {1, 2} or min(rates) <= 0:
+        raise Problem("Expected mono or stereo MP3 tracks with valid sample rates.")
+    rate, channels = max(rates), max(layouts)
+    if len(rates) > 1 and rate not in (44100, 48000):
+        rate = 48000 if rate > 44100 else 44100
+    for key in ("TALB", "TPE1"):
+        if len({norm(str(t[key])) for t in tracks if t.get(key)}) > 1:
+            raise Problem("Conflicting album or artist tags. No files joined.")
+    if any(t.get("TRCK") and re.fullmatch(r"\d+(/\d+)?", str(t["TRCK"])) and
+           int(str(t["TRCK"]).split("/")[0]) != i for i, t in enumerate(tracks, 1)):
+        raise Problem("File order conflicts with embedded track numbers.")
+    required = sum(t.info.length for t in tracks) * (channels * rate * 3 + 16_000)
+    if shutil.disk_usage(pcm.parent).free < required * 1.1 + 512_000_000:
+        raise Problem("Insufficient space for the temporary audio and AAC M4B.")
+    offsets = [0]
+    with pcm.open("xb") as stream:
+        for i, f in enumerate(files, 1):
+            info = tracks[i-1].info
+            convert = ["-ar", str(rate)] if info.sample_rate != rate else []
+            if info.channels != channels:
+                convert += ["-af", "pan=stereo|c0=c0|c1=c0"]
+            action = "Converting" if convert else "Decoding"
+            progress(Stage(f"{action} track {i} of {len(files)}", (i-1)/len(files)))
+            strict = [] if i in damaged else ["-xerror"]
+            proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *strict, "-protocol_whitelist", "file",
+                                   "-f", "mp3", "-i", str(f), "-map", "0:a:0", *convert, "-f", "s24le", "-"],
+                                  stdout=stream, stderr=subprocess.PIPE)
+            end, extra = divmod(stream.tell(), 3 * channels)
+            if proc.returncode or (proc.stderr and strict) or extra or end <= offsets[-1]:
+                raise Problem(f"Could not decode track {i} cleanly. Originals retained.")
+            offsets.append(end)
+    return rate, channels, offsets, tracks
+
+
+def chapter_plan(rate, offsets, rule):
+    if rule:
+        marks = [(offsets[i-1] / rate + seconds, label) for i, seconds, label in rule["markers"]]
+    else:
+        marks = [(samples / rate, f"Part {i}") for i, samples in enumerate(offsets[:-1], 1)]
+    return repair.timed_chapters(marks, offsets[-1] / rate)
+
+
+def run_ffmpeg(args, duration, label, progress, metadata=None):
+    """Read FFmpeg's elapsed media time while encoding or verifying long books."""
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-n", "-progress", "pipe:1", *args]
+    progress(Stage(label, 0))
+    with tempfile.TemporaryFile() as stdin:
+        if metadata:
+            stdin.write(metadata)
+            stdin.seek(0)
+        with subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True) as proc:
+            try:
+                for line in proc.stdout:
+                    key, _, value = line.strip().partition("=")
+                    if key == "out_time_us" and value.isdecimal():
+                        progress(Stage(label, min(1, int(value) / (duration * 1e6))))
+            except BaseException:
+                proc.kill()
+                raise
+            if proc.wait():
+                raise Problem(f"{label} failed. Originals retained.")
+
+
+def aac_options():
+    encoders = subprocess.check_output(["ffmpeg", "-v", "quiet", "-encoders"], text=True)
+    # AudioToolbox can hold the target bitrate even for mono speech.
+    if " aac_at " in encoders:
+        return ["-c:a", "aac_at", "-aac_at_mode", "cbr", "-aac_at_quality", "2"]
+    return ["-c:a", "aac"]
+
+
+def encode(pcm, target, rate, channels, chapters, language, progress):
+    output_rate = rate if rate in (44100, 48000) else 44100
+    cmd = ["-f", "s24le",
+           "-ar", str(rate), "-ac", str(channels), "-i", str(pcm), "-f", "ffmetadata", "-i", "pipe:0",
+           "-map", "0:a", "-map_chapters", "1", "-movie_timescale", str(output_rate),
+           *aac_options(), "-b:a", "128k", "-ar", str(output_rate), "-metadata:s:a:0", "language=" + language,
+           "-f", "ipod", str(target)]
+    run_ffmpeg(cmd, chapters[-1]["end"], "Encoding 128 kbps AAC", progress,
+               repair.chapter_metadata(chapters))
+    return output_rate
+
+
+def rules():
+    return json.loads(Path(__file__).with_name("joins.json").read_text())
+
+
+def tags_for(book, tracks, rule, cover=None):
+    first = tracks[0]
+    title = rule.get("title") or str(first.get("TALB") or book.title)
+    author = rule.get("author") or str(first.get("TPE1") or book.author)
+    values = {"©nam": title, "©alb": title, "©ART": author, "aART": author,
+              "©day": rule.get("year") or first.get("TDRC"), "©gen": rule.get("genre") or first.get("TCON"),
+              "©pub": rule.get("publisher") or first.get("TPUB"), "©nrt": rule.get("narrator")}
+    tags = {key: [str(value)] for key, value in values.items() if value}
+    tags["stik"] = [2]
+    if rule.get("damaged"):
+        tags["©cmt"] = ["Source MP3s contain damaged frames. " +
+                        rule.get("damage_note", "Some speech may be missing.")]
+    if cover:
+        tags["covr"] = [MP4Cover(cover, imageformat=MP4Cover.FORMAT_JPEG)]
+    else:
+        for pic in first.tags.getall("APIC") if first.tags else ():
+            if pic.mime in ("image/jpeg", "image/png"):
+                fmt = MP4Cover.FORMAT_PNG if pic.mime == "image/png" else MP4Cover.FORMAT_JPEG
+                tags["covr"] = [MP4Cover(pic.data, imageformat=fmt)]
+                break
+    return tags
+
+
+def finalize(target, tags, chapters, rate, channels, language, progress):
+    progress("Verifying metadata, artwork and both chapter indexes…")
+    repair.write_tags(target, tags)
+    info = audio.inspect(target)
+    stream = MP4(target)
+    # AAC may pad the final frame. The two chapter tables must keep the source times.
+    if (info["codec"] != "aac" or info["channels"] != channels or stream.tags != tags
+            or stream.info.sample_rate != rate or not info["kbps"]
+            or abs(info["duration"] - chapters[-1]["end"]) > 1024/rate + .001
+            or (language != "und" and info["metadata"]["language"] != language)):
+        raise Problem("Joined audio or metadata failed verification. Originals retained.")
+    repair.verify_chapters(target, info, chapters, True)
+    run_ffmpeg(["-protocol_whitelist", "file", "-i", str(target), "-map", "0:a:0", "-f", "null", "-"],
+               info["duration"], "Verifying audio", progress)
+    return info
+
+
+def listing(book):
+    return next((r for r in rules().values() if r["shelf"] == book.shelf), None)
+
+
+def original_folder(dest, book):
+    folder = library.originals(dest)
+    name = f"{dest.stem} [{(book.shelf or book.release)[:12]}]"
+    # Reuse verified MP3 sets from the original flat layout.
+    if folder.parent == library.DESKTOP / "M4B Originals" and (folder.parent / name).is_dir():
+        return folder.parent / name
+    return folder / name
+
+
+def keep_sources(folder, dest, book, key):
+    backup = original_folder(dest, book)
+    if backup.parent.is_symlink() or backup.is_symlink() or backup.exists():
+        raise Problem("Originals folder is occupied. No files replaced.")
+    library.prepare(backup.parent)
+    (folder / "source.sha256").write_text(key + "\n")
+    folder.rename(backup)
+
+
+def publish(target, dest):
+    target.chmod(0o600)
+    os.link(target, dest)  # exclusive even if another download finished during verification
+    target.unlink()
+
+
+def assemble(client, book, dest, progress, *, artwork=False):
+    if book.collection or not (HASH.fullmatch(book.shelf) or
+                               (book.golden and re.fullmatch(r"ga-[0-9a-f]{16}", book.release))):
+        raise Problem("Only an individual book from a known source can be joined.")
+    backup = original_folder(dest, book)
+    if backup.parent.is_symlink() or backup.is_symlink():
+        raise Problem("Choose a regular originals folder.")
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".m4b-join-") as temp:
+        root = Path(temp)
+        if backup.exists():
+            files = [backup / f"{i:03}.mp3" for i in range(1, book.parts+1)]
+            if not (backup / "source.sha256").is_file() or any(p.is_symlink() or not p.is_file() for p in files):
+                raise Problem("Incomplete or unrelated originals folder. No files changed.")
+            key = fingerprint(files)
+            if key != (backup / "source.sha256").read_text().strip():
+                raise Problem("Originals changed. No files joined.")
+        else:
+            downloaded = download_parts(client, book, root / "sources", progress)
+            key = fingerprint(downloaded)
+            keep_sources(root / "sources", dest, book, key)
+            files = [backup / p.name for p in downloaded]
+        rule = rules().get(key, {})
+        if (rule and rule["shelf"] != book.shelf) or (listing(book) and not rule):
+            raise Problem("The recording changed. Its verified chapter map cannot be applied.")
+        pcm, target = root / "audio.pcm", root / "joined.m4b"
+        rate, channels, offsets, source_tags = decode(files, pcm, progress, rule.get("damaged", ()))
+        if fingerprint(files) != key:
+            raise Problem("Tracks changed during processing. No files joined.")
+        if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:
+            raise Problem("Recovered samples differ from the checked recording. Originals retained.")
+        plan = chapter_plan(rate, offsets, rule)
+        language = rule.get("language", {"English": "eng", "Spanish": "spa"}.get(book.lang, "und"))
+        tags = tags_for(book, source_tags, rule)
+        if artwork:
+            image = covers.upgrade(tags, plan[-1]["end"], progress)
+            if image:
+                tags["covr"] = [image]
+        output_rate = encode(pcm, target, rate, channels, plan, language, progress)
+        report = finalize(target, tags, plan, output_rate, channels, language, progress)
+        publish(target, dest)
+        library.hide_extension(dest)
+        return dest, report

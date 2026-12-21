@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.dustwave.audiobook-downloader</string>
+<key>CFBundleName</key><string>Audiobook Downloader</string>
+<key>CFBundleDisplayName</key><string>Audiobook Downloader</string>
+<key>CFBundleExecutable</key><string>Audiobook Downloader</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>LSApplicationCategoryType</key><string>public.app-category.books</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSDesktopFolderUsageDescription</key><string>Save audiobooks by author and verify completed books in your selected sharing folder.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Read your download queue and work with the audiobook folders you select.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Read and save audiobooks in the folder you select.</string>
+<key>SUFeedURL</key><string>https://github.com/aindaco1/audiobook-downloader/releases/latest/download/appcast.xml</string>
+<key>SUPublicEDKey</key><string>xXekF+G3puB7vVPnL+jugKCvB2NOYPy8E+3cNGFHhr0=</string>
+<key>SURequireSignedFeed</key><true/>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUAutomaticallyUpdate</key><false/>
+<key>SUEnableSystemProfiling</key><false/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SUEnableInstallerLauncherService</key><true/>
+<key>SUEnableDownloaderService</key><true/>
+</dict></plist>

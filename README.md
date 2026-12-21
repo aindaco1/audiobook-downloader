@@ -1,0 +1,75 @@
+# Audiobook Downloader
+
+Find audiobooks by title or author and keep one chaptered M4B per book. The macOS app, keyboard menu and command line use the same search, download and repair code.
+
+[Download for Apple silicon](https://github.com/aindaco1/audiobook-downloader/releases/latest) · macOS 15 or later
+
+Unzip the download, move **Audiobook Downloader** to Applications and open it. Python, FFmpeg and FFprobe are included. Use the gear or **⌘,** to change folders and processing options. **Check for Updates** uses a signed Sparkle feed on GitHub Releases.
+
+## Using the app
+
+1. Choose **Title** or **Author** and press Return. Individual books come first, with English preferred and Spanish as a fallback. Enable **Include collections and other editions** to broaden results.
+2. Choose an edition. **Download** saves a single file. **Join** offers to convert ordered MP3 tracks to one 128 kbps AAC M4B. Joining is lossy and keeps the original tracks. Verified chapter maps are used when available. Otherwise, track boundaries are labeled as parts.
+3. **Downloads** shows batch progress and lets you inspect or repair an existing M4B. The foreground operation stays visible across tabs. Completed files go to `Desktop/Audiobooks/Author Name/Full Title.m4b`. Existing copies are preserved. Finder can hide extensions without renaming files. Its global “Show all filename extensions” setting takes precedence.
+4. **Network** checks provider reachability from this Mac. A successful connection does not guarantee a search result or available peers. Retrying respects the AudioBook Bay cooldown.
+
+Search covers I Am Going To Read, AudioBook Bay, Golden Audiobooks and optional Soulseek. Direct links can expire. A BitTorrent peer check runs before starting a transfer. If no peers respond, the app can look for another single-file edition before offering to try anyway. On a stall, fallback checks the author, title, language and chapter timing before accepting another source. A missing match leaves the original transfer eligible for retry.
+
+Repairs preserve audio packets, keep a backup in **M4B Originals** and verify changes before replacement. Chapter titles require a known recording or an edition match with aligned times. The app can check Audnexus, Audible metadata and Open Library for suitable artwork. Missing or uncertain data may remain unchanged. Optional local Whisper speech checks are available in the Python edition with a separately installed model.
+
+## Privacy
+
+Use only material you have permission to download and share. No audio, logins, personal shortlists, saved transfers or listening history ship with this project. The JSON resources contain edition reference data, including known chapter timings and cover matches.
+
+- Searches send queries to enabled services. Metadata checks can send title, author and edition identifiers. Peers can see your IP address. BitTorrent transfers can exchange pieces with other peers.
+- Soulseek starts off on a new installation. Enabling it creates or reuses a dedicated macOS Keychain login. Previously enabled installations retain their setting. When connected, searches and transfers share verified M4Bs under the selected share folder by default. Other users can see their names and download them. Turn sharing off independently in Settings. No background sharing service runs between sessions.
+- The default share folder is `Desktop/Audiobooks`. The share index skips originals, hidden folders, links, other formats and incomplete audio. Use a dedicated folder. The whole Desktop, home and filesystem root cannot be selected for sharing.
+- Settings, local search selections, optional saved listings and queue snapshots live under `~/Library/Application Support/Audiobook Downloader`. Keep that directory and CLI JSON output private. macOS may ask for access to the selected folder or Keychain entry.
+
+## Terminal
+
+The terminal version requires Python 3.11, FFmpeg and FFprobe.
+
+~~~sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+./m4b
+./m4b network
+./m4b find --author "Jane Austen"
+./m4b find --title "Persuasion"
+./m4b get RESULT_ID
+./m4b check "/path/to/Book.m4b"
+./m4b repair --dry-run "/path/to/Book.m4b"
+~~~
+
+| Key | Home | Results |
+| --- | --- | --- |
+| T / A | Title or author | A toggles all editions |
+| N | Network status | Next page |
+| D | Batch downloads | |
+| S | Local shortlist, if available | Local shortlist |
+| K | Toggle Soulseek | |
+| C / R | Inspect or repair | R retries the search |
+| P / L | | Peer check or copy link |
+| Enter | Choose | Save, join, resume or inspect |
+| Esc / Q | Quit | Back |
+
+`./m4b get --output DIR` writes directly to DIR. Run `./m4b get --help` for overrides. The Mac app and terminal share preferences. Restart the terminal menu after changing settings.
+
+## Development
+
+Clone with submodules to use the pinned Dust Wave Platform desktop package. Use an Apple silicon Mac with Xcode, Git and Python 3.11. The build script creates a separate environment, freezes the engine and uses the pinned Podcast Visualizer media runtime. Set FFMPEG_ROOT to a compatible local runtime to skip that checkout.
+
+~~~sh
+git clone --recurse-submodules https://github.com/aindaco1/audiobook-downloader.git
+cd audiobook-downloader
+./script/build_and_run.sh --verify
+M4B_HOME="$(mktemp -d)" dist/env/bin/python -m unittest discover -s tests
+swift test --package-path macos -c release
+~~~
+
+For a release, update both version fields in script/Info.plist. Set IDENTITY to a Developer ID Application signing identity and NOTARY_PROFILE to a notarytool profile. Run `./script/build_and_run.sh --build` followed by `./script/release.sh`. The latter requires the matching Sparkle key under the bundle ID in Keychain, checks the signature, submits to Apple, staples the ticket and signs the ZIP and feed. Publish the versioned ZIP, appcast.xml and SHA256SUMS together on the matching GitHub release. For a fork, change the bundle ID, update feed and public key before distributing builds.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE) and [third-party notices](licenses/). The release includes library license texts. The interface reuses Podcast Visualizer’s section styling and the Dust Wave Platform updater. The optional Python speech model is not distributed with the app.

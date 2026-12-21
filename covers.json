@@ -1,0 +1,125 @@
+[
+  {
+    "title": "Bad Monkey",
+    "author": "Carl Hiaasen",
+    "narrator": "Arte Johnson",
+    "seconds": 41130,
+    "url": "https://m.media-amazon.com/images/I/91SQXqUthcL.jpg",
+    "sha256": "361fbdd46232b0fba468ab4a2c6be504a6ea83945d0ef9e58f9788f4b7cc7b09"
+  },
+  {
+    "title": "Skinny Dip",
+    "author": "Carl Hiaasen",
+    "narrator": "Stephen Hoye",
+    "seconds": 48875,
+    "url": "https://m.media-amazon.com/images/I/71Os3IgTb0L.jpg",
+    "sha256": "63d1cf8ce739c436c57e6bc38e4a5aac090982a39a41b105d29ce5025d88859d"
+  },
+  {
+    "title": "The Collaborations of H.P. Lovecraft",
+    "author": "H.P. Lovecraft",
+    "narrator": "Sean Branney, Andrew Leman",
+    "seconds": 83781,
+    "url": "https://m.media-amazon.com/images/I/91RRHSmNCKL.jpg",
+    "sha256": "1a85ba1c3b608074c1fbb18e88fb18758d6f93f0cd10b6039386c2acdbe6b5bb"
+  },
+  {
+    "title": "The Complete Fiction of H.P. Lovecraft",
+    "author": "H.P. Lovecraft",
+    "narrator": "Sean Branney, Andrew Leman",
+    "seconds": 186080,
+    "url": "https://m.media-amazon.com/images/I/91rGtNVCLNL.jpg",
+    "sha256": "d73c79d6ed3af9bb0c0af9b5e2a79727249d220888f0472b462f42cd20aa16b8"
+  },
+  {
+    "title": "Consider Phlebas",
+    "author": "Iain M. Banks",
+    "narrator": "Peter Kenny",
+    "seconds": 59143,
+    "url": "https://m.media-amazon.com/images/I/81guBp3OkZL.jpg",
+    "sha256": "634e6930c17f9faaedb6d4d28d8280f22240473661723d7f7e32d40626d0211e"
+  },
+  {
+    "title": "Feersum Endjinn",
+    "author": "Iain M. Banks",
+    "narrator": "Peter Kenny",
+    "seconds": 35772,
+    "url": "https://m.media-amazon.com/images/I/81NO5u6hUdL.jpg",
+    "sha256": "6f40597eb28346d708d8ae05f0d7a53100f67882304e690892c6fac06c900752"
+  },
+  {
+    "title": "The Player of Games",
+    "author": "Iain M. Banks",
+    "narrator": "Peter Kenny",
+    "seconds": 41193,
+    "url": "https://m.media-amazon.com/images/I/81ukQZJDe5L.jpg",
+    "sha256": "73b0e868f59f2122905fbf9ac136e54d53c01a86335c3748989ec80e8d7da1a7"
+  },
+  {
+    "title": "The State of the Art",
+    "author": "Iain M. Banks",
+    "narrator": "Peter Kenny",
+    "seconds": 22847,
+    "url": "https://m.media-amazon.com/images/I/91EB8PWZNVL.jpg",
+    "sha256": "2f82a9f0d416979e09ed400ea08203d07ed87319f6f52bab5af34cf4f5d39183"
+  },
+  {
+    "title": "Use of Weapons",
+    "author": "Iain M. Banks",
+    "narrator": "Peter Kenny",
+    "seconds": 48524,
+    "url": "https://m.media-amazon.com/images/I/91N7GB3HgfL.jpg",
+    "sha256": "5bcc5c2f8b863b4714bf608c6c8b73acfe48f58aa2ff650a60ad656793d8ef10"
+  },
+  {
+    "title": "Bluebeard",
+    "author": "Kurt Vonnegut",
+    "narrator": "Mark Bramhall",
+    "seconds": 26381,
+    "url": "https://m.media-amazon.com/images/I/91ZrLVOZd4L.jpg",
+    "sha256": "09487325bd1433cb0b8c90a2e4b4a524a5dae2b09b3065a0391d84c5ea028c5f"
+  },
+  {
+    "title": "Breakfast of Champions",
+    "author": "Kurt Vonnegut",
+    "narrator": "John Malkovich",
+    "seconds": 23249,
+    "url": "https://m.media-amazon.com/images/I/81uSxdWWt6L.jpg",
+    "sha256": "e1b65930d6d5122bf3d0063d0a33065f52a15a9e09bdb11cd7b82dfe71f294ea"
+  },
+  {
+    "title": "Cat's Cradle",
+    "author": "Kurt Vonnegut",
+    "narrator": "Dan Lazar",
+    "seconds": 18888,
+    "url": "https://upload.wikimedia.org/wikipedia/commons/6/6b/Cat%27s_Cradle_%281st_ed._cover%29_-_Vonnegut.jpg",
+    "sha256": "a5016060ec898f87e6bedb23f43588d16db945727702d51d24caed8cb84744f4"
+  },
+  {
+    "title": "Harsh Times",
+    "author": "Mario Vargas Llosa",
+    "narrator": "Ian Guerra",
+    "seconds": 37860,
+    "tolerance": 90,
+    "url": "https://m.media-amazon.com/images/I/A134u4IfpEL.jpg",
+    "sha256": "379a0d41a7e984e133a42c2ff48f1a94e5d91fbfbf14e6ba88e26bb2823fcd3b"
+  },
+  {
+    "title": "The Feast of the Goat",
+    "author": "Mario Vargas Llosa",
+    "narrator": "Alejandro Vargas-Lugo, Coral Peña, Ian Guerra",
+    "seconds": 66360,
+    "tolerance": 90,
+    "url": "https://m.media-amazon.com/images/I/81joJS90M2L.jpg",
+    "sha256": "01ea82d957a6a3ea9e746fd4a9a5252da22cef5ad1a9f4d6bfec14c3df06f109"
+  },
+  {
+    "title": "Grimoire",
+    "author": "Mitchell Luthi",
+    "narrator": "Anna Capraro, Scott Miller",
+    "seconds": 42960,
+    "tolerance": 90,
+    "url": "https://m.media-amazon.com/images/I/91uV9R1NLDL.jpg",
+    "sha256": "9f25b65e7de32097b990d08ed9292e9fc2db4a01cd87e5e4dc33ff111859efd9"
+  }
+]

@@ -1,0 +1,36 @@
+{
+  "authors": [
+    "H.P. Lovecraft",
+    "Iain M. Banks",
+    "Kurt Vonnegut",
+    "Mario Vargas Llosa"
+  ],
+  "collections": {
+    "539efba6db2d9654eaaa9f270456c4f14af017eb": "https://iainbanks.co.uk/the-works/the-state-of-the-art/",
+    "bb8ebe498e2ef66b069e62066d3894457c2a7cc3": "https://hplhs.org/completefiction.php",
+    "ffdb15c1ce9be27edf28c0f300aac649b8392f5e": "https://www.blackstonewholesale.com/eldritch-tales",
+    "5772b9995f4f915cc90badd26d516f08a4a708f4": "https://hplhs.org/collaborations.php",
+    "3d67fbc5e862c4e2668971f2eb5edc26dcd1eab8": "https://pulp-lit.com/360/",
+    "13491ee70a341700155f1b3bf758dac4c86b427c": "https://www.audible.co.uk/pd/Grimoire-Audiobook/B0B6RNDFNZ",
+    "40b07aaf674f477c42355166b4381a05d48d24d4": "https://hplhs.org/completefiction.php"
+  },
+  "chapter_editions": [
+    {
+      "title": "Grimoire",
+      "author": "Mitchell Lüthi",
+      "asin": "B0B6RPBXWV"
+    }
+  ],
+  "translations": [
+    [
+      "Mario Vargas Llosa",
+      "Harsh Times",
+      "Tiempos recios"
+    ],
+    [
+      "Mario Vargas Llosa",
+      "The Feast of the Goat",
+      "La fiesta del chivo"
+    ]
+  ]
+}

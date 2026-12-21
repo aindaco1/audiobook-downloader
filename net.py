@@ -1,0 +1,192 @@
+"""One small client. Only explicitly selected metadata may go into the cache."""
+import hashlib
+import preferences
+import json
+import os
+import tempfile
+import time
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.robotparser import RobotFileParser
+
+import requests
+
+BAY = "https://audiobookbay.lu"
+GOLDEN = "https://goldenaudiobooks.com"
+MEDIA = "https://ipaudio.club"
+DOMAIN = "165-227-9-167.nip.io"  # DROPLET_DOMAIN in iamgoingtoread.web.app
+API = f"https://books.{DOMAIN}/api"
+FILES = f"https://files.{DOMAIN}"
+USER_AGENT = "M4BFinder/1.0 (personal audiobook search)"
+
+
+class Problem(Exception):
+    """A message safe to display, without request URLs or temporary keys."""
+
+
+class Stalled(Problem):
+    """No transfer progress. A different source can be tried safely."""
+
+
+class Expired(Problem):
+    pass
+
+
+def retry_delay(header):
+    try:
+        if header.isdecimal():
+            return max(1, int(header))
+        return max(1, int(parsedate_to_datetime(header).timestamp() - time.time()) + 1)
+    except (ValueError, TypeError, OverflowError):
+        return 900
+
+
+class Client:
+    def __init__(self, cache=None):
+        self.cache = Path(cache or preferences.CACHE)
+        self.session = requests.Session()
+        self.session.headers["User-Agent"] = USER_AGENT
+        self.rules = None
+        self.next_bay = 0
+        self.blocked = {}
+        self.key = None
+        self.warnings = []
+        self.skipped_audio = []
+        self.peers = {}
+        self.notify = lambda line: None
+
+    def store(self, path, data):
+        self.cache.mkdir(mode=0o700, exist_ok=True, parents=True)
+        with tempfile.NamedTemporaryFile("w", dir=self.cache, delete=False, encoding="utf-8") as out:
+            json.dump(data, out, ensure_ascii=False)
+        os.replace(out.name, path)
+
+    def pause_bay(self, reason, seconds):
+        notice = f"{reason} Retry in {seconds//60}:{seconds%60:02}."
+        self.blocked[urlsplit(BAY).netloc] = notice
+        try:
+            self.store(self.cache / "bay-retry.json", [time.time() + seconds, reason])
+        except OSError:
+            pass
+        return notice
+
+    def bay_wait(self):
+        try:
+            until, reason = json.loads((self.cache / "bay-retry.json").read_text())
+            remaining = int(until - time.time()) + 1
+            if remaining > 0:
+                return f"{reason} Retry in {remaining//60}:{remaining%60:02}."
+        except (OSError, ValueError, TypeError, OverflowError):
+            pass
+
+    def cached(self, name, load, ttl=900):
+        path = self.cache / (hashlib.sha256(name.encode()).hexdigest() + ".json")
+        try:
+            if time.time() - path.stat().st_mtime < ttl:
+                return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        try:
+            value = load()
+        except Problem as exc:
+            # Previously parsed public listings remain useful during an outage.
+            if name.startswith(("search-v1-", "book-v1-", "shelf-v3")):
+                try:
+                    date = path.stat().st_mtime
+                    if time.time() - date < 30 * 86400:
+                        old = json.loads(path.read_text(encoding="utf-8"))
+                        source = "Shelf" if name == "shelf-v3" else "AudioBook Bay"
+                        notice = f"{source}: {exc} Using cached listings from {time.strftime('%Y-%m-%d', time.localtime(date))}."
+                        if notice not in self.warnings:
+                            self.warnings.append(notice)
+                        return old
+                except (OSError, ValueError):
+                    pass
+            raise
+        try:
+            self.store(path, value)
+        except OSError:
+            self.warnings.append("Cache unavailable. Continuing without it.")
+        return value
+
+    def request(self, url, method="GET"):
+        if not url.startswith((BAY + "/", API + "/", FILES + "/", GOLDEN + "/", MEDIA + "/")):
+            raise Problem("Unexpected source host.")
+        host = urlsplit(url).netloc
+        if host in self.blocked:
+            raise Problem(self.blocked[host])
+        if url.startswith((GOLDEN + "/", MEDIA + "/")) and not url.endswith("/robots.txt"):
+            origin = "https://" + host
+            rules = RobotFileParser()
+            rules.parse(self.cached(origin + "/robots", lambda: self.read(origin + "/robots.txt").splitlines(), 86400))
+            if not rules.can_fetch(USER_AGENT, url):
+                raise Problem("Path excluded by the site's crawl rules.")
+        if url.startswith(BAY + "/"):
+            wait = self.bay_wait()
+            if wait:
+                raise Problem(wait)
+            if url != BAY + "/robots.txt":
+                if self.rules is None:
+                    lines = self.cached("bay-robots", self.robots)
+                    self.rules = RobotFileParser()
+                    self.rules.parse(lines)
+                if not self.rules.can_fetch(USER_AGENT, url):
+                    raise Problem("Path excluded by the site's crawl rules.")
+            time.sleep(max(0, self.next_bay - time.monotonic()))
+            self.next_bay = time.monotonic() + 2.0
+        try:
+            response = self.session.request(method, url, timeout=(4, 12) if url.startswith((BAY + "/", GOLDEN + "/")) else (6, 25), stream=True,
+                                            allow_redirects=False, headers={"Accept-Encoding": "identity"}
+                                            if url.startswith((FILES + "/", MEDIA + "/")) else {})
+        except requests.RequestException as exc:
+            if url.startswith(BAY + "/") and isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+                reason = "Connection timed out." if isinstance(exc, requests.Timeout) else "Connection unavailable."
+                self.pause_bay(reason, 120)
+            else:
+                self.blocked[host] = f"Connection to {host} failed or timed out. Retry later."
+            raise Stalled(self.blocked[host]) from None
+        code = response.status_code
+        if code == 200:
+            return response
+        response.close()
+        if url.startswith(BAY + "/") and code in (429, 502, 503, 504):
+            reason = "Rate limited (HTTP 429)." if code == 429 else f"Unavailable (HTTP {code})."
+            raise Problem(self.pause_bay(reason, retry_delay(response.headers.get("Retry-After", ""))))
+        if code in (502, 503, 504):
+            raise Stalled(f"{host} unavailable (HTTP {code}).")
+        if code == 429:
+            self.blocked[host] = f"{host} is rate limiting requests. Retry later."
+            raise Stalled(f"{host} is rate limiting requests. Retry later.")
+        if code in (401, 403) and url.startswith(FILES + "/"):
+            raise Expired("Temporary link rejected.")
+        raise Problem(f"{host} returned HTTP {code}.")
+
+    def read(self, url, *, as_json=False):
+        with self.request(url) as response:
+            try:
+                if as_json:
+                    data = response.json()
+                    if not isinstance(data, dict):
+                        raise Problem("Unexpected JSON response.")
+                    return data
+                return response.content.decode("utf-8", "replace")
+            except (ValueError, requests.RequestException):
+                raise Problem("Could not read source response.") from None
+
+    def robots(self):
+        return self.read(BAY + "/robots.txt").splitlines()
+
+
+def checked_audio(response, book, part):
+    media = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+    length = response.headers.get("Content-Length", "")
+    allowed = ("audio/mpeg", "audio/mp3") if part else ("audio/x-m4b", "audio/m4b", "audio/mp4", "audio/x-m4a")
+    if media not in allowed + ("application/octet-stream",):
+        response.close()
+        raise Problem("The provider did not return an audio file.")
+    if (not length.isascii() or not length.isdigit() or len(length) > 11
+            or not 0 < int(length) <= 12_000_000_000 or (book.size and book.size != int(length))):
+        response.close()
+        raise Problem("The file size is unavailable or does not match the listing.")
+    return response

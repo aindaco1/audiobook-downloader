@@ -1,0 +1,82 @@
+import SwiftUI
+import DustWaveUpdates
+
+struct PreferencesView: View {
+    @ObservedObject var store: Store
+    @ObservedObject var updater: AppUpdateController
+    @State private var confirm = false
+
+    var body: some View {
+        Form {
+            if let options = store.options {
+                let model = Binding(get: { store.options ?? options }, set: { store.save($0) })
+                Section("Folders") {
+                    folder("Download to", model.download, sharing: false)
+                    folder("Share on Soulseek", model.share, sharing: true)
+                }
+                Section("Search and transfers") {
+                    Toggle("Include collections and alternate editions by default", isOn: model.expanded)
+                    Toggle("Try other sources when a download stalls", isOn: model.auto)
+                    Toggle("Search Soulseek", isOn: Binding(get: { store.enabled }, set: { value in
+                        if value { confirm = true }
+                        else { store.run("soulseek", "Disconnecting…", ["enable":false]) }
+                    }))
+                    Toggle("Share completed M4Bs during Soulseek sessions", isOn: model.sharing)
+                    Text("Peers can see your IP, searches and shared book names, and can download shared audio. Choose only files you have permission to share.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Section("After downloading") {
+                    Toggle("Repair metadata and chapter numbering", isOn: model.repair)
+                    Toggle("Match story and chapter titles to the recording", isOn: model.names).disabled(!options.repair)
+                    Toggle("Look for higher-quality covers", isOn: model.artwork)
+                    Toggle("Hide filename extensions in Finder", isOn: model.hide)
+                    Text("Finder’s “Show all filename extensions” setting takes precedence.").font(.callout).foregroundStyle(.secondary)
+                }
+                Section("Updates") {
+                    Toggle("Automatically check for updates", isOn: Binding(get: { updater.automaticallyChecksForUpdates },
+                                                                           set: { updater.setAutomaticChecks($0) }))
+                    Button("Check for Updates…") { updater.checkForUpdates() }.disabled(!updater.canCheckForUpdates)
+                }
+            } else { ProgressView("Loading settings…") }
+        }
+        .formStyle(.grouped).disabled(store.busy).frame(width: 580, height: 648)
+        .preferredColorScheme(.dark).tint(.wave)
+        .alert("Enable Soulseek?", isPresented: $confirm) {
+            Button("Enable") { store.run("soulseek", "Connecting…", ["enable":true]) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Create or reuse a dedicated login in Keychain. Peers can see your searches and IP. " +
+                 (store.options?.sharing == true ? "Completed M4Bs will be shared from " + (store.options?.share ?? "") : "File sharing is off."))
+        }
+    }
+
+    private func folder(_ label: String, _ path: Binding<String>, sharing: Bool) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                Text(path.wrappedValue).truncationMode(.middle).lineLimit(1).font(.callout)
+                    .foregroundStyle(.secondary).help(path.wrappedValue)
+            }
+            Spacer()
+            Button("Choose…") {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.canCreateDirectories = true
+                panel.directoryURL = URL(fileURLWithPath: path.wrappedValue)
+                panel.message = sharing ? "Completed M4Bs in this folder and its subfolders can be downloaded by other Soulseek users." :
+                    "Books will be saved in folders named for each author."
+                panel.prompt = sharing ? "Choose share folder" : "Choose"
+                if panel.runModal() == .OK, let url = panel.url {
+                    if sharing && ["/", NSHomeDirectory(), NSHomeDirectory() + "/Desktop"].contains(url.path) {
+                        let alert = NSAlert()
+                        alert.messageText = "Choose a dedicated audiobook folder."
+                        alert.runModal()
+                        return
+                    }
+                    path.wrappedValue = url.path
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out="${BUILD_DIR:-$PWD/dist}"
+python="${PYTHON:-$out/env/bin/python}"
+app="$out/Audiobook Downloader.app"
+contents="$app/Contents"
+resources="$contents/Resources"
+swift build --package-path macos -c release
+bin="$(swift build --package-path macos -c release --show-bin-path)"
+rm -rf "$app"
+mkdir -p "$contents/MacOS" "$contents/Frameworks" "$resources" "$out/AppIcon.iconset"
+cp script/Info.plist "$contents/Info.plist"
+cp "$bin/M4BFinder" "$contents/MacOS/Audiobook Downloader"
+strip -S -x "$contents/MacOS/Audiobook Downloader"
+ditto "$bin/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
+ditto "$out/BookEngine" "$resources/BookEngine"
+ditto "$out/Media" "$resources/Media"
+ditto licenses "$resources/Licenses"
+cp LICENSE "$resources/Licenses/Audiobook-Downloader.txt"
+cp macos/.build/artifacts/sparkle/Sparkle/LICENSE "$resources/Licenses/Sparkle.txt"
+"$python" script/notices.py "$resources/Licenses"
+swift script/icon.swift "$out/AppIcon.iconset"
+iconutil --convert icns "$out/AppIcon.iconset" -o "$resources/AppIcon.icns"
+xattr -cr "$app"
+python3 script/sign.py "$app"
+echo '{"action":"diagnostics"}' | PATH="$resources/Media/bin:/usr/bin:/bin" "$resources/BookEngine/BookEngine" | grep '"Ready"'

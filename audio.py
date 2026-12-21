@@ -1,0 +1,192 @@
+"""Use the same validation for local files and staged downloads."""
+from contextlib import contextmanager
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+import time
+
+import requests
+
+from net import Problem, Stalled
+from progress import Transfer
+import golden
+import library
+from library import destination
+import shelf
+
+
+class InvalidAudio(Problem):
+    pass
+
+
+def require_probe():
+    if not shutil.which("ffprobe"):
+        raise Problem("Install FFmpeg to check or save audio. On macOS run brew install ffmpeg.")
+
+
+def playback_duration(stream, tags, duration):
+    # In some Nero AAC files ffprobe counts priming and end padding until a
+    # stream copy writes an edit list. Require exact agreement in samples.
+    fields = tags.get("itunsmpb", "").split()
+    rate = int(stream.get("sample_rate", 0))
+    if (stream["codec_name"] == "aac" and rate and stream.get("time_base") == f"1/{rate}"
+            and len(fields) >= 4 and all(re.fullmatch("[0-9a-fA-F]{8,16}", s) for s in fields[1:4])):
+        delay, padding, samples = (int(s, 16) for s in fields[1:4])
+        if (0 < delay == stream.get("start_pts") and samples > 0
+                and samples + delay + padding == stream.get("duration_ts")):
+            return round(samples / rate, 6)
+    return duration
+
+
+def audiobook_tags(path):
+    """ffprobe can omit the MP4 ©nrt and ©pub fields. Never assume composer means narrator."""
+    if not shutil.which("exiftool"):
+        from mutagen.mp4 import MP4
+        from mutagen import MutagenError
+        try:
+            tags = MP4(path)
+            return {label: tags[key][0] for key, label in
+                    [("©nrt", "Narrator"), ("©pub", "Publisher"), ("©day", "ReleaseDate")] if tags.get(key)}
+        except (MutagenError, OSError, ValueError):
+            return {}
+    try:
+        result = subprocess.run(["exiftool", "-j", "-ItemList:Narrator", "-ItemList:Publisher",
+                                 "-ItemList:ReleaseDate", str(path)], capture_output=True,
+                                timeout=15, check=True)
+        return json.loads(result.stdout)[0]
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return {}
+
+
+def inspect(path):
+    require_probe()
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise Problem(f"File does not exist: {path}")
+    result = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                             "-f", "mov", "-count_packets", "-show_format", "-show_streams",
+                             "-show_chapters", "-of", "json", str(path)], capture_output=True)
+    if result.returncode or result.stderr.strip():
+        raise InvalidAudio("Invalid, incomplete or unreadable MP4 audio.")
+    data = json.loads(result.stdout)
+    streams = data["streams"]
+    audio = next((s for s in streams if s["codec_type"] == "audio"), None)
+    if not audio or not int(audio.get("nb_read_packets", 0)):
+        raise InvalidAudio("No readable audio stream.")
+    if audio.get("nb_frames", "").isdigit() and int(audio["nb_read_packets"]) < int(audio["nb_frames"]) - 1:
+        raise InvalidAudio("Incomplete audio stream.")
+    if any(s["codec_type"] == "video" and not s["disposition"]["attached_pic"] for s in streams):
+        raise InvalidAudio("Expected an audiobook, found a video track.")
+    duration = float(audio.get("duration") or data["format"].get("duration") or 0)
+    if not math.isfinite(duration) or duration <= 0:
+        raise InvalidAudio("Invalid audio duration.")
+    tags = {k.casefold(): v.strip() for source in (audio, data["format"])
+            for k, v in source.get("tags", {}).items()}
+    duration = playback_duration(audio, tags, duration)
+    extra = audiobook_tags(path)
+    metadata = {"title": tags.get("title"), "author": tags.get("artist") or tags.get("author")
+                or tags.get("album_artist"), "album": tags.get("album"), "date": tags.get("date") or extra.get("ReleaseDate"),
+                "narrator": tags.get("narrator") or tags.get("read_by") or extra.get("Narrator"),
+                "publisher": tags.get("publisher") or extra.get("Publisher"),
+                "language": tags.get("language"),
+                "cover": any(s["disposition"]["attached_pic"] for s in streams)}
+    if metadata["language"] == "und":
+        metadata["language"] = None
+    warnings = ["Unknown or missing " + name for name, value in metadata.items() if not value]
+    if tags.get("comment", "").startswith("Source MP3s contain damaged frames"):
+        warnings.append(tags["comment"])
+    chapters = []
+    last = 0
+    for i, ch in enumerate(data.get("chapters", []), 1):
+        start, end = float(ch["start_time"]), float(ch["end_time"])
+        name = ch.get("tags", {}).get("title", "").strip()
+        if start < last - .1 or end <= start or end > duration + 1:
+            warnings.append(f"Chapter {i} overlaps or has invalid timing")
+        if start > last + 1:
+            warnings.append(f"Gap before chapter {i} ({start-last:.1f}s)")
+        if not name:
+            warnings.append(f"Chapter {i} has no title")
+        chapters.append({"title": name, "start": start, "end": end})
+        last = end
+    if not chapters:
+        warnings.append("No embedded chapters")
+    elif duration - last > 1:
+        warnings.append(f"Unmarked tail ({duration-last:.1f}s)")
+    return {"duration": duration, "codec": audio["codec_name"], "channels": audio["channels"],
+            "kbps": round(int(audio.get("bit_rate", 0)) / 1000) or None,
+            "metadata": metadata, "chapters": chapters, "warnings": warnings}
+
+
+@contextmanager
+def direct(client, book, directory, progress):
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".m4b-") as temp:
+        temporary = Path(temp) / "audio.part"
+        if book.soul:
+            import soulseek
+            soulseek.download(book, temporary, progress, directory)
+        else:
+            receive(client, book, temporary, progress)
+        yield temporary
+
+
+def receive(client, book, temporary, progress, *, part=False):
+    provider = golden if book.golden else shelf
+    try:
+        with provider.open_file(client, book, "GET", part=part) as response, temporary.open("xb") as out:
+            expected = int(response.headers["Content-Length"])
+            if shutil.disk_usage(temporary.parent).free < expected:
+                raise Problem("Insufficient space for this transfer.")
+            last = 0
+            start = time.monotonic()
+            for chunk in response.iter_content(256 * 1024):
+                out.write(chunk)
+                if out.tell() > expected:
+                    raise Problem("Received more data than expected.")
+                now = time.monotonic()
+                if now - last >= .25 or out.tell() == expected:
+                    progress(Transfer(out.tell(), expected, out.tell() / max(.001, now-start)))
+                    last = now
+            if out.tell() != expected:
+                raise Stalled("Incomplete transfer.")
+    except requests.RequestException:
+        raise Stalled("Transfer interrupted.") from None
+
+
+def download(client, book, directory=None, progress=lambda message: None, *, validate=None, artwork=False):
+    require_probe()
+    dest = destination(book, directory)
+    if dest.exists() or dest.is_symlink():
+        raise Problem(f"Already exists: {dest.name}. Choose another directory with --output.")
+    # Keep partial transfers outside the library and resume earlier Desktop jobs.
+    staging = library.staging() if directory is None else dest.parent
+    library.prepare(staging)
+    if book.parts:
+        library.prepare(dest.parent)
+        from join_audio import assemble
+        return assemble(client, book, dest, progress, artwork=artwork)
+    if book.shelf or book.soul or (book.golden and book.direct):
+        transfer = direct(client, book, staging, progress)
+    elif book.magnet and len(book.files) <= 1:
+        import peer
+        transfer = peer.transfer(book.release, staging, progress)
+    else:
+        raise Problem("No single-file download here. Use L to copy an available link.")
+    with transfer as temporary:
+        progress("Verifying audio and chapters…")
+        report = inspect(temporary)
+        if validate:
+            validate(temporary, report)
+        dest = destination(book, directory, report["metadata"])
+        library.prepare(dest.parent)
+        temporary.chmod(0o600)
+        try:
+            os.link(temporary, dest)
+        except FileExistsError:
+            raise Problem(f"Already exists: {dest}. No files replaced.") from None
+        library.hide_extension(dest)
+        return dest, report

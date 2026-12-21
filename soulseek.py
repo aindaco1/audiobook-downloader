@@ -1,0 +1,320 @@
+"""Short, outbound-only Soulseek sessions for M4B searches and transfers."""
+import asyncio
+import preferences
+from contextlib import asynccontextmanager
+import fcntl
+import hashlib
+import json
+import logging
+from pathlib import Path, PureWindowsPath
+import re
+import shutil
+import time
+from urllib.parse import quote
+import secrets
+
+from net import Problem, Stalled
+from progress import Transfer
+from select_books import Book, CATALOG, author_matches, clean_title, contains, matches, norm
+
+SERVICE = "M4B Finder - Soulseek"
+ENABLED = preferences.HOME / "soulseek.on"
+
+
+def credentials(create=False):
+    """One dedicated identity per macOS user. Never pass credentials through argv."""
+    try:
+        from keyring.backends.macOS import Keyring
+        vault = Keyring()
+        saved = vault.get_password(SERVICE, "Finder")
+        if saved is None and create:
+            data = dict(username="reader" + secrets.token_hex(7), password=secrets.token_hex(12))
+            vault.set_password(SERVICE, "Finder", json.dumps(data))
+            saved = vault.get_password(SERVICE, "Finder")
+            if not saved or json.loads(saved) != data:
+                raise Problem("Could not verify the new Keychain entry.")
+        if not saved:
+            raise Problem("Enable Soulseek in Finder first.")
+        data = json.loads(saved)
+        return dict(username=data["username"], password=data["password"])
+    except Problem:
+        raise
+    except Exception:
+        raise Problem("Soulseek requires the macOS Keychain and the keyring package.") from None
+
+
+def make_client(folder, identity):
+    from aioslsk.client import SoulSeekClient
+    from aioslsk.settings import Settings
+    # Never print protocol messages, peer paths or login diagnostics in the TUI.
+    log = logging.getLogger("aioslsk")
+    log.propagate = False
+    if not log.handlers:
+        log.addHandler(logging.NullHandler())
+    settings = Settings(
+        credentials=identity,
+        network=dict(upnp=dict(enabled=False), listening=dict(port=0, obfuscated_port=0, error_mode="any")),
+        shares=dict(directories=[], scan_on_start=False, download=str(folder)),
+        rooms=dict(auto_join=False, private_room_invites=False),
+        debug=dict(search_for_parent=False),
+    )
+    return SoulSeekClient(settings)
+
+
+@asynccontextmanager
+async def session(folder=None, *, setup=False):
+    if not setup and not ENABLED.is_file():
+        raise Problem("Soulseek is off. Use K or ./m4b soulseek on.")
+    ENABLED.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+    lock = ENABLED.with_suffix(".lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        client = make_client(folder or ENABLED.parent, credentials(create=setup))
+        try:
+            async with asyncio.timeout(12):
+                await client.start()
+            prefs = preferences.settings()
+            if not setup and prefs["sharing"]:
+                await asyncio.to_thread(index_audio, client, Path(prefs["share"]))
+            async with asyncio.timeout(12):
+                await client.login()
+            yield client
+        finally:
+            await asyncio.wait_for(client.stop(), 5)
+    except Problem:
+        raise
+    except BlockingIOError:
+        raise Problem("Another Soulseek search or transfer is active.") from None
+    except ImportError:
+        raise Problem("Install the Finder requirements to enable Soulseek.") from None
+    except TimeoutError:
+        raise Stalled("Connection timed out.") from None
+    except Exception as exc:
+        if type(exc).__name__ == "AuthenticationError":
+            raise Problem("The dedicated login was rejected.") from None
+        raise Problem(f"Session failed ({type(exc).__name__}).") from None
+    finally:
+        lock.close()
+
+
+async def register():
+    async with session(setup=True):
+        pass
+    ENABLED.touch(mode=0o600)
+
+
+async def receive(client, book, target, progress):
+    """Write one selected file under a local name, ignoring the peer's folder layout."""
+    if not allowed(book.soul, book.path, book.size):
+        raise Problem("Invalid Soulseek file.")
+    if target.is_symlink() or (target.exists() and (not target.is_file() or target.stat().st_nlink != 1)):
+        raise Problem("Unsafe partial download. No files changed.")
+    offset = target.stat().st_size if target.exists() else 0
+    if offset >= book.size or shutil.disk_usage(target.parent).free <= book.size - offset:
+        raise Problem("Check the partial file and available disk space.")
+    item = await client.transfers.download(book.soul, book.path, paused=True)
+    item.local_path = str(target.resolve())
+    await item.state.queue()
+    last, updated, retries = offset, time.monotonic(), 0
+    while True:
+        count, state = item.bytes_transferred, item.state.VALUE.name
+        if item.filesize not in (None, 0, book.size) or count > book.size:
+            raise Problem("Peer changed the listed file size.")
+        if state == "COMPLETE":
+            if target.is_symlink() or not target.is_file() or target.stat().st_size != book.size:
+                raise Stalled("Incomplete Soulseek file.")
+            return
+        if state == "FAILED" and offset < count < book.size and retries < 2:
+            retries += 1
+            offset = count
+            progress(f"Soulseek · reconnecting at {count/book.size:.1%}")
+            await asyncio.sleep(2)
+            await item.state.queue()
+            continue
+        if item.is_finalized():
+            raise Stalled("Peer refused or interrupted the transfer. Try another source.")
+        if count > last:
+            last, updated = count, time.monotonic()
+        idle = int(time.monotonic() - updated)
+        if idle >= 120:
+            raise Stalled("No Soulseek progress for two minutes. Try another peer.")
+        if count:
+            progress(Transfer(count, book.size, item.get_speed(), 1, idle))
+        else:
+            progress(f"Soulseek · waiting for peer · {idle}s / 120s")
+        await asyncio.sleep(.35)
+
+
+def allowed(user, path, size):
+    parts = path.replace("/", "\\").split("\\")
+    return (0 < len(user) <= 128 and 0 < size <= 12_000_000_000 and len(path) < 2048
+            and user.isprintable() and path.isprintable() and path.lower().endswith(".m4b")
+            and not any(part in (".", "..") for part in parts))
+
+
+def configure(action):
+    if action == "on":
+        asyncio.run(register())
+    elif action == "off":
+        ENABLED.unlink(missing_ok=True)
+    if not ENABLED.is_file():
+        return "Soulseek off"
+    return "Soulseek on · " + ("completed M4Bs shared" if preferences.settings()["sharing"] else "sharing off")
+
+
+def partial_path(book, directory):
+    ident = selection_id(book.soul, book.path, book.size)
+    return directory / (".m4b-" + ident + ".part")
+
+
+def download(book, target, progress, directory):
+    async def fetch():
+        async with session(target.parent) as client:
+            # Reuse bytes only for the same peer, remote path and advertised size.
+            partial = partial_path(book, directory)
+            if target.exists() or target.is_symlink() or partial.is_symlink():
+                raise Problem("Unsafe temporary download path.")
+            if not partial.exists() and not partial.is_symlink():
+                partial.touch(mode=0o600, exist_ok=False)
+            try:
+                await receive(client, book, partial, progress)
+                partial.rename(target)
+            finally:
+                if partial.is_file() and not partial.is_symlink() and not partial.stat().st_size:
+                    partial.unlink()
+    asyncio.run(fetch())
+
+
+def link(book):
+    return "slsk://" + quote(book.soul, safe="") + "/" + quote(book.path.replace("\\", "/").lstrip("/"))
+
+
+def availability(book):
+    if book.free_slot:
+        return "Free slot reported"
+    return f"Queue {book.queue}" if book.queue else "No free slot reported"
+
+
+def selection_id(user, path, size):
+    key = f"{user}\0{path}\0{size}".encode()
+    return "ss-" + hashlib.sha256(key).hexdigest()[:16]
+
+
+def parse(result, item, author, title):
+    """Read public file results only. A filename cannot prove chapter quality."""
+    path = item.filename
+    if not allowed(result.username, path, item.filesize):
+        return
+    remote = PureWindowsPath(path)
+    stem = remote.stem.strip()
+    if re.search(r"\b(?:disc|cd|part|pt|track|chapter)\s*\d+\b|\b\d+\s+of\s+\d+\b", stem, re.I):
+        return
+    # Do not treat an author's name in an unrelated parent folder as a credit.
+    names = set(CATALOG["authors"]) | {"Carl Hiaasen"}
+    if author:
+        names.add(author)
+    fields = re.split(r"\s+[-–—]\s+", stem)
+    by = ""
+    for field in fields[:1] + fields[-1:] + list(reversed(remote.parts[-3:-1])):
+        field = re.sub(r"\s+audio\s*books?$", "", field.strip(" +"), flags=re.I)
+        if any(author_matches(field, name) for name in names) and len(norm(field).split()) <= 6:
+            by = field.strip()
+            break
+    if len(fields) >= 2 and not by:
+        by = fields[-1] if title and contains(fields[0], title) else fields[0]
+    if author and not by and contains(path, author):
+        by = author
+    name = clean_title(stem, by)
+    name = re.sub(r"^\[?(?:19|20)\d\d\]?\s+[-–— ]*", "", name)
+    name = re.sub(r"\s+[\[(](?:(?:19|20)\d\d|unabridged|\d+k(?:bps)?)[\])]$", "", name, flags=re.I)
+    if not norm(name):
+        return
+    book = Book(name, by, inferred=True, soul=result.username, path=path, size=item.filesize,
+                files=[remote.name], free_slot=result.has_free_slots, queue=result.queue_size,
+                release=selection_id(result.username, path, item.filesize))
+    book.annotate(stem)
+    bitrate = next((a.value for a in item.attributes if a.key == 0), 0)
+    if 8 <= bitrate <= 1536:
+        book.kbps = bitrate
+    if matches(book, author, title):
+        return book
+
+
+async def collect(author, title, seconds=9):
+    query = " ".join(x for x in norm(f"{author} {title}").split() if len(x) > 1)
+    if not query:
+        raise Problem("Enter a longer search.")
+    async with session() as client:
+        requests = [await client.searches.search(query + " m4b")]
+        if norm(author) and title:
+            # A second, less restrictive query catches series prefixes and
+            # missing initials. parse() still checks both title and author.
+            words = [w for w in norm(title).split() if len(w) > 2 and w not in ("the", "del")]
+            if words:
+                requests.append(await client.searches.search(" ".join(words + [norm(author).split()[-1]])))
+        await asyncio.sleep(seconds)
+        results = {}
+        for peer in (p for req in requests for p in req.results):
+            for item in peer.shared_items:
+                book = parse(peer, item, author, title)
+                if book:
+                    results[book.release] = book
+        return list(results.values())
+
+
+def completed(root):
+    """Allow regular, verified M4Bs only. Never let the client scan the folder."""
+    import audio
+    import os
+    from net import Client
+    if (not root.is_dir() or root == Path.home() or root == Path.home() / "Desktop"
+            or root.parent == root or any(d.is_symlink() or d.name.startswith(".")
+                or d.name.casefold() == "m4b originals" for d in (root, *root.parents))):
+        return []
+    cache = preferences.CACHE / "verified.json"
+    known, current, files = preferences.read(cache, {}), {}, []
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d.casefold() != "m4b originals"
+                   and not (Path(folder) / d).is_symlink() and not d.endswith((".partial", ".part"))]
+        for name in names:
+            path = Path(folder) / name
+            if (name.startswith(".") or path.suffix.lower() != ".m4b" or path.is_symlink()
+                    or path.stem.lower().endswith((".part", ".partial", ".tmp"))):
+                continue
+            try:
+                stat = path.stat()
+                if not path.is_file() or stat.st_nlink != 1:
+                    continue
+                fingerprint = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+                if known.get(str(path)) != fingerprint:
+                    audio.inspect(path)
+                if path.is_symlink() or path.stat().st_ctime_ns != stat.st_ctime_ns:
+                    continue
+                current[str(path)] = fingerprint
+                files.append((path, stat.st_mtime))
+            except (OSError, Problem, ValueError, KeyError):
+                continue
+    try:
+        Client().store(cache, current)
+    except OSError:
+        pass
+    return files
+
+
+def index_audio(client, root):
+    from aioslsk.shares.model import SharedItem
+    class VerifiedItem(SharedItem):
+        def get_absolute_path(self):
+            path = Path(super().get_absolute_path())
+            if any(p.is_symlink() for p in (path, *path.parents)) or path.stat().st_mtime != self.modified:
+                raise FileNotFoundError("The shared audiobook changed.")
+            return str(path)
+
+    files = completed(root)
+    if not files:
+        return 0
+    share = client.shares.add_shared_directory(str(root))
+    share.items = {VerifiedItem(share, str(path.parent.relative_to(root)) if path.parent != root else "",
+                              path.name, modified) for path, modified in files}
+    client.shares.rebuild_term_map()
+    return len(share.items)

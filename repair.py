@@ -1,0 +1,256 @@
+"""Repair an M4B on a temporary copy. Install only after verifying tags, chapters and AAC packets."""
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+from pathlib import Path
+
+from mutagen import MutagenError
+from mutagen.mp4 import MP4, Atoms
+
+import audio
+import library
+import chapters as chapter_names
+from net import Problem
+
+RECIPES = json.loads(Path(__file__).with_name("repairs.json").read_text(encoding="utf-8"))
+
+
+class SourceTags(MP4):
+    """Read tags and sample rate even if the Nero index itself needs rebuilding."""
+    def MP4Chapters(self, atoms, fileobj):
+        return None
+
+
+def digest(stream):
+    h = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        h.update(block)
+    return h.hexdigest()
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return digest(stream)
+
+
+def packet_hash(path):
+    # Stream hashes include packet boundaries, DTS, PTS, duration and codec configuration.
+    cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file",
+           "-i", str(path), "-map", "0:a", "-c:a", "copy", "-f", "framehash", "-hash", "sha256", "-"]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        result = digest(proc.stdout)
+        if proc.wait():
+            raise Problem("Unable to check all original audio packets.")
+    return result
+
+
+def timed_chapters(marks, duration):
+    ends = [t for t, _ in marks[1:]] + [duration]
+    if not marks or len(marks) > 255 or marks[0][0] != 0 or any(not t < e for (t, _), e in zip(marks, ends)):
+        raise Problem("Chapter timing does not match this recording.")
+    return [dict(title=name, start=start, end=end) for (start, name), end in zip(marks, ends)]
+
+
+def chapter_plan(report, rule):
+    chapters = [dict(c) for c in report["chapters"]]
+    if not rule:
+        return chapters
+    titles = rule.get("titles")
+    if titles is None:
+        numbered = [rule.get("prefix", "Chapter") + f" {n+1}" for n in range(rule["count"])]
+        titles = rule["before"] + numbered + rule["after"]
+    if "starts" in rule:
+        if len(rule["starts"]) != len(titles):
+            raise Problem("Missing chapter times for this edition.")
+        return timed_chapters(list(zip(rule["starts"], titles)), report["duration"])
+    if len(chapters) != len(titles):
+        raise Problem("Chapter count differs from the verified edition.")
+    for ch, title in zip(chapters, titles):
+        ch["title"] = title
+    if "first_start" in rule:
+        i = len(rule["before"])
+        chapters[i-1]["end"] = chapters[i]["start"] = rule["first_start"]
+    if "titles" not in rule and 0 < report["duration"] - chapters[-1]["end"] < .1:
+        chapters[-1]["end"] = report["duration"]
+    return chapters
+
+
+def chapter_metadata(chapters):
+    lines = [";FFMETADATA1"]
+    for c in chapters:
+        title = "".join("\\"+ch if ch in "\\=;#\n" else ch for ch in c["title"])
+        lines += ["[CHAPTER]", "TIMEBASE=1/1000000", f"START={round(c['start']*1e6)}",
+                  f"END={round(c['end']*1e6)}", "title=" + title]
+    return ("\n".join(lines)+"\n").encode()
+
+
+def write_copy(source, target, tags, chapters, language, remux):
+    if remux:
+        # Write both QuickTime text and Nero chapters. No audio encoder runs.
+        cmd = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-y", "-protocol_whitelist", "file",
+               "-i", str(source), "-f", "ffmetadata", "-i", "pipe:0", "-map", "0:a:0",
+               "-map_chapters", "1", "-movie_timescale", str(SourceTags(source).info.sample_rate), "-c:a", "copy"]
+        if language:
+            cmd += ["-metadata:s:a:0", "language=" + language]
+        result = subprocess.run(cmd + ["-f", "ipod", str(target)],
+                                input=chapter_metadata(chapters), capture_output=True)
+        if result.returncode:
+            raise Problem("Chapter stream copy failed. Original retained.")
+    else:
+        shutil.copyfile(source, target)
+    write_tags(target, tags)
+
+
+def write_tags(target, tags):
+    book = MP4(target)
+    if book.tags is None:
+        book.add_tags()
+    # Preserve original iTunes fields, including artwork and nonstandard narrator tags.
+    book.tags.clear()
+    book.tags.update(tags)
+    book.save()
+
+
+def verify_chapters(target, after, chapters, remux):
+    actual = after["chapters"]
+    if len(actual) != len(chapters):
+        raise Problem("Chapter count changed.")
+    for c, other in zip(chapters, actual):
+        if c["title"] != other["title"] or any(abs(c[k]-other[k]) > .001 for k in ("start","end")):
+            raise Problem("Chapter label or timestamp verification failed.")
+    if remux and chapters and nero_titles(target, chapters) != [c["title"] for c in chapters]:
+        raise Problem("Nero and QuickTime chapter indexes disagree.")
+
+
+def nero_titles(path, markers):
+    """Read the secondary index only when every start matches QuickTime."""
+    if not markers:
+        return
+    try:
+        with path.open("rb") as stream:
+            _, raw = Atoms(stream)[b"moov", b"udta", b"chpl"].read(stream)
+        if raw[8] != len(markers):
+            return
+        labels, offset = [], 9
+        for c in markers:
+            # Nero chpl uses 100 ns units regardless of the movie timescale.
+            start = int.from_bytes(raw[offset:offset+8], "big") / 10_000_000
+            end = offset + 9 + raw[offset+8]
+            if end > len(raw) or abs(c["start"]-start) > .001:
+                return
+            label = raw[offset+9:end].decode("utf-8")
+            if not label.isprintable() or not label.strip():
+                return
+            labels.append(label)
+            offset = end
+        return labels
+    except (KeyError, IndexError, MutagenError, UnicodeDecodeError):
+        return
+
+
+def verify(source, target, tags, chapters, language, before, remux):
+    current = MP4(target)
+    after = audio.inspect(target)
+    if current.tags != tags:
+        raise Problem("Tag or artwork verification failed.")
+    if language and after["metadata"]["language"] not in (language, {"eng":"English","spa":"Spanish"}.get(language, language)):
+        raise Problem("Language verification failed.")
+    if any(before[k] != after[k] for k in ("duration", "codec", "channels")):
+        raise Problem("Audio format or duration changed.")
+    verify_chapters(target, after, chapters, remux)
+    fingerprint = packet_hash(source)
+    if fingerprint != packet_hash(target):
+        raise Problem("Audio packet or timestamp mismatch. Original retained.")
+    return fingerprint
+
+
+def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progress=lambda msg: None):
+    path = Path(path).expanduser().absolute()
+    if path.is_symlink() or not path.is_file() or path.suffix.casefold() != ".m4b":
+        raise Problem("Choose a regular .m4b file.")
+    backup = library.originals(path) / path.name
+    if "M4B Originals" in path.parent.parts:
+        raise Problem("This is a backup. Choose the working copy.")
+    if not shutil.which("ffmpeg"):
+        raise Problem("Install FFmpeg before repairing files.")
+    progress("Checking tags, edition and chapter timing…")
+    original = file_hash(path)
+    rule = RECIPES.get(original, {})
+    before = audio.inspect(path)
+    rebuild = bool((rule.get("chapters") or {}).get("starts"))
+    try:
+        # Only a fingerprint-matched timeline can replace an unreadable index.
+        reader = SourceTags if rebuild else MP4
+        tags = dict(reader(path).tags or {})
+    except MutagenError as exc:
+        raise Problem("Unreadable M4B metadata. Original retained.") from exc
+    if not rule:
+        progress("Matching story and chapter titles to this recording…")
+        plan = chapter_names.recorded(before, RECIPES.values(), lambda: packet_hash(path))
+        markers = before["chapters"]
+        if not plan and any(chapter_names.generic(c["title"]) for c in markers):
+            plan = chapter_names.fill(markers, nero_titles(path, markers) or [])
+            if not plan and names:
+                plan = chapter_names.suggest(tags, before)
+        if plan:
+            rule = {"chapters": plan}
+        if listen:
+            from speech_check import suggest
+            progress("Checking spoken language and chapter headings locally…")
+            speech = suggest(path, before, check_numbers=not rule.get("chapters"))
+            rule = {**speech, **rule}
+    changes = {key: [value] for key, value in rule.get("tags", {}).items()}
+    if len(tags.get("©pub", [])) > 1 and len(set(tags["©pub"])) == 1:
+        changes.setdefault("©pub", tags["©pub"][:1])
+    if tags.get("stik") != [2]:
+        changes["stik"] = [2]  # iTunes media kind: audiobook
+    if not tags.get("aART") and tags.get("©ART"):
+        changes["aART"] = tags["©ART"]
+    if "©day" in changes and tags.get("©day") and tags["©day"] != changes["©day"]:
+        changes.setdefault("----:com.apple.iTunes:ORIGINAL YEAR", [tags["©day"][0].encode()])
+    publisher = "----:com.apple.iTunes:publisher"
+    if "©pub" in changes and publisher in tags:
+        # An ebook credit in this field can mask the corrected audiobook publisher.
+        tags.setdefault("----:com.apple.iTunes:ORIGINAL PUBLISHER", []).extend(tags.pop(publisher))
+    changes = {key: value for key, value in changes.items() if tags.get(key) != value}
+    tags.update(changes)
+    if artwork:
+        import covers
+        image = covers.upgrade(tags, before["duration"], progress)
+        if image:
+            tags["covr"] = changes["covr"] = [image]
+    chapters = chapter_plan(before, rule.get("chapters"))
+    language = rule.get("language")
+    remux = bool(rebuild or language or chapters != before["chapters"])
+    summary = {"file": path.name, "original_sha256": original, "tags": list(changes),
+               "language": language, "chapters": rule.get("chapters"), "status": "unchanged"}
+    if not changes and not remux:
+        return summary
+    if dry_run:
+        return dict(summary, status="preview")
+    if "covr" in changes and backup.is_file() and not backup.is_symlink():
+        backup = backup.with_name(f"{path.stem} (before cover {original[:8]}).m4b")
+    if backup.parent.is_symlink() or backup.exists() or backup.is_symlink():
+        raise Problem("A backup already exists or its directory is a link. No files changed.")
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".m4b-repair-") as directory:
+        target = Path(directory) / path.name
+        try:
+            progress("Writing a temporary copy without re-encoding…")
+            write_copy(path, target, tags, chapters, language, remux)
+            progress("Verifying audio packets, timestamps, artwork and labels…")
+            check = verify(path, target, tags, chapters, language, before, remux)
+        except (MutagenError, IndexError, KeyError) as exc:
+            raise Problem("M4B tag processing failed. Original retained.") from exc
+        if file_hash(path) != original:
+            raise Problem("Source changed during verification. Repair cancelled.")
+        target.chmod(stat.S_IMODE(path.stat().st_mode))
+        library.prepare(backup.parent)
+        os.link(path, backup)  # exclusive, never replace an existing original
+        os.replace(target, path)
+        library.hide_extension(path)
+        return dict(summary, status="verified", backup=str(backup), packet_sha256=check,
+                    repaired_sha256=file_hash(path))

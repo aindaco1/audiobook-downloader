@@ -1,0 +1,236 @@
+import SwiftUI
+import DustWaveUpdates
+
+extension Color {
+    static let wave = Color(red: 0, green: 229/255, blue: 1)
+    static let ink = Color(red: 4/255, green: 5/255, blue: 6/255)
+}
+
+struct MainWindow: View {
+    @ObservedObject var store: Store
+    @ObservedObject var updater: AppUpdateController
+    @FocusState private var focused: Bool
+    @State private var showChapters = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("DUST//WAVE").font(.system(.caption, design: .monospaced).weight(.semibold))
+                        .tracking(1.6).foregroundStyle(Color.wave)
+                    Text("Audiobook Downloader").font(.system(size: 32, weight: .light, design: .rounded))
+                }
+                Spacer()
+                Button { store.openLibrary() } label: { Label("Library", systemImage: "folder") }
+                    .disabled(store.folder == nil).help("Open download folder")
+            }.padding(.bottom, 18)
+            Picker("View", selection: $store.tab) {
+                Label("Search", systemImage: "magnifyingglass").tag(Store.Tab.search)
+                Label("Downloads", systemImage: "arrow.down.circle").tag(Store.Tab.downloads)
+                Label("Network", systemImage: "network").tag(Store.Tab.network)
+            }.labelsHidden().pickerStyle(.segmented)
+            if let message = store.progress {
+                HStack {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(message).lineLimit(2).monospacedDigit().font(.callout)
+                        ProgressView(value: store.fraction).progressViewStyle(.linear)
+                    }
+                    if store.options != nil { Button("Stop") { store.stop() }.keyboardShortcut(.cancelAction) }
+                }.padding(.top, 18)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if store.tab != .network, let info = store.info, let title = info.message {
+                        SectionCard(title: title, systemImage: "checkmark.circle") {
+                            if let detail = info.detail { Text(detail).foregroundStyle(.secondary) }
+                            notes(info.warnings)
+                            HStack {
+                                if let path = info.path {
+                                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                                }
+                                if !(info.chapters ?? []).isEmpty { Button("Chapters…") { showChapters = true } }
+                                Spacer()
+                                Button("Dismiss") { store.info = nil }
+                            }
+                        }
+                    }
+                    switch store.tab {
+                    case .search: search
+                    case .downloads: downloads
+                    case .network: network
+                    }
+                }
+                .padding(.vertical, 18).padding(.horizontal, 1)
+            }
+        }
+        .padding(.horizontal, 24).padding(.top, 16)
+        .frame(minWidth: 720, maxWidth: 1080, minHeight: 530)
+        .frame(maxWidth: .infinity).background(Color.ink).tint(.wave).preferredColorScheme(.dark)
+        .toolbar {
+            Button { updater.checkForUpdates() } label: { Image(systemName: "arrow.down.circle") }
+                .help("Check for updates").disabled(!updater.canCheckForUpdates || store.busy)
+            SettingsLink { Image(systemName: "gearshape") }.help("Settings")
+        }
+        .onChange(of: store.tab) { _, tab in
+            if tab == .network && store.checked == nil && !store.busy { store.checkNetwork() }
+            if tab == .search { focused = true }
+        }
+        .onChange(of: store.busy) { _, busy in
+            if !busy && store.tab == .search { focused = true }
+        }
+        .alert("Could not finish", isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
+            Button("OK") { store.failure = nil }
+        } message: { Text(store.failure ?? "") }
+        .alert(store.confirm?.title ?? "Download", isPresented: Binding(get: { store.confirm != nil },
+            set: { if !$0 { store.confirm = nil } }), presenting: store.confirm) { book in
+            Button(book.route == "Join" ? "Join and verify" : "Try anyway") {
+                store.run("get", book.title, ["force":true], edition: book)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text(store.warning) }
+        .sheet(isPresented: $showChapters) {
+            VStack(alignment: .leading) {
+                Text("Chapters").font(.title2)
+                List(Array((store.info?.chapters ?? []).enumerated()), id: \.offset) { i, title in
+                    Text("\(i+1)    \(title)").textSelection(.enabled)
+                }
+                Button("Done") { showChapters = false }.keyboardShortcut(.defaultAction)
+            }.padding(20).frame(width: 530, height: 460)
+        }
+    }
+
+    @ViewBuilder private func notes(_ values: [String]?) -> some View {
+        if let values, !values.isEmpty {
+            DisclosureGroup("\(values.count) \(values.count == 1 ? "notice" : "notices")") {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(values, id: \.self) { Text($0).textSelection(.enabled) }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+            }.foregroundStyle(.secondary).font(.callout)
+        }
+    }
+
+    @ViewBuilder private var search: some View {
+        SectionCard(title: "Find an audiobook", systemImage: "books.vertical") {
+            HStack {
+                Picker("Search by", selection: $store.field) {
+                    Text("Title").tag("title")
+                    Text("Author").tag("author")
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 150)
+                TextField(store.field == "title" ? "Book title" : "Author name", text: $store.query)
+                    .textFieldStyle(.roundedBorder).focused($focused).onSubmit { store.search() }
+                Button("Search") { store.search() }.buttonStyle(.borderedProminent)
+                    .disabled(store.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.controlSize(.large)
+            HStack {
+                Toggle("Include collections and other editions", isOn: $store.expanded)
+                Spacer()
+                if store.shortlist { Button("Saved shortlist") { store.run("saved", "Reading shortlist…") } }
+            }
+            if store.results == nil {
+                Divider()
+                Label("English first, then Spanish. Single M4Bs with chapters are preferred.", systemImage: "headphones")
+                    .foregroundStyle(.secondary)
+                if store.enabled {
+                    Label(store.options?.sharing == true ? "Soulseek shares completed M4Bs while connected. Peers can see your IP and searches." :
+                          "Soulseek is on. Peers can see your IP and searches.", systemImage: "person.2")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }.disabled(store.busy)
+        if let result = store.results, let books = result.books {
+            SectionCard(title: books.isEmpty ? "No matching editions" : "Editions", systemImage: "list.bullet") {
+                notes(result.warnings)
+                if let hidden = result.hidden, hidden > 0 {
+                    Text("\(hidden) hidden. Include collections and other editions to see more.").foregroundStyle(.secondary)
+                }
+                ForEach(books) { book in
+                    Divider()
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text([book.source, book.route, book.collection ? "Collection" : ""].filter { !$0.isEmpty }.joined(separator: "   ·   "))
+                                .font(.system(.caption, design: .monospaced)).foregroundStyle(Color.wave)
+                            Text(book.title).font(.title3.weight(.medium)).textSelection(.enabled)
+                            Text(book.author + (book.narrator.isEmpty ? "" : "   ·   Read by " + book.narrator))
+                            Text(book.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Button(book.action) { store.choose(book) }
+                        Menu {
+                            Button("Copy link") { store.run("copy", "Getting link…", edition: book) }
+                            if ["P2P", "Resume"].contains(book.route) {
+                                Button("Check peers") { store.run("probe", "Checking peers…", edition: book) }
+                            }
+                        } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
+                            .accessibilityLabel("More actions for \(book.title)")
+                    }.disabled(store.busy)
+                }
+                if store.page > 1 || result.more == true {
+                    HStack {
+                        Button("Previous") { store.search(store.page - 1) }.disabled(store.page == 1)
+                        Spacer()
+                        Text("Page \(store.page)").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Next") { store.search(store.page + 1) }.disabled(result.more != true)
+                    }.disabled(store.busy)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var downloads: some View {
+        SectionCard(title: store.batch?.live == true ? "Live queue" : "Downloads", systemImage: "arrow.down.circle") {
+            if let batch = store.batch, !batch.items.isEmpty {
+                if !batch.live { Text("Last report · \(Date(timeIntervalSince1970: batch.updated).formatted())").foregroundStyle(.secondary) }
+                ForEach(batch.items, id: \.title) { item in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(item.title).font(.headline)
+                        if let value = item.fraction { ProgressView(value: value) }
+                        Text(item.status).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+            } else {
+                Text("No pending batch downloads.").foregroundStyle(.secondary)
+            }
+        }.task {
+            while !Task.isCancelled {
+                await store.refreshBatch()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        SectionCard(title: "Local audiobooks", systemImage: "waveform") {
+            Text(store.options?.download ?? "").foregroundStyle(.secondary).textSelection(.enabled)
+            HStack {
+                Button("Open folder") { store.openLibrary() }
+                Button("Inspect M4B…") { store.file("check") }
+                Button("Repair M4B…") { store.file("repair") }
+            }.disabled(store.busy)
+            Text("Repairs keep the original and verify the audio without re-encoding it.").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var network: some View {
+        SectionCard(title: "Provider status", systemImage: "network") {
+            HStack {
+                Text(store.checked.map { "Checked at " + $0.formatted(date: .omitted, time: .standard) } ?? "Check connections from this Mac.")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Refresh") { store.checkNetwork() }.disabled(store.busy)
+            }
+            ForEach(store.endpoints) { row in
+                Divider()
+                HStack {
+                    Image(systemName: row.state == "Reachable" ? "checkmark.circle.fill" : row.state == "Off" ? "minus.circle" : "exclamationmark.triangle")
+                        .foregroundStyle(row.state == "Reachable" ? Color.wave : row.state == "Off" ? Color.gray : Color.orange)
+                    Text(row.name).fontWeight(.medium)
+                    Spacer()
+                    VStack(alignment: .trailing) {
+                        Text(row.state)
+                        if !row.detail.isEmpty { Text(row.detail).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Text(row.ms > 0 ? "\(row.ms) ms" : "—").monospacedDigit().foregroundStyle(.secondary).frame(width: 84, alignment: .trailing)
+                }
+            }
+            Text("These checks test reachability. Search results, accounts and available peers can vary.").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}

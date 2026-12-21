@@ -1,0 +1,182 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import audio
+import join_audio as join
+import shelf
+import tui
+from finder import find
+from net import Client, FILES, Problem
+from select_books import Book, rank
+
+ID = "b"*40
+
+
+class Join(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mp3 = []
+        for i in (1, 2):
+            cls.mp3.append(subprocess.check_output([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={400*i}:duration={i}",
+                "-metadata", "artist=Jo", "-metadata", "album=Orbit", "-metadata", "track="+str(i),
+                "-f", "mp3", "pipe:1"]))
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.client = Client(self.root / "cache")
+        self.client.key = "local"
+        self.rows = [{"name": f"Orbit-{i}.mp3", "url": FILES + f"/Orbit/Orbit-{i}.mp3"} for i in (1, 2)]
+        self.record = {"hash": ID, "author": "Jo", "title": "Jo - Orbit (2016)", "audioCount": 2,
+                       "primary": {"name": "Orbit-2.mp3"}, "audioSize": sum(map(len, self.mp3))}
+        self.book = next(shelf.parse_shelf([self.record]))
+        self.client.read = Mock(return_value={"tracks": self.rows})
+        def request(url, method):
+            data = self.mp3[0 if "Orbit-1" in url else 1]
+            resp = Mock(headers={"Content-Type": "audio/mpeg", "Content-Length": str(len(data))})
+            resp.__enter__ = Mock(return_value=resp)
+            resp.__exit__ = Mock(return_value=False)
+            resp.iter_content.return_value = [data]
+            return resp
+        self.client.request = Mock(side_effect=request)
+
+    def test_aac_join_and_reuse_originals(self):
+        events = []
+        path, result = audio.download(self.client, self.book, self.root, events.append)
+        self.assertEqual(path.name, "Orbit.m4b")
+        self.assertEqual(result["codec"], "aac")
+        self.assertLess(abs(result["kbps"] - 128), 16)
+        self.assertEqual(result["metadata"]["author"], "Jo")
+        self.assertEqual([c["title"] for c in result["chapters"]], ["Part 1", "Part 2"])
+        self.assertTrue(any("Encoding 128 kbps AAC" in str(x) for x in events))
+        self.assertTrue(any("Verifying audio" in str(x) for x in events))
+        backup = join.original_folder(path, self.book)
+        tracks = sorted(backup.glob("*.mp3"))
+        self.assertEqual([t.read_bytes() for t in tracks], self.mp3)
+        raw = b"".join(subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(t), "-f", "s24le", "-"])
+                       for t in tracks)
+        self.assertLessEqual(abs(result["duration"] - len(raw)/(3 * 44100)), 1024/44100 + .001)
+        self.assertRaises(Problem, audio.download, self.client, self.book, self.root)
+        path.unlink()
+        self.client.request.reset_mock()
+        _, again = audio.download(self.client, self.book, self.root)
+        for field in ("chapters", "metadata", "duration", "channels", "codec"):
+            self.assertEqual(again[field], result[field])
+        self.client.request.assert_not_called()
+
+    def test_no_output_on_bad_recovery(self):
+        rule = {"shelf": ID, "damaged": [2], "pcm_sha256": "wrong hash"}
+        with patch("join_audio.rules", return_value={join.fingerprint([]):rule}), \
+             patch("join_audio.fingerprint", return_value=join.fingerprint([])):
+            with self.assertRaisesRegex(Problem, "Recovered samples differ"):
+                audio.download(self.client, self.book, self.root)
+        self.assertFalse(list(self.root.glob("*.m4b")))
+        self.assertEqual(len(list(self.root.rglob("*.mp3"))), 2)
+
+    def test_library_reuses_originals_from_flat_layout(self):
+        with patch.object(audio.library, "DESKTOP", self.root):
+            path, _ = audio.download(self.client, self.book, self.root)
+            original = join.original_folder(path, self.book)
+            path.unlink()
+            self.client.request.reset_mock()
+            path, _ = audio.download(self.client, self.book)
+            self.assertEqual(path, self.root / "Audiobooks" / "Jo" / "Orbit.m4b")
+            self.assertEqual(join.original_folder(path, self.book), original)
+            self.client.request.assert_not_called()
+
+    def test_bad_aac_decode_is_not_published(self):
+        original = join.run_ffmpeg
+        def fail_verification(args, *rest):
+            if "null" in args:
+                raise Problem("Verification failed")
+            return original(args, *rest)
+        with patch("join_audio.run_ffmpeg", side_effect=fail_verification):
+            with self.assertRaisesRegex(Problem, "Verification failed"):
+                audio.download(self.client, self.book, self.root)
+        self.assertFalse(list(self.root.glob("*.m4b")))
+
+    def test_portable_aac_encoder(self):
+        with patch("join_audio.aac_options", return_value=["-c:a", "aac"]):
+            _, result = audio.download(self.client, self.book, self.root)
+        self.assertEqual(result["codec"], "aac")
+        self.assertEqual(len(result["chapters"]), 2)
+
+    def test_mixed_tracks_resample_before_one_encode(self):
+        for channels in (1, 2):
+            with self.subTest(channels=channels):
+                second = subprocess.check_output([
+                    "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=700:duration=2",
+                    "-ar", "22050", "-ac", str(channels), "-f", "mp3", "pipe:1"])
+                with patch.object(self, "mp3", [self.mp3[0], second]):
+                    self.book.size = sum(map(len, self.mp3))
+                    steps = []
+                    with patch.object(join, "encode", wraps=join.encode) as encode:
+                        path, result = audio.download(self.client, self.book, self.root / str(channels), steps.append)
+                    encode.assert_called_once()
+                    self.assertIn("Converting track 2", str(steps))
+                    self.assertEqual(join.MP4(path).info.sample_rate, 44100)
+                    self.assertEqual(result["channels"], channels)
+                    self.assertAlmostEqual(result["duration"], 3, delta=.25)
+                    self.assertAlmostEqual(result["chapters"][1]["start"], 1, delta=.1)
+                    backup = join.original_folder(path, self.book)
+                    self.assertEqual((backup / "002.mp3").read_bytes(), second)
+
+    def test_golden_uses_same_joiner_and_retains_sources(self):
+        urls = [f"https://ipaudio.club/wp-content/uploads/Orbit/Orbit-{n}.mp3?_={n}" for n in (1, 2)]
+        self.client.read.return_value = '<article><div class="post-single">' + "".join(
+            f'<audio><source src="{url}"></audio>' for url in urls) + "</div></article>"
+        book = Book("Orbit", "Jo", golden="https://goldenaudiobooks.com/jo-orbit/", release="ga-"+"1"*16, parts=2)
+        path, info = audio.download(self.client, book, self.root)
+        self.assertEqual(info["codec"], "aac")
+        self.assertEqual([x["title"] for x in info["chapters"]], ["Part 1", "Part 2"])
+        self.assertEqual((join.original_folder(path, book) / "001.mp3").read_bytes(), self.mp3[0])
+
+    def test_order_and_origin(self):
+        for tracks in [self.rows[::-1], [self.rows[0]]*2, self.rows[:1],
+                       [self.rows[0], dict(self.rows[1], url="https://example.org/Orbit-2.mp3")]]:
+            self.client.read.return_value = {"tracks": tracks}
+            self.assertRaises(Problem, join.tracks, self.client, self.book)
+        self.client.request.assert_not_called()
+
+    def test_no_collection_or_single_mp3(self):
+        for changes in [dict(title="Orbit Collection"), dict(audioCount=1), dict(audioCount=500)]:
+            self.assertFalse(list(shelf.parse_shelf([dict(self.record, **changes)])))
+
+    def test_tui_decline(self):
+        win = Mock()
+        win.get_wch.return_value = "\x1b"
+        with patch.object(audio.library, "DESKTOP", self.root), patch("tui.message"), \
+             patch("tui.find", return_value=([[self.book]], 0, False)), \
+             patch("tui.choose", side_effect=[("\n", 0), ("q", 0)]), patch("audio.download") as save:
+            self.assertEqual(tui.route(self.book), "Join")
+            tui.results(win, "author", "Jo")
+            save.assert_not_called()
+
+    def test_native_file_first(self):
+        b = self.book
+        direct = Book("Orbit", "Jo", release="f"*40, direct="link", files=["a.m4b"])
+        self.assertIs(rank([b, direct])[0], direct)
+        magnet = Book("Orbit", "Jo", release="a"*40, magnet="magnet", files=["a.m4b"])
+        with patch("shelf.library", return_value=[b]), patch("bay.search", return_value=([magnet], False)):
+            groups, _, _ = find(self.client, author="Jo")
+            self.assertEqual(groups, [[magnet, b]])
+
+    def test_changed_edition_refused(self):
+        with patch("join_audio.listing", return_value={"title": "Orbit"}):
+            with self.assertRaisesRegex(Problem, "recording changed"):
+                audio.download(self.client, self.book, self.root)
+        self.assertFalse(list(self.root.glob("*.m4b")))
+
+    def test_verified_maps(self):
+        labels = {r["title"]: r for r in join.rules().values()}
+        for title, n in (("Bad Monkey", 31), ("Skinny Dip", 32)):
+            markers = labels[title]["markers"]
+            self.assertEqual(len(markers), 34)
+            self.assertEqual([name for _,_,name in markers if name.startswith("Chapter")],
+                             [f"Chapter {x}" for x in range(1,n+1)])
+        self.assertEqual(len(labels["Skinny Dip"]["damaged"]), 13)

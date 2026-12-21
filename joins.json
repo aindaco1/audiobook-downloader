@@ -1,0 +1,1042 @@
+{
+  "48c06ea9bb3d9b423329003497d9327c7a40de25c776ad68f1b58bb04ea46453": {
+    "title": "Bad Monkey",
+    "author": "Carl Hiaasen",
+    "narrator": "Arte Johnson",
+    "publisher": "Random House Audio",
+    "year": "2013",
+    "language": "eng",
+    "shelf": "179558caecc30fee410d1ff6a5867ddbc169a40f",
+    "markers": [
+      [
+        1,
+        0,
+        "Opening Credits"
+      ],
+      [
+        1,
+        10.55,
+        "Disclaimer"
+      ],
+      [
+        1,
+        34.9,
+        "Chapter 1"
+      ],
+      [
+        2,
+        0,
+        "Chapter 2"
+      ],
+      [
+        3,
+        0,
+        "Chapter 3"
+      ],
+      [
+        4,
+        0,
+        "Chapter 4"
+      ],
+      [
+        5,
+        0,
+        "Chapter 5"
+      ],
+      [
+        6,
+        0,
+        "Chapter 6"
+      ],
+      [
+        7,
+        0,
+        "Chapter 7"
+      ],
+      [
+        8,
+        0,
+        "Chapter 8"
+      ],
+      [
+        9,
+        0,
+        "Chapter 9"
+      ],
+      [
+        10,
+        0,
+        "Chapter 10"
+      ],
+      [
+        11,
+        0,
+        "Chapter 11"
+      ],
+      [
+        12,
+        0,
+        "Chapter 12"
+      ],
+      [
+        13,
+        0,
+        "Chapter 13"
+      ],
+      [
+        14,
+        0,
+        "Chapter 14"
+      ],
+      [
+        15,
+        0,
+        "Chapter 15"
+      ],
+      [
+        16,
+        0,
+        "Chapter 16"
+      ],
+      [
+        17,
+        0,
+        "Chapter 17"
+      ],
+      [
+        18,
+        0,
+        "Chapter 18"
+      ],
+      [
+        19,
+        0,
+        "Chapter 19"
+      ],
+      [
+        20,
+        0,
+        "Chapter 20"
+      ],
+      [
+        21,
+        0,
+        "Chapter 21"
+      ],
+      [
+        22,
+        0,
+        "Chapter 22"
+      ],
+      [
+        23,
+        0,
+        "Chapter 23"
+      ],
+      [
+        24,
+        0,
+        "Chapter 24"
+      ],
+      [
+        25,
+        0,
+        "Chapter 25"
+      ],
+      [
+        26,
+        0,
+        "Chapter 26"
+      ],
+      [
+        27,
+        0,
+        "Chapter 27"
+      ],
+      [
+        28,
+        0,
+        "Chapter 28"
+      ],
+      [
+        29,
+        0,
+        "Chapter 29"
+      ],
+      [
+        30,
+        0,
+        "Chapter 30"
+      ],
+      [
+        31,
+        0,
+        "Chapter 31"
+      ],
+      [
+        31,
+        957.5,
+        "End Credits"
+      ]
+    ]
+  },
+  "e98ec05af25cbe80974c9fdf45638664db673033fd0d6f7e3861413fbd30d814": {
+    "title": "Skinny Dip",
+    "author": "Carl Hiaasen",
+    "narrator": "Stephen Hoye",
+    "publisher": "Random House Audio",
+    "year": "2004",
+    "language": "eng",
+    "damaged": [
+      5,
+      14,
+      20,
+      25,
+      29,
+      35,
+      39,
+      44,
+      48,
+      50,
+      58,
+      66,
+      82
+    ],
+    "shelf": "7ee28afaafd47403d0685e940821bc63ef92b79a",
+    "pcm_sha256": "3e72e473485a18aa1c6707c3cbf4d148e4ba95675fbf019666b9a2b8f3c7798f",
+    "markers": [
+      [
+        1,
+        0,
+        "Opening Credits"
+      ],
+      [
+        1,
+        15.8608,
+        "Chapter 1"
+      ],
+      [
+        2,
+        432.8878,
+        "Chapter 2"
+      ],
+      [
+        4,
+        471.3632,
+        "Chapter 3"
+      ],
+      [
+        6,
+        519.7547,
+        "Chapter 4"
+      ],
+      [
+        9,
+        178.2007,
+        "Chapter 5"
+      ],
+      [
+        12,
+        223.1644,
+        "Chapter 6"
+      ],
+      [
+        15,
+        169.6012,
+        "Chapter 7"
+      ],
+      [
+        17,
+        474.6802,
+        "Chapter 8"
+      ],
+      [
+        20,
+        292.3804,
+        "Chapter 9"
+      ],
+      [
+        22,
+        292.7879,
+        "Chapter 10"
+      ],
+      [
+        25,
+        35.7133,
+        "Chapter 11"
+      ],
+      [
+        27,
+        33.4675,
+        "Chapter 12"
+      ],
+      [
+        29,
+        549.2361,
+        "Chapter 13"
+      ],
+      [
+        32,
+        177.0716,
+        "Chapter 14"
+      ],
+      [
+        34,
+        357.3729,
+        "Chapter 15"
+      ],
+      [
+        38,
+        179.73,
+        "Chapter 16"
+      ],
+      [
+        41,
+        6.4551,
+        "Chapter 17"
+      ],
+      [
+        43,
+        132.9965,
+        "Chapter 18"
+      ],
+      [
+        45,
+        125.9099,
+        "Chapter 19"
+      ],
+      [
+        48,
+        10.7072,
+        "Chapter 20"
+      ],
+      [
+        50,
+        22.8088,
+        "Chapter 21"
+      ],
+      [
+        52,
+        532.0706,
+        "Chapter 22"
+      ],
+      [
+        54,
+        574.3321,
+        "Chapter 23"
+      ],
+      [
+        57,
+        179.654,
+        "Chapter 24"
+      ],
+      [
+        59,
+        561.0434,
+        "Chapter 25"
+      ],
+      [
+        62,
+        37.5905,
+        "Chapter 26"
+      ],
+      [
+        65,
+        544.779,
+        "Chapter 27"
+      ],
+      [
+        68,
+        102.9915,
+        "Chapter 28"
+      ],
+      [
+        70,
+        221.1773,
+        "Chapter 29"
+      ],
+      [
+        73,
+        298.9782,
+        "Chapter 30"
+      ],
+      [
+        75,
+        514.6202,
+        "Chapter 31"
+      ],
+      [
+        78,
+        356.1926,
+        "Chapter 32"
+      ],
+      [
+        82,
+        394.8,
+        "End Credits"
+      ]
+    ]
+  },
+  "2e5a1f4687725348e3677168148b53fae9c775612cf3fbc565c297fca22716d1": {
+    "title": "Cat's Cradle",
+    "author": "Kurt Vonnegut",
+    "narrator": "Dan Lazar",
+    "publisher": "Books on Tape",
+    "year": "1978",
+    "genre": "Audiobook",
+    "language": "eng",
+    "damage_note": "Chapter 34 has two brief decoding errors around 2m52s and 2m56s into the chapter. Brief glitches are possible.",
+    "shelf": "8034ea252e45c031c3f08b14f378690f4e379f95",
+    "damaged": [
+      34
+    ],
+    "pcm_sha256": "ef23b1716fd17d12de712a70fd288d11dc30234dda44f5dc05ea61cdf424f951",
+    "markers": [
+      [
+        1,
+        0,
+        "Opening Credits and Dedication"
+      ],
+      [
+        1,
+        25.85,
+        "Chapter 1 — The Day the World Ended"
+      ],
+      [
+        2,
+        0,
+        "Chapter 2 — Nice, Nice, Very Nice"
+      ],
+      [
+        3,
+        0,
+        "Chapter 3 — Folly"
+      ],
+      [
+        4,
+        0,
+        "Chapter 4 — A Tentative Tangling of Tendrils"
+      ],
+      [
+        5,
+        0,
+        "Chapter 5 — Letter from a Pre-Med"
+      ],
+      [
+        6,
+        0,
+        "Chapter 6 — Bug Fights"
+      ],
+      [
+        7,
+        0,
+        "Chapter 7 — The Illustrious Hoenikkers"
+      ],
+      [
+        8,
+        0,
+        "Chapter 8 — Newt's Thing with Zinka"
+      ],
+      [
+        9,
+        0,
+        "Chapter 9 — Vice-President in Charge of Volcanoes"
+      ],
+      [
+        10,
+        0,
+        "Chapter 10 — Secret Agent X-9"
+      ],
+      [
+        11,
+        0,
+        "Chapter 11 — Protein"
+      ],
+      [
+        12,
+        0,
+        "Chapter 12 — End of the World Delight"
+      ],
+      [
+        13,
+        0,
+        "Chapter 13 — The Jumping-Off Place"
+      ],
+      [
+        14,
+        0,
+        "Chapter 14 — When Automobiles Had Cut-Glass Vases"
+      ],
+      [
+        15,
+        0,
+        "Chapter 15 — Merry Christmas"
+      ],
+      [
+        16,
+        0,
+        "Chapter 16 — Back to Kindergarten"
+      ],
+      [
+        17,
+        0,
+        "Chapter 17 — The Girl Pool"
+      ],
+      [
+        18,
+        0,
+        "Chapter 18 — The Most Valuable Commodity on Earth"
+      ],
+      [
+        19,
+        0,
+        "Chapter 19 — No More Mud"
+      ],
+      [
+        20,
+        0,
+        "Chapter 20 — Ice-Nine"
+      ],
+      [
+        21,
+        0,
+        "Chapter 21 — The Marines March On"
+      ],
+      [
+        22,
+        0,
+        "Chapter 22 — Member of the Yellow Press"
+      ],
+      [
+        23,
+        0,
+        "Chapter 23 — The Last Batch of Brownies"
+      ],
+      [
+        24,
+        0,
+        "Chapter 24 — What a Wampeter Is"
+      ],
+      [
+        25,
+        0,
+        "Chapter 25 — The Main Thing About Dr. Hoenikker"
+      ],
+      [
+        26,
+        0,
+        "Chapter 26 — What God Is"
+      ],
+      [
+        27,
+        0,
+        "Chapter 27 — Men from Mars"
+      ],
+      [
+        28,
+        0,
+        "Chapter 28 — Mayonnaise"
+      ],
+      [
+        29,
+        0,
+        "Chapter 29 — Gone, but Not Forgotten"
+      ],
+      [
+        30,
+        0,
+        "Chapter 30 — Only Sleeping"
+      ],
+      [
+        31,
+        0,
+        "Chapter 31 — Another Breed"
+      ],
+      [
+        32,
+        0,
+        "Chapter 32 — Dynamite Money"
+      ],
+      [
+        33,
+        0,
+        "Chapter 33 — An Ungrateful Man"
+      ],
+      [
+        34,
+        0,
+        "Chapter 34 — Vin-Dit"
+      ],
+      [
+        35,
+        0,
+        "Chapter 35 — Hobby Shop"
+      ],
+      [
+        36,
+        0,
+        "Chapter 36 — Meow"
+      ],
+      [
+        37,
+        0,
+        "Chapter 37 — A Modern Major General"
+      ],
+      [
+        38,
+        0,
+        "Chapter 38 — Barracuda Capital of the World"
+      ],
+      [
+        39,
+        0,
+        "Chapter 39 — Fata Morgana"
+      ],
+      [
+        40,
+        0,
+        "Chapter 40 — House of Hope and Mercy"
+      ],
+      [
+        41,
+        0,
+        "Chapter 41 — A Karass Built for Two"
+      ],
+      [
+        42,
+        0,
+        "Chapter 42 — Bicycles for Afghanistan"
+      ],
+      [
+        43,
+        0,
+        "Chapter 43 — The Demonstrator"
+      ],
+      [
+        44,
+        0,
+        "Chapter 44 — Communist Sympathizers"
+      ],
+      [
+        45,
+        0,
+        "Chapter 45 — Why Americans Are Hated"
+      ],
+      [
+        46,
+        0,
+        "Chapter 46 — The Bokononist Method for Handling Caesar"
+      ],
+      [
+        47,
+        0,
+        "Chapter 47 — Dynamic Tension"
+      ],
+      [
+        48,
+        0,
+        "Chapter 48 — Just Like Saint Augustine"
+      ],
+      [
+        49,
+        0,
+        "Chapter 49 — A Fish Pitched Up by an Angry Sea"
+      ],
+      [
+        50,
+        0,
+        "Chapter 50 — A Nice Midget"
+      ],
+      [
+        51,
+        0,
+        "Chapter 51 — O.K., Mom"
+      ],
+      [
+        52,
+        0,
+        "Chapter 52 — No Pain"
+      ],
+      [
+        53,
+        0,
+        "Chapter 53 — The President of Fabri-Tek"
+      ],
+      [
+        54,
+        0,
+        "Chapter 54 — Communists, Nazis, Royalists, Parachutists, and Draft Dodgers"
+      ],
+      [
+        55,
+        0,
+        "Chapter 55 — Never Index Your Own Book"
+      ],
+      [
+        56,
+        0,
+        "Chapter 56 — A Self-Supporting Squirrel Cage"
+      ],
+      [
+        57,
+        0,
+        "Chapter 57 — The Queasy Dream"
+      ],
+      [
+        58,
+        0,
+        "Chapter 58 — Tyranny with a Difference"
+      ],
+      [
+        59,
+        0,
+        "Chapter 59 — Fasten Your Seat Belts"
+      ],
+      [
+        60,
+        0,
+        "Chapter 60 — An Underprivileged Nation"
+      ],
+      [
+        61,
+        0,
+        "Chapter 61 — What a Corporal Was Worth"
+      ],
+      [
+        62,
+        0,
+        "Chapter 62 — Why Hazel Wasn't Scared"
+      ],
+      [
+        63,
+        0,
+        "Chapter 63 — Reverent and Free"
+      ],
+      [
+        64,
+        0,
+        "Chapter 64 — Peace and Plenty"
+      ],
+      [
+        65,
+        0,
+        "Chapter 65 — A Good Time to Come to San Lorenzo"
+      ],
+      [
+        66,
+        0,
+        "Chapter 66 — The Strongest Thing There Is"
+      ],
+      [
+        67,
+        0,
+        "Chapter 67 — Hy-U-O-Ook-Kuh!"
+      ],
+      [
+        68,
+        0,
+        "Chapter 68 — Hoon-Yera Mora-Toorz"
+      ],
+      [
+        69,
+        0,
+        "Chapter 69 — A Big Mosaic"
+      ],
+      [
+        70,
+        0,
+        "Chapter 70 — Tutored by Bokonon"
+      ],
+      [
+        71,
+        0,
+        "Chapter 71 — The Happiness of Being an American"
+      ],
+      [
+        72,
+        0,
+        "Chapter 72 — The Pissant Hilton"
+      ],
+      [
+        73,
+        0,
+        "Chapter 73 — Black Death"
+      ],
+      [
+        74,
+        0,
+        "Chapter 74 — Cat's Cradle"
+      ],
+      [
+        75,
+        0,
+        "Chapter 75 — Give My Regards to Albert Schweitzer"
+      ],
+      [
+        76,
+        0,
+        "Chapter 76 — Julian Castle Agrees with Newt That Everything Is Meaningless"
+      ],
+      [
+        77,
+        0,
+        "Chapter 77 — Aspirin and Boko-Maru"
+      ],
+      [
+        78,
+        0,
+        "Chapter 78 — Ring of Steel"
+      ],
+      [
+        79,
+        0,
+        "Chapter 79 — Why McCabe's Soul Grew Coarse"
+      ],
+      [
+        80,
+        0,
+        "Chapter 80 — The Waterfall Strainers"
+      ],
+      [
+        81,
+        0,
+        "Chapter 81 — A White Bride for the Son of a Pullman Porter"
+      ],
+      [
+        82,
+        0,
+        "Chapter 82 — Zah-Mah-Ki-Bo"
+      ],
+      [
+        83,
+        0,
+        "Chapter 83 — Dr. Schlichter von Koenigswald Approaches the Break-Even Point"
+      ],
+      [
+        84,
+        0,
+        "Chapter 84 — Blackout"
+      ],
+      [
+        85,
+        0,
+        "Chapter 85 — A Pack of Foma"
+      ],
+      [
+        86,
+        0,
+        "Chapter 86 — Two Little Jugs"
+      ],
+      [
+        87,
+        0,
+        "Chapter 87 — The Cut of My Jib"
+      ],
+      [
+        88,
+        0,
+        "Chapter 88 — Why Frank Couldn't Be President"
+      ],
+      [
+        89,
+        0,
+        "Chapter 89 — Duffle"
+      ],
+      [
+        90,
+        0,
+        "Chapter 90 — Only One Catch"
+      ],
+      [
+        91,
+        0,
+        "Chapter 91 — Mona"
+      ],
+      [
+        92,
+        0,
+        "Chapter 92 — On the Poet's Celebration of His First Boko-Maru"
+      ],
+      [
+        93,
+        0,
+        "Chapter 93 — How I Almost Lost My Mona"
+      ],
+      [
+        94,
+        0,
+        "Chapter 94 — The Highest Mountain"
+      ],
+      [
+        95,
+        0,
+        "Chapter 95 — I See the Hook"
+      ],
+      [
+        96,
+        0,
+        "Chapter 96 — Bell, Book, and Chicken in a Hatbox"
+      ],
+      [
+        97,
+        0,
+        "Chapter 97 — The Stinking Christian"
+      ],
+      [
+        98,
+        0,
+        "Chapter 98 — Last Rites"
+      ],
+      [
+        99,
+        0,
+        "Chapter 99 — Dyot Meet Mat"
+      ],
+      [
+        100,
+        0,
+        "Chapter 100 — Down the Oubliette Goes Frank"
+      ],
+      [
+        101,
+        0,
+        "Chapter 101 — Like My Predecessors, I Outlaw Bokonon"
+      ],
+      [
+        102,
+        0,
+        "Chapter 102 — Enemies of Freedom"
+      ],
+      [
+        103,
+        0,
+        "Chapter 103 — A Medical Opinion on the Effects of a Writers' Strike"
+      ],
+      [
+        104,
+        0,
+        "Chapter 104 — Sulfathiazole"
+      ],
+      [
+        105,
+        0,
+        "Chapter 105 — Pain-Killer"
+      ],
+      [
+        106,
+        0,
+        "Chapter 106 — What Bokononists Say When They Commit Suicide"
+      ],
+      [
+        107,
+        0,
+        "Chapter 107 — Feast Your Eyes"
+      ],
+      [
+        108,
+        0,
+        "Chapter 108 — Frank Tells Us What to Do"
+      ],
+      [
+        109,
+        0,
+        "Chapter 109 — Frank Defends Himself"
+      ],
+      [
+        110,
+        0,
+        "Chapter 110 — The Fourteenth Book"
+      ],
+      [
+        111,
+        0,
+        "Chapter 111 — Time Out"
+      ],
+      [
+        112,
+        0,
+        "Chapter 112 — Newt's Mother's Reticule"
+      ],
+      [
+        113,
+        0,
+        "Chapter 113 — History"
+      ],
+      [
+        114,
+        0,
+        "Chapter 114 — When I Felt the Bullet Enter My Heart"
+      ],
+      [
+        115,
+        0,
+        "Chapter 115 — As It Happened"
+      ],
+      [
+        116,
+        0,
+        "Chapter 116 — The Grand Ah-Whoom"
+      ],
+      [
+        117,
+        0,
+        "Chapter 117 — Sanctuary"
+      ],
+      [
+        118,
+        0,
+        "Chapter 118 — The Iron Maiden and the Oubliette"
+      ],
+      [
+        119,
+        0,
+        "Chapter 119 — Mona Thanks Me"
+      ],
+      [
+        120,
+        0,
+        "Chapter 120 — To Whom It May Concern"
+      ],
+      [
+        121,
+        0,
+        "Chapter 121 — I Am Slow to Answer"
+      ],
+      [
+        122,
+        0,
+        "Chapter 122 — The Swiss Family Robinson"
+      ],
+      [
+        123,
+        0,
+        "Chapter 123 — Of Mice and Men"
+      ],
+      [
+        124,
+        0,
+        "Chapter 124 — Frank's Ant Farm"
+      ],
+      [
+        125,
+        0,
+        "Chapter 125 — The Tasmanians"
+      ],
+      [
+        126,
+        0,
+        "Chapter 126 — Soft Pipes, Play On"
+      ],
+      [
+        127,
+        0,
+        "Chapter 127 — The End"
+      ],
+      [
+        127,
+        67.85,
+        "Closing Credits"
+      ]
+    ]
+  }
+}

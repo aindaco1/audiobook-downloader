@@ -1,0 +1,9 @@
+#!/bin/sh
+dir="$(cd "$(dirname "$0")" && pwd)"
+export PATH="$dir/.venv/bin:$PATH:/opt/homebrew/opt/python@3.14/libexec/bin:/opt/homebrew/bin:/usr/local/bin"
+python=python3
+if [ ! -x "$dir/.venv/bin/python3" ] && ! python3 -c 'import mutagen' 2>/dev/null &&
+    command -v python3.11 >/dev/null && python3.11 -c 'import mutagen, requests, bs4' 2>/dev/null; then
+    python=python3.11
+fi
+exec "$python" -B "$dir/cli.py" "$@"

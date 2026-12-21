@@ -1,0 +1,14 @@
+.cache/
+.venv/
+__pycache__/
+.DS_Store
+*.pyc
+.build/
+dist/
+*.key
+*.p8
+*.m4b
+*.torrent
+*.part
+*.partial/
+saved.json
