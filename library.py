@@ -4,7 +4,7 @@ import re
 import preferences
 
 from net import Problem
-from select_books import CATALOG, clean_title, norm
+from select_books import CATALOG, edition_title, norm
 
 DESKTOP = Path.home() / "Desktop"
 AUTHORS = {norm(name): name for name in CATALOG["authors"]}
@@ -28,19 +28,7 @@ def author_name(value):
 
 
 def title_name(book):
-    title = re.sub(r"\.m4b$", "", book.title, flags=re.I)
-    title = clean_title(title, book.author)
-    # Keep subtitles and genuine parentheticals. Remove only known release labels.
-    while True:
-        match = re.search(r"\s*[\[(]([^()\[\]]+)[\])]\s*$", title)
-        if not match or not match.start():
-            break
-        text = match[1].strip()
-        if not ((book.narrator and norm(text) == norm(book.narrator)) or
-                re.fullmatch(r"(?:.*\s)?#\s*\d+(?:\.\d+)?|booktrack edition|(?:un)?abridged|"
-                             r"(?:19|20)\d\d|\d+\s*k(?:bps)?|m4b|soulseek|golden", text, re.I)):
-            break
-        title = title[:match.start()].strip()
+    title = edition_title(book)
     return component(title, "Untitled")
 
 

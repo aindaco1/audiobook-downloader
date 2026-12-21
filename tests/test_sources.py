@@ -79,6 +79,23 @@ class Providers(unittest.TestCase):
         self.assertEqual(audio.destination(book), root / "Kurt Vonnegut" / (book.title + ".m4b"))
         self.assertEqual(audio.destination(book, self.root), self.root / (book.title + ".m4b"))
 
+    def test_narration_credits_are_not_part_of_the_title(self):
+        from select_books import work_key
+        title, author = "The Sirens of Titan", "Kurt Vonnegut"
+        expected = Book(title, author)
+        for suffix in (" (read by Jay Snyder)", " [NARRATED BY: Jay Snyder] [128 kbps]",
+                       " - Performed by Jay Snyder", " (narrator: Jay Snyder).m4b",
+                       " (leído por Jay Snyder)", " [Narrada por Ana López]", " read by Jay Snyder"):
+            book = Book(title + suffix, author)
+            with self.subTest(suffix=suffix):
+                self.assertEqual(audio.destination(book), audio.destination(expected))
+                self.assertEqual(work_key(book), work_key(expected))
+                self.assertEqual(audio.destination(book, self.root).name, title + ".m4b")
+        book = Book("A Novel – A Subtitle (A Memoir) – Read by Two Voices", author)
+        self.assertEqual(audio.destination(book).name, "A Novel – A Subtitle (A Memoir).m4b")
+        self.assertEqual(audio.destination(Book("The Reader (A Memoir)", author)).name,
+                         "The Reader (A Memoir).m4b")
+
     def test_unsafe_names_cannot_escape_or_follow_author_links(self):
         root = self.root / "Audiobooks"
         self.assertTrue(audio.destination(Book("../Title", "../Author")).resolve().is_relative_to(root.resolve()))

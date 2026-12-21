@@ -181,12 +181,36 @@ def titles_for(query, author=""):
     return [query] if query else []
 
 
+NARRATION = re.compile(
+    r"(?:(?:read|narrated|performed|voiced)\s+by|(?:le[ií]d[oa]|narrad[oa]|interpretad[oa])\s+por"
+    r"|(?:narrators?|readers?|narrador(?:a|es)?)\s*:)\s*:?\s+\S.*", re.I)
+LABEL = re.compile(r"(?:.*\s)?#\s*\d+(?:\.\d+)?|booktrack edition|(?:un)?abridged|"
+                   r"(?:19|20)\d\d|\d+\s*k(?:bps)?|m4b|soulseek|golden", re.I)
+
+
+def edition_title(book):
+    """Keep genuine subtitles and parentheticals. Strip only recognized trailing credits or labels."""
+    title = re.sub(r"\.m4b$", "", book.title, flags=re.I).strip()
+    while title:
+        title = clean_title(title, book.author)
+        match = re.search(r"\s*[\[(]([^()\[\]]+)[\])]\s*$", title)
+        if match:
+            text = match[1].strip()
+            if not (NARRATION.fullmatch(text) or LABEL.fullmatch(text)
+                    or (book.narrator and norm(text) == norm(book.narrator))):
+                break
+        else:
+            # A plain trailing credit may follow a subtitle containing its own dash.
+            match = re.search(r"(?:\s+[-–—|]|,)?\s+(" + NARRATION.pattern + r")$", title, re.I)
+        if not match or not match.start():
+            break
+        title = title[:match.start()].rstrip(" -–—|")
+    return title or book.title
+
+
 def work_title(book):
-    title = re.sub(r"^0\d+\s+", "", book.title)
+    title = re.sub(r"^0\d+\s+", "", edition_title(book))
     title = re.sub(r":\s*a novel$", "", title, flags=re.I)
-    if book.narrator:
-        title = re.sub(r"\s*\(([^()]+)\)$", lambda m: "" if norm(m[1]) == norm(book.narrator)
-                       else m[0], title)
     return norm(titles_for(title, book.author.split(",")[0])[0]) if title else norm(book.title)
 
 
