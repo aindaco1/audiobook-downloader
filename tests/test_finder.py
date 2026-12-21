@@ -1,6 +1,8 @@
+import hashlib
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -300,6 +302,56 @@ class Transfer(unittest.TestCase):
         self.assertEqual(file.read_bytes(), self.media)
         self.assertEqual(peer.state(ID, self.dest), "P2P")
         self.assertEqual(len(report["chapters"]), 2)
+
+    cover = b"cover"
+    piece_length = 16384
+
+    def resume_torrent(self, media, progress):
+        """Recheck local pieces with libtorrent, without trackers or peer connections."""
+        import peer
+        lt = peer.library()
+        payload = self.cover + self.media
+        length = self.piece_length
+        pieces = b"".join(hashlib.sha1(payload[i:i+length]).digest() for i in range(0, len(payload), length))
+        files = [{b"length": len(self.cover), b"path": [b"cover.jpg"]},
+                 {b"length": len(self.media), b"path": [b"book.m4b"]}]
+        torrent = lt.bencode({b"info": {b"name": b"fixture", b"piece length": length,
+                                        b"pieces": pieces, b"files": files}})
+        ref = str(lt.torrent_info(torrent).info_hashes().v1)
+        (self.dest / "release.torrent").write_bytes(torrent)
+        data = self.dest / "data"
+        (data / "fixture").mkdir(parents=True)
+        (data / "fixture/cover.jpg").write_bytes(self.cover)
+        (data / "fixture/book.m4b").write_bytes(media)
+        session = lt.session(dict(enable_dht=False, enable_lsd=False, enable_upnp=False, enable_natpmp=False,
+                                  listen_interfaces="", enable_outgoing_tcp=False, enable_outgoing_utp=False,
+                                  alert_mask=int(lt.alert.category_t.storage_notification)))
+        deadline = time.monotonic() + 5
+
+        def observe(item):
+            self.assertLess(time.monotonic(), deadline, "Local recheck failed to settle")
+            progress(item)
+
+        with patch("peer.TRACKERS", []), patch("peer.session", return_value=session):
+            return peer.fetch(ref, data, observe)
+
+    def test_peer_completes_audio_sharing_a_piece_with_cover(self):
+        path = self.resume_torrent(self.media, lambda item: None)
+        self.assertEqual(path.read_bytes(), self.media)
+
+    def test_peer_excludes_cover_and_corrupt_piece_from_audio_progress(self):
+        # The full-length file exists, but its last piece cannot be verified.
+        corrupt = self.media[:-1] + bytes([self.media[-1] ^ 1])
+
+        def stop_after_recheck(item):
+            if item.done:
+                self.assertEqual((item.done + len(self.cover)) % self.piece_length, 0)
+                self.assertLess(item.done, item.total)
+                self.assertEqual(item.total, len(self.media))
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.resume_torrent(corrupt, stop_after_recheck)
 
     def test_peer_refuses_unrelated_folder_and_multipart(self):
         import peer

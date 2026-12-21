@@ -45,7 +45,9 @@ A failed transfer, interrupted verification, skipped repair or inspection of an 
 
 **Pause** releases a slot. **Resume** queues that job again. **Remove** stops a job and drops its private HTTP checkpoints. **Clear Completed** clears history. Saved books and originals stay on disk. Interrupted active jobs reopen paused. Terminal transfers and the older batch runner operate separately.
 
-A peer check precedes BitTorrent transfers. With fallback enabled, a stall triggers a search for the same work. After 15 seconds without peer progress, a waiting book can yield its slot to a new one. A direct transfer resumes only if the server confirms the same version and byte range. A paused join may repeat decoding, encoding and verification.
+A peer check precedes BitTorrent transfers. Progress counts verified bytes of the selected M4B, excluding artwork and extras even when they share a torrent piece. Once all its pieces are verified, the app can finish checking the book without connected peers.
+
+With fallback enabled, a stall triggers a search for the same work. After 15 seconds without peer progress, a waiting book can yield its slot to a new one. A direct transfer resumes only if the server confirms the same version and byte range. A paused join may repeat decoding, encoding and verification.
 
 Keep the Mac app open to retry stalled Soulseek jobs after a network change. The app waits for the route to settle, then uses the existing job and partial file. **Settings → Search and transfers** controls this separately from alternate sources. Paused jobs, sign-in rejections and storage failures require your attention.
 

@@ -177,7 +177,7 @@ def probe(ref, progress, seconds=12):
                     info = handle.torrent_file()
                     if str(info.info_hashes().v1) != ref.lower():
                         raise Problem("Release ID mismatch.")
-                    select(info.files())
+                    select(info.layout())
                     return Availability(max(contacts, 1), seeds, others, True)
                 if elapsed >= seconds:
                     return Availability(contacts, seeds, others, False)
@@ -201,7 +201,7 @@ def fetch(ref, folder, progress):
             raise Problem("Saved release ID mismatch.")
     handle = engine.add_torrent(config)
     file = None
-    last, updated = 0, time.monotonic()
+    last_wanted, updated = 0, time.monotonic()
     try:
         while True:
             state = handle.status()
@@ -213,7 +213,7 @@ def fetch(ref, folder, progress):
                 info = handle.torrent_file()
                 if str(info.info_hashes().v1) != ref.lower():
                     raise Problem("Release ID mismatch.")
-                files = info.files()
+                files = info.layout()
                 index, name = select(files)
                 if not metadata.exists():
                     temp = metadata.with_suffix(".tmp")
@@ -226,7 +226,10 @@ def fetch(ref, folder, progress):
                 handle.prioritize_files([4 if n == index else 0 for n in range(files.num_files())])
                 handle.resume()
                 updated = time.monotonic()
-            elif file and state.is_finished and state.total_wanted_done == state.total_wanted == size:
+                continue
+            # A boundary piece can also contain bytes from an unselected file.
+            verified = handle.file_progress(lt.torrent_handle.piece_granularity)[index] if file else 0
+            if file and state.is_finished and verified == size:
                 handle.pause()
                 handle.flush_cache()
                 for _ in range(200):
@@ -236,11 +239,12 @@ def fetch(ref, folder, progress):
                         break
                     time.sleep(.1)
                 raise Problem("Could not verify the completed file on disk.")
-            if state.total_wanted_done > last:
-                last, updated = state.total_wanted_done, time.monotonic()
+            # Incoming blocks keep a slow peer active even before a piece verifies.
+            if state.total_wanted_done > last_wanted:
+                last_wanted, updated = state.total_wanted_done, time.monotonic()
             if time.monotonic() - updated > (180 if file else 60):
                 raise Stalled("No progress. Choose this release again later to resume.")
-            progress(Transfer(last, size if file else 0, state.download_payload_rate,
+            progress(Transfer(verified, size if file else 0, state.download_payload_rate,
                               state.num_peers, int(time.monotonic() - updated)))
             engine.pop_alerts()
             time.sleep(.5)

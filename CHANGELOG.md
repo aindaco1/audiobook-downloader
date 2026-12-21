@@ -2,6 +2,10 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.8.3 · 2026-12-21
+
+- Fixed BitTorrent downloads that could stall at 100% when the audiobook shared a piece with another file. Progress now counts only verified bytes of the selected M4B.
+
 ## 1.8.2 · 2026-12-21
 
 - Network checks Audible with a fixed public catalog query and verifies the returned metadata. A denied request for `robots.txt` no longer produces a false alarm.
