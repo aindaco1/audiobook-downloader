@@ -30,7 +30,7 @@ def progress(item):
     now = time.monotonic()
     fraction = getattr(item, "fraction", None)
     if fraction is None or fraction == 1 or now - getattr(progress, "last", 0) > .25:
-        send(progress=str(item), fraction=fraction)
+        send(progress=str(item), fraction=fraction, peerIdle=getattr(item, "idle", None))
         progress.last = now
 
 
@@ -182,6 +182,11 @@ def run(request):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--soulseek-pool"]:
+        import asyncio
+        from soulseek_pool import serve
+        asyncio.run(serve())
+        sys.exit(0)
     try:
         send(**run(json.loads(sys.stdin.readline())))
     except (Problem, OSError, RuntimeError) as exc:

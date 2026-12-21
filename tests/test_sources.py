@@ -79,6 +79,26 @@ class Providers(unittest.TestCase):
         self.assertEqual(audio.destination(book), root / "Kurt Vonnegut" / (book.title + ".m4b"))
         self.assertEqual(audio.destination(book, self.root), self.root / (book.title + ".m4b"))
 
+    def test_series_positions_are_not_part_of_the_title(self):
+        from select_books import edition_title, work_key
+        from fallback import titles
+        author, title = "Frank Herbert", "Heretics of Dune"
+        plain = Book(title, author)
+        for prefix in ("05 ", "05 - ", "05. ", "[05] ", "Frank Herbert - 05 "):
+            book = Book(prefix + title + " (read by Someone)", author)
+            with self.subTest(prefix=prefix):
+                self.assertEqual(audio.destination(book), audio.destination(plain))
+                self.assertEqual(work_key(book), work_key(plain))
+                self.assertEqual(titles(book), [title])
+        parsed = soulseek.parse(public_peer(), file(r"Books\05 Heretics of Dune.m4b"), "", title)
+        self.assertEqual(parsed.title, title)
+        self.assertEqual(parsed.path, r"Books\05 Heretics of Dune.m4b")
+        self.assertEqual(audio.destination(parsed, metadata={"author":author}), audio.destination(plain))
+        for name in ("1984", "2001: A Space Odyssey", "12 Angry Men", "007 James Bond",
+                     "20,000 Leagues Under the Sea", "05", "05:30", "2001 A Space Odyssey"):
+            self.assertEqual(edition_title(Book(name)), name)
+            self.assertEqual(soulseek.parse(public_peer(), file(name+".m4b"), "", name).title, name)
+
     def test_narration_credits_are_not_part_of_the_title(self):
         from select_books import work_key
         title, author = "The Sirens of Titan", "Kurt Vonnegut"
@@ -179,7 +199,7 @@ class Providers(unittest.TestCase):
 
     def test_peer_size_change_prevents_publication(self):
         fake = Obj(transfers=Obj(download=AsyncMock(return_value=Obj(
-            bytes_transferred=0, filesize=90000, state=Obj(VALUE=Obj(name="COMPLETE"), queue=AsyncMock())))))
+            bytes_transferred=0, filesize=90000, is_finalized=lambda: True, state=Obj(VALUE=Obj(name="COMPLETE"), queue=AsyncMock())))))
         book = soulseek.parse(public_peer(), file(), "", "Skinny Dip")
         with self.assertRaisesRegex(Problem,"size"):
             asyncio.run(soulseek.receive(fake, book, self.root/"stage.m4b", Mock()))
@@ -227,9 +247,85 @@ class Providers(unittest.TestCase):
                 stream.write(b"abc" if not item.bytes_transferred else b"def")
             item.bytes_transferred += 3
             item.state.VALUE.name = "COMPLETE" if item.bytes_transferred == 6 else "FAILED"
+        item.is_finalized = lambda: item.state.VALUE.name in ("FAILED", "COMPLETE")
         item.state.queue = AsyncMock(side_effect=queue)
         client = Obj(transfers=Obj(download=AsyncMock(return_value=item)))
         with patch("soulseek.asyncio.sleep", new=AsyncMock()):
             asyncio.run(soulseek.receive(client, book, path, Mock()))
         self.assertEqual(item.state.queue.await_count, 2)
         self.assertEqual(path.read_bytes(), b"abcdef")
+
+    def test_concurrent_downloads_share_login_and_pause_independently(self):
+        import soulseek_pool
+        self.enterContext(patch("preferences.settings", return_value={
+            "sharing": False, "download": str(audio.library.preferences.DEFAULT)}))
+        from progress import PeerWait, Transfer
+        soulseek.ENABLED.touch()
+        first = Book("One", soul="peer", path="one.m4b", size=6)
+        second = Book("Two", soul="peer", path="two.m4b", size=6)
+        for book in [first, second]:
+            soulseek.partial_path(book, self.root).touch()
+        both = []
+        paused = asyncio.Event()
+        release = asyncio.Event()
+        client = Obj(start=AsyncMock(), stop=AsyncMock(), login=AsyncMock())
+
+        async def receive(instance, book, partial, progress):
+            self.assertIs(instance, client)
+            self.assertEqual(partial, soulseek.partial_path(book, self.root))
+            both.append(book.path)
+            if book.path == first.path:
+                try:
+                    progress(PeerWait(18))
+                    await asyncio.Event().wait()
+                finally:
+                    paused.set()
+            else:
+                progress(Transfer(3, 6, 3, 1, 0))
+                await release.wait()
+                partial.write_bytes(b"second")
+
+        async def check():
+            server = asyncio.create_task(soulseek_pool.serve(idle_seconds=.4))
+            await asyncio.sleep(.05)
+            seen = [[], []]
+            a = asyncio.create_task(soulseek_pool.request(first, seen[0].append))
+            b = asyncio.create_task(soulseek_pool.request(second, seen[1].append))
+            for _ in range(100):
+                if len(both) == 2 and all(len(events) >= 2 for events in seen):
+                    break
+                await asyncio.sleep(.01)
+            self.assertEqual(set(both), {"one.m4b", "two.m4b"})
+            self.assertEqual(seen[0][-1].idle, 18)
+            self.assertEqual(seen[1][-1].fraction, .5)
+            with self.assertRaisesRegex(Problem, "already downloading"):
+                await soulseek_pool.request(second, Mock())
+            self.assertEqual(await soulseek.collect("Writer", "Book"), [])
+            a.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await a
+            await asyncio.wait_for(paused.wait(), 1)
+            self.assertFalse(b.done())
+            client.stop.assert_not_called()
+            release.set()
+            await asyncio.wait_for(b, 1)
+            await asyncio.wait_for(server, 2)
+            client.login.assert_awaited_once()
+            client.stop.assert_awaited_once()
+            self.assertFalse(soulseek_pool.socket_path().exists())
+        with patch("soulseek.make_client", return_value=client), patch("soulseek.credentials"), \
+             patch("soulseek.search", new_callable=AsyncMock, return_value=[]), \
+             patch("soulseek.receive", receive), patch("soulseek_pool.subprocess.Popen") as spawn:
+            asyncio.run(check())
+            spawn.assert_not_called()
+
+    def test_shared_writer_is_paused_on_disconnect(self):
+        item = Obj(bytes_transferred=0, filesize=6, state=Obj(VALUE=Obj(name="QUEUED"),
+                   queue=AsyncMock(), pause=AsyncMock()), is_finalized=lambda: False)
+        client = Obj(transfers=Obj(download=AsyncMock(return_value=item)))
+        def stop(_):
+            raise asyncio.CancelledError
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(soulseek.receive(client, Book("One", soul="user", path="one.m4b", size=6),
+                                         self.root / "file", stop))
+        item.state.pause.assert_awaited_once()

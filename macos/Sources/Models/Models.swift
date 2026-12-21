@@ -3,6 +3,12 @@ import Foundation
 struct Options: Codable, Equatable {
     var download, share: String
     var sharing, auto, artwork, names, repair, expanded, hide: Bool
+    var concurrentDownloads: Int?
+    static let limits = 1...8
+    var limit: Int {
+        get { min(Self.limits.upperBound, max(Self.limits.lowerBound, concurrentDownloads ?? 3)) }
+        set { concurrentDownloads = newValue }
+    }
 }
 
 struct Edition: Codable, Identifiable {
@@ -52,11 +58,12 @@ struct Event: Decodable {
     var network: [Endpoint]?
     var progress, message, detail, link, path, error, prompt: String?
     var fraction: Double?
+    var peerIdle: Int?
 }
 
 struct Download: Codable, Identifiable {
     enum Stage: String, Codable {
-        case queued, running, pausing, paused, removing, waiting, failed, completed
+        case queued, running, yielding, pausing, paused, removing, waiting, failed, completed
     }
     var id = UUID()
     let edition: Edition

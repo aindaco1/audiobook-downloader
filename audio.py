@@ -128,7 +128,10 @@ def direct(client, book, directory, progress):
         temporary = Path(temp) / "audio.part"
         if book.soul:
             import soulseek
-            soulseek.download(book, temporary, progress, directory)
+            if getattr(client, "workspace", None) and directory == library.staging():
+                soulseek.download(book, temporary, progress, directory, shared=True)
+            else:
+                soulseek.download(book, temporary, progress, directory)
         else:
             receive(client, book, temporary, progress)
         yield temporary

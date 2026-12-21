@@ -11,7 +11,7 @@ from select_books import Book, author_matches, language, norm, rank, titles_for
 
 def titles(book):
     name = library.title_name(book)
-    name = re.sub(r"^(?:0\d+\s+|Culture,? (?:Book )?#?4\s*[-–—]\s*)"
+    name = re.sub(r"^Culture,? (?:Book )?#?4\s*[-–—]\s*"
                   r"|\s*[-–—]\s*(?:A Novel|Culture Series,? Book 4)$", "", name, flags=re.I)
     return titles_for(name, library.author_name(book.author))
 

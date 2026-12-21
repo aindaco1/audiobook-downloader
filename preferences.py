@@ -31,4 +31,6 @@ def settings():
             defaults[key] = False
     if data.get("share") != defaults["share"] and path.exists():
         defaults["sharing"] = False
+    limit = data.get("concurrentDownloads")
+    defaults["concurrentDownloads"] = min(8, max(1, limit)) if type(limit) is int else 3
     return defaults

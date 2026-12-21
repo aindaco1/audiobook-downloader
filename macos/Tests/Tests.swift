@@ -19,6 +19,7 @@ final class Tests: XCTestCase {
         let data = Data(#"{"download":"/a","share":"/b","sharing":false,"repair":true,"auto":true,"expanded":false,"names":true,"artwork":true,"hide":true}"#.utf8)
         let options = try JSONDecoder().decode(Options.self, from: data)
         XCTAssertNotEqual(options.download, options.share)
+        XCTAssertEqual(options.limit, 3)
         XCTAssertEqual(try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(options)), options)
     }
 }
@@ -47,7 +48,7 @@ final class Tests: XCTestCase {
         replies[1](Event(books: [], ticket: "new"))
         XCTAssertTrue(store.busy)
         XCTAssertFalse(store.foregroundBusy)
-        XCTAssertEqual(store.activities[.transfer]?.fraction, 0.12)
+        XCTAssertEqual(store.activities[.transfer(store.downloads[0].id)]?.fraction, 0.12)
         replies[0](Event(prompt: "Try anyway?"))
         let confirmation = try XCTUnwrap(store.confirm)
         store.accept(confirmation)
@@ -58,7 +59,7 @@ final class Tests: XCTestCase {
     }
 
     func testStoppingEitherOperationLeavesOtherRunning() async throws {
-        for stopped in Store.Operation.allCases {
+        for index in 0...1 {
             var children: [Process] = []
             defer { for child in children where child.isRunning { child.terminate() } }
             let store = Store { _, reply in
@@ -76,8 +77,7 @@ final class Tests: XCTestCase {
             store.query = "Second"
             store.search()
             XCTAssertEqual(children.count, 2)
-            store.stop(stopped)
-            let index = stopped == .transfer ? 0 : 1
+            store.stop(index == 0 ? .transfer(store.downloads[0].id) : .foreground)
             for _ in 0..<50 where children[index].isRunning { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertFalse(children[index].isRunning)
             XCTAssertTrue(children[1 - index].isRunning)
@@ -104,12 +104,17 @@ final class Tests: XCTestCase {
         Edition(id: 0, title: name, author: "Writer", narrator: "", source: "Shelf",
                 route: "Direct", detail: "", collection: false)
     }
+    func settings(_ limit: Int) -> Options {
+        Options(download: "/books", share: "/share", sharing: false, auto: true, artwork: true,
+                names: true, repair: true, expanded: false, hide: true, concurrentDownloads: limit)
+    }
     func testPauseResumeAndRemoveWithOtherBookQueued() async throws {
         let store = makeStore()
+        store.options = settings(1)
         store.results = Event(ticket: "first")
         store.choose(book("A"))
         XCTAssertEqual(store.tab, .downloads)
-        let first = try XCTUnwrap(store.current)
+        let first = try XCTUnwrap(store.running.first)
         store.tab = .search
         store.results = Event(ticket: "second")
         store.choose(book("B"))
@@ -124,18 +129,18 @@ final class Tests: XCTestCase {
         replies[0](Event(error: "Stopped"))
         XCTAssertEqual(store.downloads[0].stage, .paused)
         XCTAssertEqual(store.downloads[0].fraction, 0.43)
-        XCTAssertEqual(store.current, second)
+        XCTAssertEqual(store.running.first, second)
         XCTAssertEqual(requests[1]["ticket"] as? String, "second")
         store.resume(first)
         store.remove(second)
         XCTAssertEqual(store.downloads[1].stage, .removing)
         replies[1](Event(error: "Stopped"))
         XCTAssertEqual(store.downloads.count, 1)
-        XCTAssertEqual(store.current, first)
+        XCTAssertEqual(store.running.first, first)
         XCTAssertEqual(requests[2]["ticket"] as? String, "first")
         XCTAssertEqual(requests[2]["job"] as? String, first.uuidString)
         replies[2](Event(error: "Failed"))
-        XCTAssertNil(store.current)
+        XCTAssertNil(store.running.first)
         XCTAssertEqual(store.downloads[0].stage, .failed)
         store.resume(first)
         XCTAssertEqual(requests.count, 4)
@@ -149,11 +154,12 @@ final class Tests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = makeStore(dir)
+        store.options = settings(1)
         store.results = Event(ticket: "old")
         store.choose(book("A"))
         store.choose(book("B"))
         store.choose(book("C"))
-        let current = try XCTUnwrap(store.current)
+        let current = try XCTUnwrap(store.running.first)
         let checkpoint = dir.appendingPathComponent("Transfers/" + current.uuidString)
         try FileManager.default.createDirectory(at: checkpoint, withIntermediateDirectories: true)
         let audio = dir.appendingPathComponent("A.m4b")
@@ -191,5 +197,88 @@ final class Tests: XCTestCase {
         XCTAssertEqual(makeStore(dir).batchActions, ["a":"pause", "b":"remove"])
         store.controlBatch("a", "resume")
         XCTAssertEqual(makeStore(dir).batchActions["a"], "resume")
+    }
+
+    func testParallelTransfersAndLiveLimitChanges() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = makeStore(dir)
+        XCTAssertEqual(store.limit, 3)
+        for name in ["One", "Two", "Three", "Four", "Five", "Six"] {
+            store.results = Event(ticket: name)
+            store.choose(book(name))
+        }
+        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(Set(store.running).count, 3)
+        replies[0](Event(progress: "First", fraction: 0.4))
+        replies[1](Event(progress: "Second", fraction: 0.7))
+        store.save(settings(4))
+        XCTAssertEqual(store.running.count, 4)
+        XCTAssertEqual(requests[3]["ticket"] as? String, "Four")
+        store.save(settings(2))
+        let saved = try JSONDecoder().decode(Options.self, from: Data(contentsOf: dir.appendingPathComponent("settings.json")))
+        XCTAssertEqual(saved.limit, 2)
+        XCTAssertEqual(store.running.count, 4)
+        store.pause(store.downloads[1].id)
+        replies[1](Event(error: "Stopped"))
+        XCTAssertEqual(store.downloads[1].fraction, 0.7)
+        XCTAssertEqual(store.downloads[0].fraction, 0.4)
+        replies[3](Event(path: "/Four.m4b"))
+        XCTAssertEqual(store.running.count, 2)
+        XCTAssertEqual(requests.count, 4)
+        store.remove(store.downloads[2].id)
+        replies[2](Event(error: "Stopped"))
+        XCTAssertEqual(requests[4]["ticket"] as? String, "Five")
+        XCTAssertEqual(store.running.count, 2)
+        replies[0](Event(path: "/One.m4b"))
+        XCTAssertEqual(requests[5]["ticket"] as? String, "Six")
+        XCTAssertEqual(store.downloads.filter { $0.stage == .completed }.map(\.edition.title), ["One", "Four"])
+        store.clearCompleted()
+        XCTAssertEqual(store.downloads.map(\.edition.title), ["Two", "Five", "Six"])
+        XCTAssertEqual(store.running.count, 2)
+        XCTAssertEqual(settings(-10).limit, 1)
+        XCTAssertEqual(settings(50).limit, 8)
+    }
+
+    func testPeerWaitGivesFreshWorkATurnEvenAtLimitOne() async throws {
+        let store = makeStore()
+        store.options = settings(1)
+        store.results = Event(ticket: "peer")
+        store.choose(book("A"))
+        let id = store.downloads[0].id
+        replies[0](Event(progress: "Waiting", peerIdle: 15))
+        XCTAssertEqual(store.downloads[0].stage, .running)
+        store.results = Event(ticket: "other")
+        store.choose(book("B"))
+        XCTAssertEqual(store.downloads[0].stage, .yielding)
+        XCTAssertEqual(requests.count, 1)
+        replies[0](Event(error: "Stopped"))
+        XCTAssertEqual(requests[1]["ticket"] as? String, "other")
+        XCTAssertEqual(store.downloads[0].stage, .queued)
+        replies[1](Event(progress: "Waiting", peerIdle: 20))
+        XCTAssertEqual(store.downloads[1].stage, .running)
+        replies[1](Event(prompt: "No peers"))
+        XCTAssertEqual(store.running, [id])
+        XCTAssertEqual(requests[2]["ticket"] as? String, "peer")
+        XCTAssertEqual(requests[2]["job"] as? String, id.uuidString)
+    }
+
+    func testFullQueueYieldsOnlyAsManySlotsAsNeeded() async throws {
+        let store = makeStore()
+        store.options = settings(2)
+        store.results = Event(ticket: "books")
+        for name in ["A", "B", "C"] { store.choose(book(name)) }
+        replies[0](Event(progress: "Waiting", peerIdle: 14))
+        XCTAssertEqual(store.downloads[0].stage, .running)
+        replies[1](Event(progress: "Waiting", peerIdle: 16))
+        replies[0](Event(progress: "Waiting", peerIdle: 17))
+        XCTAssertEqual(store.downloads.map(\.stage), [.running, .yielding, .queued])
+        replies[1](Event(error: "Stopped"))
+        XCTAssertEqual(store.downloads.map(\.stage), [.running, .queued, .running])
+        store.stopAll()
+        replies[2](Event(error: "Stopped"))
+        replies[0](Event(error: "Stopped"))
+        XCTAssertFalse(store.busy)
+        XCTAssertEqual(requests.count, 3)
     }
 }

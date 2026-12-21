@@ -210,3 +210,21 @@ class Integration(unittest.TestCase):
                     audio.receive(client, book, client.workspace / "again", Mock())
                     source.assert_called_once()
                 self.assertIsNone(client.media_range)
+
+    def test_concurrency_defaults_and_clamping(self):
+        path = self.home / "settings.json"
+        for value, expected in [(None, 3), (2, 2), (0, 1), (57, 8), (True, 3), ("5", 3)]:
+            path.write_text(json.dumps(dict(concurrentDownloads=value, download=str(self.home))))
+            settings = engine.run({"action": "settings"})["settings"]
+            self.assertEqual(settings["concurrentDownloads"], expected)
+            self.assertEqual(settings["download"], str(self.home))
+
+    def test_peer_idle_signal_is_structured(self):
+        from progress import PeerWait, Transfer
+        with patch.object(engine, "send") as send:
+            engine.progress(PeerWait(17))
+            self.assertEqual(send.call_args.kwargs["peerIdle"], 17)
+            engine.progress("Verifying")
+            self.assertIsNone(send.call_args.kwargs["peerIdle"])
+            engine.progress(Transfer(0, 0, 0, 0, 21))
+            self.assertEqual(send.call_args.kwargs["peerIdle"], 21)

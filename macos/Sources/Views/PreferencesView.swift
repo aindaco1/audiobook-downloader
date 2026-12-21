@@ -14,6 +14,13 @@ struct PreferencesView: View {
                     folder("Download to", model.download, sharing: false)
                     folder("Share on Soulseek", model.share, sharing: true)
                 }
+                .disabled(store.busy)
+                Section("Downloads") {
+                    Stepper("Concurrent downloads: \(options.limit)", value: model.limit, in: Options.limits)
+                        .monospacedDigit()
+                    Text("A book waiting for peers gives the next book a turn. Lowering the limit lets active books finish.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 Section("Search and transfers") {
                     Toggle("Include collections and alternate editions by default", isOn: model.expanded)
                     Toggle("Try other sources when a download stalls", isOn: model.auto)
@@ -25,6 +32,7 @@ struct PreferencesView: View {
                     Text("Peers can see your IP, searches and shared book names, and can download shared audio. Choose only files you have permission to share.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
+                .disabled(store.busy)
                 Section("After downloading") {
                     Toggle("Repair metadata and chapter numbering", isOn: model.repair)
                     Toggle("Match story and chapter titles to the recording", isOn: model.names).disabled(!options.repair)
@@ -32,14 +40,16 @@ struct PreferencesView: View {
                     Toggle("Hide filename extensions in Finder", isOn: model.hide)
                     Text("Finder’s “Show all filename extensions” setting takes precedence.").font(.callout).foregroundStyle(.secondary)
                 }
+                .disabled(store.busy)
                 Section("Updates") {
                     Toggle("Automatically check for updates", isOn: Binding(get: { updater.automaticallyChecksForUpdates },
                                                                            set: { updater.setAutomaticChecks($0) }))
                     Button("Check for Updates…") { updater.checkForUpdates() }.disabled(!updater.canCheckForUpdates)
                 }
+                .disabled(store.busy)
             } else { ProgressView("Loading settings…") }
         }
-        .formStyle(.grouped).disabled(store.busy).frame(width: 580, height: 648)
+        .formStyle(.grouped).frame(width: 580, height: 740)
         .preferredColorScheme(.dark).tint(.wave)
         .alert("Enable Soulseek?", isPresented: $confirm) {
             Button("Enable") { store.run("soulseek", "Connecting…", ["enable":true]) }

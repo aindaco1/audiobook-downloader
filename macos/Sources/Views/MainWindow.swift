@@ -29,11 +29,11 @@ struct MainWindow: View {
                 Label("Downloads", systemImage: "arrow.down.circle").tag(Store.Tab.downloads)
                 Label("Network", systemImage: "network").tag(Store.Tab.network)
             }.labelsHidden().pickerStyle(.segmented)
-            ForEach(Store.Operation.allCases, id: \.self) { op in
-                if let task = store.activities[op], op == .foreground || store.current == nil {
+            ForEach([Store.Operation.foreground, .probe], id: \.self) { op in
+                if let task = store.activities[op] {
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 6) {
-                            if op == .transfer {
+                            if op == .probe {
                                 Text(task.title).font(.headline).lineLimit(1)
                             }
                             if op == .foreground || task.message != task.title {
@@ -43,7 +43,7 @@ struct MainWindow: View {
                             ProgressView(value: task.fraction).progressViewStyle(.linear)
                         }
                         if store.options != nil {
-                            Button(op == .transfer ? "Stop transfer" : "Cancel") { store.stop(op) }
+                            Button(op == .probe ? "Stop check" : "Cancel") { store.stop(op) }
                                 .disabled(task.stopping).help("Stop " + task.title)
                         }
                     }.padding(.top, 14)
@@ -180,7 +180,7 @@ struct MainWindow: View {
                             Button("Copy link") { store.run("copy", "Getting link…", edition: book) }
                             if ["P2P", "Resume"].contains(book.route) {
                                 Button("Check peers") { store.run("probe", "Checking peers…", edition: book) }
-                                    .disabled(store.transferring)
+                                    .disabled(store.activities[.probe] != nil)
                             }
                         } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
                             .accessibilityLabel("More actions for \(book.title)")

@@ -26,25 +26,29 @@ import AppKit
     }
     @Published var confirm: Confirmation?
 
-    enum Operation: CaseIterable { case transfer, foreground }
+    enum Operation: Hashable { case transfer(UUID), probe, foreground }
     struct Activity {
         let title: String
         var message: String
         var fraction: Double?
+        var peerIdle: Int?
         var stopping = false
     }
     @Published private(set) var activities = [Operation: Activity]()
     private var processes = [Operation: Process]()
     var busy: Bool { !activities.isEmpty }
     var foregroundBusy: Bool { activities[.foreground] != nil }
-    var transferring: Bool { activities[.transfer] != nil }
+    var running: [UUID] { downloads.compactMap { activities[.transfer($0.id)] == nil ? nil : $0.id } }
+    var transferring: Bool { !running.isEmpty }
+    var limit: Int { options?.limit ?? 3 }
     typealias Start = ([String: Any], @escaping @MainActor (Event) -> Void) throws -> Process
     private let start: Start
 
     @Published var downloads = [Download]()
     @Published var batchActions = [String: String]()
     let directory: URL?
-    var current: UUID?
+    var deferred = Set<UUID>()
+    var pumping = false
     var quitting = false
 
     init(directory: URL? = nil, start: @escaping Start = Engine.start) {
@@ -57,19 +61,22 @@ import AppKit
 
     func save(_ new: Options) {
         do {
-            try FileManager.default.createDirectory(at: Engine.home, withIntermediateDirectories: true,
+            if let directory {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                      attributes: [.posixPermissions: 0o700])
-            try JSONEncoder().encode(new).write(to: Engine.home.appendingPathComponent("settings.json"), options: .atomic)
+                try JSONEncoder().encode(new).write(to: directory.appendingPathComponent("settings.json"), options: .atomic)
+            }
             if new.expanded != options?.expanded { expanded = new.expanded }
             if new.download != options?.download { results = nil }
             options = new
+            pump()
         } catch { failure = error.localizedDescription }
     }
 
     func run(_ action: String, _ label: String, _ args: [String: Any] = [:], edition: Edition? = nil,
              ticket: String? = nil) {
         let job = (args["job"] as? String).flatMap(UUID.init(uuidString:))
-        let op: Operation = job != nil || action == "probe" ? .transfer : .foreground
+        let op: Operation = job.map(Operation.transfer) ?? (action == "probe" ? .probe : .foreground)
         guard activities[op] == nil else { return }
         var payload = args
         payload["action"] = action
@@ -87,19 +94,20 @@ import AppKit
                         self.downloads[i].message = text
                         self.downloads[i].fraction = event.fraction
                     }
-                    self.activities[op] = Activity(title: task.title, message: text, fraction: event.fraction)
+                    self.activities[op] = Activity(title: task.title, message: text, fraction: event.fraction, peerIdle: event.peerIdle)
+                    if job != nil && (event.peerIdle ?? 0) >= 15 { self.pump() }
                     return
                 }
                 self.processes[op] = nil
                 self.activities[op] = nil
-                defer { if op == .transfer { self.pump() } }
                 if let job {
                     self.finish(job, event)
+                    self.pump()
                     return
                 }
                 if task.stopping { return }
                 if let error = event.error {
-                    self.failure = op == .transfer ? "\(task.title) · \(error)" : error
+                    self.failure = op == .probe ? "\(task.title) · \(error)" : error
                     return
                 }
                 if let options = event.settings { self.options = options; self.expanded = options.expanded }
@@ -123,7 +131,6 @@ import AppKit
             activities[op] = nil
             if let job {
                 finish(job, Event(error: error.localizedDescription))
-                pump()
             } else { failure = error.localizedDescription }
         }
     }
@@ -142,7 +149,7 @@ import AppKit
 
     func stopAll() {
         quitting = true
-        Operation.allCases.forEach(stop)
+        Array(processes.keys).forEach(stop)
     }
 
     func search(_ next: Int = 1) {

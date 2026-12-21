@@ -16,7 +16,7 @@ extension Store {
             var item = row
             switch item.stage {
             case .removing: clean(item.id); return nil
-            case .running, .pausing, .queued:
+            case .running, .yielding, .pausing, .queued:
                 item.stage = .paused
                 item.message = "Paused"
             default: break
@@ -59,16 +59,36 @@ extension Store {
     }
 
     func pump() {
-        guard !quitting, !transferring, current == nil,
-              let i = downloads.firstIndex(where: { $0.stage == .queued }) else { return }
-        downloads[i].stage = .running
-        downloads[i].message = "Starting…"
-        downloads[i].fraction = nil
-        let item = downloads[i]
-        current = item.id
-        persist()
-        run("get", item.message, ["job": item.id.uuidString, "force": item.force],
-            edition: item.edition, ticket: item.ticket)
+        guard !quitting, !pumping else { return }
+        pumping = true
+        defer { pumping = false }
+
+        // Give every new book a turn before retrying stalled peers. If all jobs
+        // are waiting, let them reach the engine's fallback instead of rotating.
+        while running.count < limit {
+            let queued = downloads.indices.filter { downloads[$0].stage == .queued }
+            guard let i = queued.first(where: { !deferred.contains(downloads[$0].id) }) ?? queued.first else { return }
+            downloads[i].stage = .running
+            downloads[i].message = "Starting…"
+            downloads[i].fraction = nil
+            let item = downloads[i]
+            deferred.remove(item.id)
+            persist()
+            run("get", item.message, ["job": item.id.uuidString, "force": item.force],
+                edition: item.edition, ticket: item.ticket)
+        }
+        let fresh = downloads.filter { $0.stage == .queued && !deferred.contains($0.id) }.count
+        let ending = downloads.filter { [.yielding, .pausing, .removing].contains($0.stage) }.count
+        let occupied = running.count - ending
+        guard fresh > 0, occupied >= limit else { return }
+        let stalled = downloads.indices.filter { i in
+            downloads[i].stage == .running && (activities[.transfer(downloads[i].id)]?.peerIdle ?? 0) >= 15
+        }
+        for i in stalled.prefix(fresh + occupied - limit) {
+            downloads[i].stage = .yielding
+            downloads[i].message = "Waiting for peers · giving the next book a turn…"
+            stop(.transfer(downloads[i].id))
+        }
     }
 
     func pause(_ id: UUID) { interrupt(id, removing: false) }
@@ -76,10 +96,11 @@ extension Store {
 
     private func interrupt(_ id: UUID, removing: Bool) {
         guard let i = downloads.firstIndex(where: { $0.id == id }), downloads[i].stage != .completed else { return }
-        if current == id {
+        deferred.remove(id)
+        if activities[.transfer(id)] != nil {
             downloads[i].stage = removing ? .removing : .pausing
             downloads[i].message = removing ? "Removing…" : "Pausing…"
-            stop(.transfer)
+            stop(.transfer(id))
         } else if removing {
             if confirm?.job == id { confirm = nil }
             downloads.remove(at: i)
@@ -102,8 +123,7 @@ extension Store {
     }
 
     func finish(_ id: UUID, _ event: Event) {
-        guard current == id, let i = downloads.firstIndex(where: { $0.id == id }) else { return }
-        current = nil
+        guard let i = downloads.firstIndex(where: { $0.id == id }) else { return }
         var item = downloads[i]
         defer { persist() }
         if item.stage == .removing {
@@ -124,6 +144,10 @@ extension Store {
         } else if item.stage == .pausing || quitting {
             item.stage = .paused
             item.message = "Paused"
+        } else if item.stage == .yielding {
+            item.stage = .queued
+            item.message = "Waiting for peers · will retry automatically"
+            deferred.insert(id)
         } else if let prompt = event.prompt {
             item.stage = .waiting
             item.message = prompt

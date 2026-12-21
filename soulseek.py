@@ -16,8 +16,8 @@ import secrets
 import sys
 
 from net import Problem, Stalled
-from progress import Transfer
-from select_books import Book, CATALOG, author_matches, clean_title, contains, matches, norm
+from progress import PeerWait, Transfer
+from select_books import Book, CATALOG, author_matches, clean_title, contains, matches, norm, without_sequence
 
 SERVICE = "M4B Finder - Soulseek"
 APP_SERVICE = "Audiobook Downloader - Soulseek"
@@ -138,6 +138,16 @@ async def receive(client, book, target, progress):
     if offset >= book.size or shutil.disk_usage(target.parent).free <= book.size - offset:
         raise Problem("Check the partial file and available disk space.")
     item = await client.transfers.download(book.soul, book.path, paused=True)
+    try:
+        await watch(item, book, target, progress, offset)
+    finally:
+        # Stopping one local job must stop its writer, even if the session
+        # stays connected for other downloads. Aborting deletes the partial.
+        if not item.is_finalized():
+            await item.state.pause()
+
+
+async def watch(item, book, target, progress, offset):
     item.local_path = str(target.resolve())
     await item.state.queue()
     last, updated, retries = offset, time.monotonic(), 0
@@ -166,7 +176,7 @@ async def receive(client, book, target, progress):
         if count:
             progress(Transfer(count, book.size, item.get_speed(), 1, idle))
         else:
-            progress(f"Soulseek · waiting for peer · {idle}s / 120s")
+            progress(PeerWait(idle))
         await asyncio.sleep(.35)
 
 
@@ -192,22 +202,37 @@ def partial_path(book, directory):
     return directory / (".m4b-" + ident + ".part")
 
 
-def download(book, target, progress, directory):
+def download(book, target, progress, directory, *, shared=False):
+    # Reuse bytes only for the same peer, remote path and advertised size.
+    partial = partial_path(book, directory)
+    if target.exists() or target.is_symlink() or partial.is_symlink():
+        raise Problem("Unsafe temporary download path.")
+    if not partial.exists():
+        partial.touch(mode=0o600, exist_ok=False)
+    if not partial.is_file() or partial.stat().st_nlink != 1:
+        raise Problem("Unsafe partial download.")
+
     async def fetch():
-        async with session(target.parent) as client:
-            # Reuse bytes only for the same peer, remote path and advertised size.
-            partial = partial_path(book, directory)
-            if target.exists() or target.is_symlink() or partial.is_symlink():
-                raise Problem("Unsafe temporary download path.")
-            if not partial.exists() and not partial.is_symlink():
-                partial.touch(mode=0o600, exist_ok=False)
-            try:
+        if shared:
+            from soulseek_pool import request
+            await request(book, progress)
+        else:
+            async with session(target.parent) as client:
                 await receive(client, book, partial, progress)
-                partial.rename(target)
-            finally:
-                if partial.is_file() and not partial.is_symlink() and not partial.stat().st_size:
-                    partial.unlink()
-    asyncio.run(fetch())
+    with partial.open("rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Problem("This file is already downloading.") from None
+        try:
+            if partial.stat().st_size != book.size:
+                asyncio.run(fetch())
+            if partial.is_symlink() or not partial.is_file() or partial.stat().st_size != book.size:
+                raise Stalled("Incomplete Soulseek file.")
+            partial.rename(target)
+        finally:
+            if partial.is_file() and not partial.is_symlink() and not partial.stat().st_size:
+                partial.unlink()
 
 
 def link(book):
@@ -231,7 +256,7 @@ def parse(result, item, author, title):
     if not allowed(result.username, path, item.filesize):
         return
     remote = PureWindowsPath(path)
-    stem = remote.stem.strip()
+    stem = without_sequence(remote.stem)
     if re.search(r"\b(?:disc|cd|part|pt|track|chapter)\s*\d+\b|\b\d+\s+of\s+\d+\b", stem, re.I):
         return
     # Do not treat an author's name in an unrelated parent folder as a credit.
@@ -250,7 +275,9 @@ def parse(result, item, author, title):
     if author and not by and contains(path, author):
         by = author
     name = clean_title(stem, by)
-    name = re.sub(r"^\[?(?:19|20)\d\d\]?\s+[-–— ]*", "", name)
+    # A matching numeric title query takes precedence over a release year.
+    if not (re.match(r"^(?:19|20)\d\d\b", name) and norm(title)[:4] == name[:4]):
+        name = re.sub(r"^\[?(?:19|20)\d\d\]?\s+[-–— ]*", "", name)
     name = re.sub(r"\s+[\[(](?:(?:19|20)\d\d|unabridged|\d+k(?:bps)?)[\])]$", "", name, flags=re.I)
     if not norm(name):
         return

@@ -25,6 +25,14 @@ class Stage:
 
 
 @dataclass(frozen=True)
+class PeerWait:
+    idle: int
+
+    def __str__(self):
+        return f"Soulseek · waiting for peer · {self.idle}s / 120s"
+
+
+@dataclass(frozen=True)
 class Transfer:
     done: int
     total: int

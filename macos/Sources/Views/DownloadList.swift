@@ -9,11 +9,15 @@ struct DownloadList: View {
         let finished = store.downloads.filter { $0.stage == .completed }
         let saved = store.batchItems.filter { $0.stage == "completed" }
         SectionCard(title: "Downloads", systemImage: "arrow.down.circle") {
+            if !jobs.isEmpty {
+                Text("\(store.running.count) running · Limit \(store.limit) · \(jobs.filter { $0.stage == .queued }.count) queued")
+                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+            }
             if jobs.isEmpty && batch.isEmpty {
                 Text("No active downloads. Choose a book in Search to get started.").foregroundStyle(.secondary)
             }
             ForEach(jobs) { job in
-                let changing = [.pausing, .removing].contains(job.stage)
+                let changing = [.yielding, .pausing, .removing].contains(job.stage)
                 TransferRow(title: job.edition.title, message: job.message, fraction: job.fraction,
                             active: job.stage == .running, failed: job.stage == .failed) {
                     switch job.stage {

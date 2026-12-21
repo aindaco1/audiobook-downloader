@@ -63,7 +63,14 @@ def credit(s):
     return re.sub(r"\s*(?:,?\s+(?:jr|sr)\.?|\(?(?:editor|translator)\)?)$", "", s, flags=re.I).strip()
 
 
+def without_sequence(title):
+    # Padded two-digit positions are common in audiobook series. Preserve
+    # ordinary number words, years and identifiers such as 007.
+    return re.sub(r"^(?:0[1-9]|\[0[1-9]\])(?:\s*[-–—_]\s*|[.)]\s+|\s+)(?=\S)", "", title.strip())
+
+
 def clean_title(title, author):
+    title = without_sequence(title)
     parts = re.split(r"\s+[-–—]\s+|\s+by\s+", title, flags=re.I)
     if len(parts) > 1 and author:
         for part in (parts[0], parts[-1]):
@@ -72,7 +79,7 @@ def clean_title(title, author):
                 title = re.sub(r"^(?:\s*[-–—]|\s+by\s+)|(?:[-–—]\s*|\s+by\s*)$", "", title, flags=re.I)
                 break
     return re.sub(r"\s*(?:[\[(]?(?:unabridged|abridged|audiobook|m4b|req)[\])]?\s*)+$",
-                  "", title.strip(), flags=re.I).strip(" -–—") or title
+                  "", without_sequence(title), flags=re.I).strip(" -–—") or title
 
 
 def language(label):
@@ -209,7 +216,7 @@ def edition_title(book):
 
 
 def work_title(book):
-    title = re.sub(r"^0\d+\s+", "", edition_title(book))
+    title = edition_title(book)
     title = re.sub(r":\s*a novel$", "", title, flags=re.I)
     return norm(titles_for(title, book.author.split(",")[0])[0]) if title else norm(book.title)
 
