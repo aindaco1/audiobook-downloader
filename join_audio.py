@@ -15,6 +15,7 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover
 
 import audio
+import chapters as chapter_names
 import covers
 import library
 import golden
@@ -139,8 +140,10 @@ def chapter_plan(rate, offsets, rule):
     if rule:
         marks = [(offsets[i-1] / rate + seconds, label) for i, seconds, label in rule["markers"]]
     else:
-        marks = [(samples / rate, f"Part {i}") for i, samples in enumerate(offsets[:-1], 1)]
-    return repair.timed_chapters(marks, offsets[-1] / rate)
+        marks = [(samples / rate, f"Chapter {i}") for i, samples in enumerate(offsets[:-1], 1)]
+    chapters = repair.timed_chapters(marks, offsets[-1] / rate)
+    chapter_names.normalize(chapters)
+    return chapters
 
 
 def run_ffmpeg(args, duration, label, progress, metadata=None):

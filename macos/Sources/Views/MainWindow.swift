@@ -49,7 +49,7 @@ struct MainWindow: View {
                     if store.tab != .network, let info = store.info, let title = info.message {
                         SectionCard(title: title, systemImage: "checkmark.circle") {
                             if let detail = info.detail { BookFacts(facts: info.facts, fallback: detail) }
-                            notes(info.warnings)
+                            Notices(values: info.warnings ?? [])
                             HStack {
                                 if let path = info.path {
                                     Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
@@ -111,16 +111,6 @@ struct MainWindow: View {
         }
     }
 
-    @ViewBuilder private func notes(_ values: [String]?) -> some View {
-        if let values, !values.isEmpty {
-            DisclosureGroup("\(values.count) \(values.count == 1 ? "notice" : "notices")") {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(values, id: \.self) { Text($0).textSelection(.enabled) }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-            }.foregroundStyle(.secondary).font(.callout)
-        }
-    }
-
     @ViewBuilder private var search: some View {
         SectionCard(title: "Find an audiobook", systemImage: "books.vertical") {
             HStack {
@@ -151,7 +141,7 @@ struct MainWindow: View {
         }.disabled(store.foregroundBusy)
         if let result = store.results, let books = result.books {
             SectionCard(title: books.isEmpty ? "No matching editions" : "Editions", systemImage: "list.bullet") {
-                notes(result.warnings)
+                Notices(values: result.warnings ?? [])
                 if let hidden = result.hidden, hidden > 0 {
                     Text("\(hidden) hidden. Include collections and other editions to see more.").foregroundStyle(.secondary)
                 }
@@ -230,6 +220,38 @@ struct MainWindow: View {
                 }
             }
             Text("These checks test reachability. Search results, accounts and available peers can vary.").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct Notices: View {
+    let values: [String]
+
+    var body: some View {
+        if !values.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(values.indices, id: \.self) { i in
+                    let note = values[i]
+                    let parts = note.components(separatedBy: ": ")
+                    let hasSource = parts.count > 1 && parts[0].count <= 32
+                    let warning = ["unavailable", "fail", "timed out", "damaged", "skipped", "error"]
+                        .contains { note.localizedCaseInsensitiveContains($0) }
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Image(systemName: warning ? "exclamationmark.triangle" : "info.circle")
+                            .foregroundStyle(warning ? Color.orange : Color.highlight)
+                            .frame(width: 14).accessibilityHidden(true)
+                        if hasSource {
+                            Text(parts[0]).fontWeight(.medium)
+                        }
+                        Text(hasSource ? parts.dropFirst().joined(separator: ": ") : note)
+                            .foregroundStyle(.secondary).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.accessibilityElement(children: .combine)
+                }
+            }
+            .font(.callout).padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
         }
     }
 }

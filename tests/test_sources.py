@@ -49,7 +49,8 @@ class Providers(unittest.TestCase):
         detail = ('<article><div class="post-single"><a href="https://example.com/1.mp3">Advertisement</a>'
                   + ''.join(f'<audio><source src="{URL}{i:02d}.mp3?_={i}"></audio>' for i in (1,2))
                   + '</div></article>')
-        with patch.object(self.client, "read", side_effect=[html, detail]):
+        with patch.object(self.client, "read", side_effect=[html, detail]), \
+                patch.object(self.client, "request", side_effect=Problem("No HEAD support")):
             groups, _, _ = finder.find(self.client, author="Hiaasen", source="golden")
             book, = groups[0]
             self.assertEqual((book.title, book.golden, book.parts), ("Razor Girl", POST, 2))

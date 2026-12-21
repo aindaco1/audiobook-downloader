@@ -92,12 +92,15 @@ class Client:
             value = load()
         except Problem as exc:
             # Previously parsed public listings remain useful during an outage.
-            if name.startswith(("search-v1-", "book-v1-", "shelf-v3")):
+            if name.startswith(("search-v1-", "book-v2-", "shelf-v4")):
+                if not path.exists():
+                    legacy = name.replace("book-v2-", "book-v1-").replace("shelf-v4", "shelf-v3")
+                    path = self.cache / (hashlib.sha256(legacy.encode()).hexdigest() + ".json")
                 try:
                     date = path.stat().st_mtime
                     if time.time() - date < 30 * 86400:
                         old = json.loads(path.read_text(encoding="utf-8"))
-                        source = "Shelf" if name == "shelf-v3" else "AudioBook Bay"
+                        source = "Shelf" if name.startswith("shelf-") else "AudioBook Bay"
                         notice = f"{source}: {exc} Using cached listings from {time.strftime('%Y-%m-%d', time.localtime(date))}."
                         if notice not in self.warnings:
                             self.warnings.append(notice)
@@ -141,8 +144,11 @@ class Client:
         if media and self.media_range:
             offset, validator = self.media_range
             headers.update({"Range": f"bytes={offset}-", "If-Range": validator})
+        timeout = (4, 12) if url.startswith((BAY + "/", GOLDEN + "/")) else (6, 25)
+        if method == "HEAD" and url.startswith((MEDIA + "/", GOLDEN + "/")):
+            timeout = (3, 4)
         try:
-            response = self.session.request(method, url, timeout=(4, 12) if url.startswith((BAY + "/", GOLDEN + "/")) else (6, 25), stream=True,
+            response = self.session.request(method, url, timeout=timeout, stream=True,
                                             allow_redirects=False, headers=headers)
         except requests.RequestException as exc:
             if url.startswith(BAY + "/") and isinstance(exc, (requests.Timeout, requests.ConnectionError)):

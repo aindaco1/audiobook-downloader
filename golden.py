@@ -1,6 +1,7 @@
 """Golden Audiobooks. Only the article's own audio players are media sources."""
 import hashlib
 import re
+import time
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlencode, urlsplit
 
@@ -70,6 +71,30 @@ def tracks(client, book):
     return urls
 
 
+def media_size(client, urls):
+    """Count only validated headers. Skip large sets and incomplete totals."""
+    if not urls or len(urls) > 16:
+        return 0
+
+    def load():
+        total = 0
+        start = time.monotonic()
+        part = len(urls) > 1
+        for url in urls:
+            if time.monotonic() - start > 6:
+                raise Problem("Incomplete header check.")
+            with checked_audio(client.request(url, "HEAD"), Book(""), part) as response:
+                if response.status_code != 200:
+                    raise Problem("No complete media headers.")
+                total += int(response.headers["Content-Length"])
+        return total
+
+    try:
+        return client.cached("golden-size-v1-" + "\n".join(urls), load, 86400)
+    except Problem:
+        return 0
+
+
 def enrich(client, book):
     urls = tracks(client, book)
     if len(urls) > 1:
@@ -77,6 +102,10 @@ def enrich(client, book):
     else:
         book.path = book.direct = urls[0]
         book.files = [media_path(book.path, ".m4b").name]
+    size = media_size(client, urls)
+    if size:
+        # Header observations can expire. Verify each file again when downloading.
+        book.reported["Size"] = f"{size / 1e6:.1f} MB"
 
 
 def open_file(client, book, method, *, part=False):

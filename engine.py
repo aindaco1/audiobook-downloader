@@ -43,7 +43,7 @@ def offer(b, index):
         facts["Availability"] = soulseek.availability(b)
     if b.parts:
         rule = join_audio.listing(b)
-        facts["Chapters"] = "Verified chapter map" if rule else "Part markers"
+        facts["Chapters"] = f"{len(rule['markers'])} verified markers" if rule else "Track boundaries"
         if rule and rule.get("damaged"):
             facts["Warning"] = "Damaged tracks, some speech may be missing"
     return dict(id=index, title=library.title_name(b), author=b.author or "Unknown author",
@@ -55,7 +55,9 @@ def report(path, info=None, status="Checked"):
     m = r["metadata"]
     language = m.get("language") or ""
     count = len(r["chapters"])
-    facts = {"Author": m.get("author"), "Narrator": m.get("narrator"),
+    hours, minutes = divmod(round(r["duration"]/60), 60)
+    facts = {"Duration": f"{hours}h {minutes:02d}m", "Size": f"{path.stat().st_size / 1e6:.1f} MB",
+             "Author": m.get("author"), "Narrator": m.get("narrator"),
              "Language": {"eng": "English", "spa": "Spanish"}.get(language.lower(), language.capitalize()),
              "Audio": f'{r["codec"].upper()} {r["kbps"] or "?"} kb/s',
              "Chapters": f"{count} chapters" if count != 1 else "1 chapter",

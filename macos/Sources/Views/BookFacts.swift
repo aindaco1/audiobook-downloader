@@ -8,17 +8,20 @@ struct BookFacts: View {
     @State private var expanded = false
 
     private static let fields = ["Author", "Narrator", "Language", "Edition", "Version", "Files", "Output",
-                                 "Chapters", "Audio", "Channels", "Size", "Metadata", "Artwork", "Publisher",
+                                 "Chapters", "Duration", "Audio", "Channels", "Sample rate", "Bit depth", "Bitrate mode",
+                                 "Size", "Torrent total", "Metadata", "Artwork", "Category", "Shelf rating",
+                                 "Peer average", "Torrent created", "Audio copyright", "Publisher",
                                  "Released", "Availability", "Warning"]
-    private static let summary = ["Language", "Edition", "Files", "Chapters", "Audio", "Size"]
+    private static let summary = ["Language", "Edition", "Files", "Chapters", "Duration", "Audio", "Size"]
     var body: some View {
         if let facts, !facts.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 10) {
                     ViewThatFits(in: .horizontal) {
-                        strip(listing ? Self.summary : ["Author", "Language", "Chapters", "Audio"], facts)
-                        strip(listing ? ["Language", "Files", "Chapters", "Size"] : ["Language", "Chapters", "Audio"], facts)
-                        strip(["Chapters", "Audio"], facts)
+                        strip(listing ? Self.summary : ["Author", "Language", "Chapters", "Duration", "Audio", "Size"], facts)
+                        strip(["Language", "Files", "Chapters", "Duration", "Size"], facts)
+                        strip(["Files", "Chapters", "Size"], facts)
+                        strip(["Chapters", "Size"], facts)
                     }
                     Button { expanded.toggle() } label: {
                         Image(systemName: "info.circle").font(.body)
@@ -32,13 +35,20 @@ struct BookFacts: View {
                             Divider()
                             ForEach(Self.fields, id: \.self) { key in
                                 if let value = facts[key] {
-                                    LabeledContent(key) { Text(value).multilineTextAlignment(.trailing).textSelection(.enabled) }
+                                    LabeledContent(key) {
+                                        Text(value).multilineTextAlignment(.trailing)
+                                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                    }
                                 }
                             }
                             if listing && facts["Edition"] == nil {
                                 LabeledContent("Abridgment", value: "Unknown")
                             }
-                        }.font(.callout).padding(16).frame(width: 320)
+                            if facts["Duration"]?.hasPrefix("≈") == true {
+                                Text("Duration estimated from file size and bitrate.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.font(.callout).padding(16).frame(width: 330)
                     }
                 }
                 if let warning = facts["Warning"] {

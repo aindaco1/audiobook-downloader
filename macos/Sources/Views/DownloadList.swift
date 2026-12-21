@@ -77,7 +77,7 @@ struct DownloadList: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.headline)
                 BookFacts(facts: facts, fallback: message)
-                ForEach(warnings, id: \.self) { Text($0).font(.callout).foregroundStyle(.orange) }
+                Notices(values: warnings)
             }
             Spacer()
             if let path {

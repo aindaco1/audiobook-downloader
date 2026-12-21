@@ -22,14 +22,18 @@ def safe(value):
 def facts(b):
     """Keep listing claims separate from locally verified metadata."""
     count = len(b.files)
-    details = {"Language": b.lang, "Edition": b.edition.capitalize(),
+    details = {**b.reported, "Language": b.lang, "Edition": b.edition.capitalize(),
                "Files": f"{count} M4B" + (" files" if count > 1 else "") if count else ""}
     if b.parts:
         details["Files"] = f"{b.parts} MP3 tracks"
         details["Output"] = "One M4B · 128 kb/s AAC"
     if any("booktrack" in f.lower() for f in b.files):
         details["Version"] = "Booktrack"
-    if b.chapters and b.chapters != "named":
+    if b.chapters in ("none", "0"):
+        details["Chapters"] = "0 chapters"
+    elif b.chapters == "present":
+        details["Chapters"] = "Chapters reported"
+    elif b.chapters and b.chapters != "named":
         details["Chapters"] = f"{b.chapters} " + ("named " if b.named else "") + ("chapter" if b.chapters == "1" else "chapters")
     elif b.named or b.chapters == "named":
         details["Chapters"] = "Named chapters"
@@ -41,12 +45,20 @@ def facts(b):
     if b.cover:
         details["Artwork"] = "Cover reported"
     if b.size:
-        details["Size"] = f"{b.size / 1_000_000:.0f} MB"
+        details["Size"] = f"{b.size / 1_000_000:.1f} MB"
+    seconds = b.seconds
+    if not seconds and not b.parts and b.size and b.kbps and b.codec != "ALAC":
+        seconds = b.size * 8 / (b.kbps * 1000)
+    if 60 <= seconds <= 7 * 86400:
+        hours, minutes = divmod(round(seconds / 60), 60)
+        length = f"{hours}h {minutes:02d}m" if hours else f"{minutes}m"
+        details["Duration"] = length if b.seconds else "≈" + length
     return {k: v for k, v in details.items() if v}
 
 
 def describe(b):
-    return " · ".join(facts(b).values())
+    return " · ".join(f"{key} {v}" if key in b.reported and key != "Size" else v
+                      for key, v in facts(b).items())
 
 
 def render(groups, hidden, more, page, show_all):

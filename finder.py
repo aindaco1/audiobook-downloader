@@ -70,7 +70,7 @@ def extra_sources(client, author, title, source):
                     time.sleep(.3)
                 client.peers[key] = pending.result()
                 if not client.peers[key]:
-                    client.warnings.append("Soulseek: no matching unlocked M4B replies during this search.")
+                    client.warnings.append("Soulseek: No unlocked M4Bs matched this search.")
             except (Problem, OSError) as exc:
                 client.warnings.append(f"Soulseek: {exc}")
         if search_peers:

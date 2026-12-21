@@ -274,9 +274,10 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
     original = file_hash(path)
     rule = RECIPES.get(original, {})
     before = audio.inspect(path)
-    if not names and not before["chapters"] and rule.get("packet_sha256") and rule.get("chapters", {}).get("asin"):
+    tracks = chapter_names.track_list(before["chapters"])
+    if not names and tracks and rule.get("packet_sha256") and rule.get("chapters", {}).get("asin"):
         rule = {k: v for k, v in rule.items() if k != "chapters"}
-    if not rule and names and not before["chapters"]:
+    if not rule and names:
         rule = chapter_names.unmarked(before, RECIPES.values(), lambda: packet_hash(path)) or {}
     rebuild = bool((rule.get("chapters") or {}).get("starts"))
     try:
@@ -288,11 +289,11 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
     initial = dict(tags)
     if not rule:
         progress("Matching story and chapter titles to this recording…")
-        plan = chapter_names.recorded(before, RECIPES.values(), lambda: packet_hash(path))
+        plan = None if tracks else chapter_names.recorded(before, RECIPES.values(), lambda: packet_hash(path))
         markers = before["chapters"]
         if not plan and any(chapter_names.generic(c["title"]) for c in markers):
             plan = chapter_names.fill(markers, nero_titles(path, markers) or [])
-            if not plan and names:
+            if not plan and names and not tracks:
                 plan = chapter_names.suggest(tags, before)
         if plan:
             rule = {"chapters": plan}
@@ -316,20 +317,22 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
     author = path.parent.name if managed else ""
     tags = normalize(tags, title=title, author=author)
     changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
-    if names and not before["chapters"] and not rule.get("chapters"):
+    if names and tracks and not rule.get("chapters"):
         import covers
         progress("Checking published chapter times against this recording…")
         plan = chapter_names.recover(path, tags, before, covers.catalog_asin)
         if plan:
             rule = dict(rule, chapters=plan)
         else:
-            progress("No verified chapter match. Keeping the recording as supplied.")
+            progress("No verified chapter match. Keeping the existing timing.")
     if artwork:
         import covers
         image = covers.upgrade(tags, before["duration"], progress)
         if image:
             tags["covr"] = changes["covr"] = [image]
     chapters = chapter_plan(before, rule.get("chapters"))
+    if labels := chapter_names.normalize(chapters):
+        rule = dict(rule, chapters={**rule.get("chapters", {}), "titles": labels})
     language = rule.get("language")
     if language == before["metadata"].get("language"):
         language = None

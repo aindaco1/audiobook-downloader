@@ -285,7 +285,19 @@ def parse(result, item, author, title):
                 files=[remote.name], free_slot=result.has_free_slots, queue=result.queue_size,
                 release=selection_id(result.username, path, item.filesize))
     book.annotate(stem)
-    bitrate = next((a.value for a in item.attributes if a.key == 0), 0)
+    attrs = {a.key: a.value for a in item.attributes if type(a.value) is int}
+    bitrate = attrs.get(0, 0)
+    if 1 <= attrs.get(1, 0) <= 7 * 86400:
+        book.seconds = attrs[1]
+    if attrs.get(2) in (0, 1):
+        book.reported["Bitrate mode"] = "Variable" if attrs[2] else "Constant"
+    if 8000 <= attrs.get(4, 0) <= 384000:
+        book.reported["Sample rate"] = f"{attrs[4]/1000:g} kHz"
+    if attrs.get(5) in (8, 16, 24, 32):
+        book.reported["Bit depth"] = f"{attrs[5]} bit"
+    speed = getattr(result, "avg_speed", 0)
+    if type(speed) is int and speed > 0:
+        book.reported["Peer average"] = f"{speed/1e6:.1f} MB/s" if speed >= 1e6 else f"{speed/1000:.1f} kB/s"
     if 8 <= bitrate <= 1536:
         book.kbps = bitrate
     if matches(book, author, title):

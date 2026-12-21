@@ -10,6 +10,7 @@ from pathlib import Path
 import audio
 import fallback
 import chapters
+from cli import facts
 import join_audio
 import preferences
 import network
@@ -238,21 +239,18 @@ def results(win, field, query):
                 source = soulseek.availability(b) if b.soul else note
                 return [str(path),
                         "Enter checks the saved copy. Other editions share this filename.", source]
+            data = facts(b)
+            order = ("Language", "Files", "Chapters", "Duration", "Audio", "Size")
+            summary = " · ".join(data[k] for k in order if k in data)
             if b.soul:
                 partial = soulseek.partial_path(b, storage.staging())
                 resume = f"Resume from {partial.stat().st_size/b.size:.1%}" if partial.is_file() else b.files[0]
-                return [f"{b.author or 'Author unknown'} · {soulseek.availability(b)} · {b.size/1e6:.0f} MB",
-                        f"1 M4B · {b.kbps or '?'} kb/s · Verify chapters after download", resume]
+                return [f"{b.author or 'Author unknown'} · {soulseek.availability(b)}", summary, resume]
             if b.parts:
                 rule = join_audio.listing(b)
-                markers = f"{len(rule['markers'])} markers" if rule else "Part markers"
                 warning = "Damaged source · some speech may be missing" if rule and rule.get("damaged") else note
-                status = f"{b.parts} MP3 tracks → 1 M4B · AAC 128 kbps · {markers}"
-                return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", status, warning]
-            chapter = (b.chapters or "unknown") + (" · named" if b.named and b.chapters != "named" else "")
-            return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}",
-                    f"{b.lang or '?'}   ·   {b.kbps or '?'} kb/s   ·   {len(b.files) or '?'} M4B   ·   Chapters {chapter}",
-                    note]
+                return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary + " → " + data["Output"], warning]
+            return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary, note]
 
         title = query + (f"   /   {page}" if page>1 else "")
         footer = "Enter Save/view  P Peers  L Copy  " if books else ""

@@ -52,7 +52,7 @@ class Join(unittest.TestCase):
         self.assertEqual(result["codec"], "aac")
         self.assertLess(abs(result["kbps"] - 128), 16)
         self.assertEqual(result["metadata"]["author"], "Jo")
-        self.assertEqual([c["title"] for c in result["chapters"]], ["Part 1", "Part 2"])
+        self.assertEqual([c["title"] for c in result["chapters"]], ["Chapter 1", "Chapter 2"])
         self.assertTrue(any("Encoding 128 kbps AAC" in str(x) for x in events))
         self.assertTrue(any("Verifying audio" in str(x) for x in events))
         backup = join.original_folder(path, self.book)
@@ -133,7 +133,7 @@ class Join(unittest.TestCase):
         book = Book("Orbit", "Jo", golden="https://goldenaudiobooks.com/jo-orbit/", release="ga-"+"1"*16, parts=2)
         path, info = audio.download(self.client, book, self.root)
         self.assertEqual(info["codec"], "aac")
-        self.assertEqual([x["title"] for x in info["chapters"]], ["Part 1", "Part 2"])
+        self.assertEqual([x["title"] for x in info["chapters"]], ["Chapter 1", "Chapter 2"])
         self.assertEqual((join.original_folder(path, book) / "001.mp3").read_bytes(), self.mp3[0])
 
     def test_order_and_origin(self):

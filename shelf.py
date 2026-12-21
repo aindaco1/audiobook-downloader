@@ -8,6 +8,13 @@ from net import API, FILES, Expired, Problem, checked_audio
 from select_books import Book, HASH, clean_title, language, norm
 
 
+def rating(row):
+    value, count = row.get("rating"), row.get("ratingCount")
+    if type(value) in (int, float) and 0 < value <= 5 and type(count) is int and count > 0:
+        return {"Shelf rating": f"{value:.2f} / 5 ({count:,})"}
+    return {}
+
+
 def parse_shelf(rows, skipped=None):
     for row in rows:
         ident = row.get("hash") if isinstance(row, dict) else None
@@ -21,7 +28,7 @@ def parse_shelf(rows, skipped=None):
             title = clean_title(row["title"], row["author"])
             title = re.sub(r"\s*\(\d{4}\)(?:\s+\d+k(?:bps)?\s+by chapter)?$", "", title, flags=re.I)
             book = Book(title, author=row["author"], release=ident.lower(), shelf=ident.lower(),
-                        lang=language(row.get("language") or ""), parts=count, size=int(row["audioSize"]))
+                        lang=language(row.get("language") or ""), parts=count, size=int(row["audioSize"]), reported=rating(row))
             book.annotate(row["title"])
             if not book.collection:
                 yield book
@@ -67,7 +74,7 @@ def parse_shelf(rows, skipped=None):
         book = Book(clean_title(title, author), author=author, narrator=narrator,
                     release=ident.lower(), shelf=ident.lower(), lang=language(row.get("language") or ""),
                     size=int(f.get("size") or 0), path=path, files=[f["name"]],
-                    cover=bool(row.get("embeddedCover")), inferred=inferred)
+                    cover=bool(row.get("embeddedCover")), inferred=inferred, reported=rating(row))
         book.annotate(" ".join([title, raw, f["name"]]))
         yield book
 
@@ -79,7 +86,7 @@ def library(client):
             raise Problem("Shelf response did not contain a book list.")
         skipped = []
         return [asdict(b) for b in parse_shelf(data["books"], skipped)], skipped
-    rows, client.skipped_audio = client.cached("shelf-v3", load)
+    rows, client.skipped_audio = client.cached("shelf-v4", load)
     return [Book(**item) for item in rows]
 
 
@@ -150,6 +157,7 @@ def enrich(client, book):
     try:
         with open_file(client, book, "HEAD") as response:
             book.direct = response.url
+            book.size = int(response.headers["Content-Length"])
     except Problem as exc:
         client.warnings.append(f"{book.title} (link): {exc}")
     if not book.narrator and book.author:

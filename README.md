@@ -9,7 +9,7 @@ Unzip the download, move **Audiobook Downloader** to Applications and open it. P
 ## Using the app
 
 1. Choose **Title** or **Author** and press Return. Individual books come first, with English preferred and Spanish as a fallback. Enable **Include collections and other editions** to broaden results.
-2. Choose an edition. **Download** saves a single file. **Join** offers to convert ordered MP3 tracks to one 128 kbps AAC M4B. Joining is lossy and keeps the original tracks. Verified chapter maps are used when available. Otherwise, track boundaries are labeled as parts.
+2. Choose an edition. **Download** saves a single file. **Join** offers to convert ordered MP3 tracks to one 128 kbps AAC M4B. Joining is lossy and keeps the original tracks. Verified chapter maps are used when available. Without a verified map, the file keeps its track boundaries and labels them Chapter 1, Chapter 2 and so on.
 3. **Download** opens **Downloads** immediately. The app runs up to three books at once by default. In **Settings → Downloads**, choose **Concurrent downloads** from 1 to 8. Raising the limit fills the new slots immediately. Lowering it lets existing transfers finish. Add more from **Search** while a transfer waits for peers, downloads or processes audio. Each row shows its own progress. **Pause** releases the slot for the next book. **Resume** puts the book back in the queue. Unfinished app downloads reopen paused after a restart.
 4. **Remove** stops a job and removes its row. **Clear Completed** removes only finished entries. Both keep saved books and originals. **Inspect** shows metadata and chapters. Completed files go to `Desktop/Audiobooks/Author Name/Full Title.m4b`. The filename keeps the subtitle and drops padded series positions such as “05”, trailing narrator credits and release labels. Existing copies are preserved. Finder can hide extensions without renaming files. Its global “Show all filename extensions” setting takes precedence.
 5. **Network** checks provider reachability from this Mac. A successful connection does not guarantee a search result or available peers. Retrying respects the AudioBook Bay cooldown.
@@ -24,11 +24,22 @@ Repairs preserve audio packets, keep a backup in **M4B Originals** and verify ch
 
 ### Reading results and repairing books
 
-Select the info button beside a result for provider details, including channels, artwork and abridgment. In Downloads the same button shows the latest alternate source checks. Inspecting a saved file refreshes its entry from disk.
+Search notices appear above the results. Select the info button for more details. Data varies by listing and provider.
+
+| Provider | Additional information when available |
+| --- | --- |
+| AudioBook Bay | Audio file size, separate torrent total, category, torrent creation date, audio copyright year, chapter count and advertised duration |
+| I Am Going To Read | Rating and vote count, exact file size from the listing or headers |
+| Golden Audiobooks | Combined source file size when all media headers can be checked within a short search budget, up to 16 tracks |
+| Soulseek | Reported duration, bitrate mode, sample rate, bit depth and average peer upload speed |
+
+A duration marked ≈ is an estimate from file size and bitrate. Source size on a join refers to the original MP3s. The finished M4B may be a different size. Peer speed is a historical average. Availability and speed can change.
+
+In Downloads the same button shows the latest alternate source checks. Inspecting a saved file refreshes its entry from disk.
 
 The default post-processing settings apply to the app, terminal menu and command line. **Standardize metadata** sets Title and Album to the book title, Artist and Album Artist to the author, Genre to Audiobook and Media Kind to Audiobook. Narrator, artwork and publisher stay separate. Existing descriptive genres are preserved in an Original Genre tag.
 
-For files with no markers, **Find missing chapters** first checks recording fingerprints. Otherwise the engine looks for a specific edition by identifier or a unique title, author, runtime and available narrator match. It requires a complete published table, a duration match within half a second and a local pause at every proposed transition. No recording is uploaded. If these checks fail, the book keeps its existing chapter state. For chaptered files, only matching edition data can fill generic names. The CLI accepts --no-names to skip online chapter matching.
+For files with missing markers or generic numbered tracks, **Find missing chapters** first checks recording fingerprints. Otherwise the engine looks for a specific edition by identifier or a unique title, author, runtime and available narrator match. It requires a complete published table, a duration match within half a second and a local pause at every proposed transition. No recording is uploaded. When no edition matches, the engine preserves the existing boundaries and numbers generic tracks sequentially. It removes leading zeros from chapter numbers and preserves named chapters, subtitles and credits. Without any trustworthy timings, a file with zero markers stays unchaptered. The CLI accepts --no-names to skip online chapter matching.
 
 ## Privacy
 

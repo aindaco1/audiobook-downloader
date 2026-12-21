@@ -120,6 +120,9 @@ class Book:
     soul: str = ""
     free_slot: bool = False
     queue: int = 0
+    seconds: int = 0
+    # Rounded torrent sizes and listing claims must never drive byte verification.
+    reported: dict = field(default_factory=dict)
 
     def __post_init__(self):
         # An exact release can have better credits than the public search listing.
@@ -176,7 +179,8 @@ class Book:
             self.channels = 2
         self.named |= bool(re.search(r"\b(?:named|titled) chapters\b|chapter titles included", text, re.I))
         if self.named or re.search(r"\b(?:chapterized|chapterised|chapter markers|embedded chapters)\b", text, re.I):
-            self.chapters = "named" if self.named else "present"
+            if not self.chapters:
+                self.chapters = "named" if self.named else "present"
         self.tags |= bool(re.search(r"\b(?:fully tagged|complete metadata|embedded metadata)\b", text, re.I))
         self.cover |= bool(re.search(r"\bembedded (?:cover|artwork)\b", text, re.I))
 
@@ -237,9 +241,10 @@ def merge(books):
             continue
         a = unique[key]
         for name in ("author", "narrator", "edition", "lang", "bay", "magnet", "shelf",
-                     "direct", "size", "path", "kbps", "codec", "channels", "tags", "cover", "bundle"):
+                     "direct", "size", "seconds", "path", "kbps", "codec", "channels", "tags", "cover", "bundle"):
             if not getattr(a, name):
                 setattr(a, name, getattr(b, name))
+        a.reported = {**b.reported, **a.reported}
         if b.named or not a.chapters:
             a.chapters, a.named = b.chapters, b.named
         if len(b.files) > len(a.files):

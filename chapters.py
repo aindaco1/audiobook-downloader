@@ -10,8 +10,54 @@ from select_books import CATALOG, author_matches, norm
 GENERIC = re.compile(r"(?:(?:chapter|cap[ií]tulo|track|pista|section|story|tale|cuento|relato|part|parte)\s*[.#:-]?\s*)?\d+\.?$", re.I)
 
 
+TRACK = re.compile(r"(?:(?:.+?\s*[-–—:]\s*)?(?:track|pista|file)\s*[.#:-]?\s*)?0*\d{1,3}\.?", re.I)
+PART = re.compile(r"(?:part|parte)\s+0*\d{1,3}", re.I)
+NUMBERED = re.compile(r"^(chapter|cap[ií]tulo)\s*[.#:-]?\s*0*([1-9]\d*)\b", re.I)
+
+
 def generic(title):
-    return not title.strip() or bool(GENERIC.fullmatch(title.strip()))
+    return not title.strip() or bool(GENERIC.fullmatch(title.strip()) or TRACK.fullmatch(title.strip()))
+
+
+def track_list(markers):
+    """Only plain numbered source tracks can give way to a different timeline."""
+    if markers and all(PART.fullmatch(c.get("title", "").strip()) for c in markers):
+        return True
+    for marker in markers:
+        title = marker.get("title")
+        if title is None or title.strip() and not TRACK.fullmatch(title.strip()):
+            return False
+    return True
+
+
+def standardize(markers):
+    """Preserve authored subtitles, credits, part labels and story names."""
+    only_tracks = track_list(markers)
+    labels = []
+    number = 0
+    for marker in markers:
+        old = marker["title"]
+        title = old.strip()
+        match = NUMBERED.match(title)
+        if match:
+            number = int(match[2])
+            name = "Chapter" if match[1].lower() == "chapter" else "Capítulo"
+            title = f"{name} {number}" + title[match.end():]
+        elif only_tracks or not title or TRACK.fullmatch(title):
+            number += 1
+            title = f"Chapter {number}"
+        else:
+            title = old
+        labels.append(title)
+    return labels
+
+
+def normalize(markers):
+    labels = standardize(markers)
+    if labels != [c["title"] for c in markers]:
+        for marker, label in zip(markers, labels):
+            marker["title"] = label
+        return labels
 
 
 ID_FIELDS = ("asin", "CDEK", "----:com.apple.iTunes:ASIN", "----:com.pilabor.tone:AUDIBLE_ASIN")
@@ -53,7 +99,9 @@ def same_recording(recipe, key):
 
 def unmarked(report, recipes, fingerprint):
     """Restore a known recording even if artwork or other tags have changed."""
-    if report["chapters"]:
+    marks = report["chapters"]
+    # A previous offline pass may already have renamed a track list to Chapter N.
+    if not track_list(marks) and not all(NUMBERED.fullmatch(m.get("title", "")) for m in marks):
         return
     candidates = [r for r in recipes if r.get("packet_sha256") and r.get("chapters", {}).get("starts")
                   and abs(r.get("duration", -1) - report["duration"]) < .001]
@@ -70,7 +118,7 @@ def recorded(report, recipes, fingerprint):
     key = timeline(report)
     for recipe in recipes:
         if (recipe.get("timeline_sha256") == key and recipe.get("packet_sha256")
-                and same_recording(recipe, fingerprint())):
+                and "starts" not in recipe["chapters"] and same_recording(recipe, fingerprint())):
             return fill(marks, recipe["chapters"]["titles"])
 
 
@@ -178,7 +226,7 @@ def quiet_boundary(path, second):
 
 def recover(path, tags, report, lookup):
     """Never derive chapter counts or boundaries from silence alone."""
-    if report["chapters"]:
+    if not track_list(report["chapters"]):
         return
     asin = edition(tags, report)
     if not asin and not any(tags.get(k) for k in ID_FIELDS):

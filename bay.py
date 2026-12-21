@@ -1,5 +1,7 @@
 """AudioBook Bay listing and detail pages. No intermediary download buttons."""
 import re
+from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from dataclasses import asdict
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 
@@ -54,6 +56,72 @@ def saved(author, title):
     return [book for book in books if matches(book, author, title)], SAVED["date"]
 
 
+SIZE = re.compile(r"([\d,]+(?:\.\d+)?)\s*([KMGT]?i?B)s?\s*$", re.I)
+
+
+def amount(text):
+    match = SIZE.fullmatch(text.strip())
+    if match and re.fullmatch(r"(?:\d{1,9}|\d{1,3}(?:,\d{3})+)(?:\.\d{1,4})?", match[1]):
+        unit = match[2].upper().replace("I", "i")
+        value = Decimal(match[1].replace(",", ""))
+        if value:
+            return value, unit
+
+
+def sizes(book, rows):
+    """Prefer the selected audio. Keep ancillary files out of its size."""
+    items = []
+    combined = None
+    for row in rows:
+        cells = [td.get_text(" ", strip=True) for td in row.select("td")]
+        if not cells:
+            continue
+        if len(cells) > 1 and norm(cells[0]) == "combined file size":
+            combined = amount(cells[1])
+        elif len(cells) > 1 and norm(cells[0]) == "creation date":
+            try:
+                book.reported["Torrent created"] = parsedate_to_datetime(cells[1]).date().isoformat()
+            except (ValueError, TypeError, OverflowError):
+                pass
+        else:
+            match = re.match(r"^.+?\.m4b\s+(.+)$", " ".join(cells), re.I)
+            if match and (size := amount(match[1])):
+                items.append(size)
+    if items and len(items) == len(book.files):
+        units = {unit for _, unit in items}
+        if len(units) == 1:
+            book.reported["Size"] = f"{sum(v for v, _ in items)} {items[0][1]}"
+        elif all(unit in ("B", "KB", "MB", "GB", "TB") for unit in units):
+            total = sum(float(v)*1024**("B","KB","MB","GB","TB").index(unit) for v, unit in items)
+            book.reported["Size"] = f"≈{total/1024**2:.2f} MB"
+    if combined:
+        total = f"{combined[0]} {combined[1]}"
+        if total != book.reported.get("Size"):
+            book.reported["Torrent total"] = total
+
+
+def listing_facts(book, doc, info):
+    sizes(book, doc.select("table tr"))
+    categories = [a.get_text(" ", strip=True) for a in doc.select('.postInfo a[rel~="category"]')]
+    if categories:
+        book.reported["Category"] = ", ".join(dict.fromkeys(categories[:4]))[:120]
+    year = re.search(r"(?:\(P\)|℗)\s*((?:19|20)\d\d)\b", info, re.I)
+    if year:
+        book.reported["Audio copyright"] = year[1]
+    if len(book.files) <= 1:
+        duration = re.search(r"\b(?:length|duration|run\s*time)\s*[:–-]\s*(\d{1,3}):([0-5]\d):([0-5]\d)\b", info, re.I)
+        if duration:
+            h, m, s = map(int, duration.groups())
+            book.seconds = h*3600 + m*60 + s
+        else:
+            duration = re.search(r"\b(\d{1,3})\s*(?:hours?|hrs?|h)\s*(?:and|,)?\s*(\d{1,2})\s*(?:minutes?|mins?|m)\b", info, re.I)
+            if duration and int(duration[2]) < 60:
+                book.seconds = int(duration[1])*3600 + int(duration[2])*60
+        count = re.search(r"\b(?:chapters\s*:\s*(\d{1,3})|(\d{1,3})\s+(?:named |embedded )?chapters)\b", info, re.I)
+        if count and not book.chapters.isdecimal():
+            book.chapters = str(int(count[1] or count[2]))
+
+
 def detail(html, url, title, byline, lang_hint):
     doc = BeautifulSoup(html, "html.parser")
     content = doc.select_one(".postContent")
@@ -85,6 +153,7 @@ def detail(html, url, title, byline, lang_hint):
     book = Book(clean_title(title, author), author, narrator, lang(doc) or lang_hint,
                 release=ref, bay=url, magnet=magnet, files=files)
     book.annotate(title + " " + info)
+    listing_facts(book, doc, info)
     if len(files) > 1:
         # Multiple chapters, parts or readings of the same work are not author packs.
         stem = re.split(r"\s+[\[(]|:", title)[0]
@@ -128,7 +197,7 @@ def search(client, author, title, page, show_all):
                     item = detail(client.read(href), href, label, byline, language_hint)
                     return asdict(item) if item else None
                 try:
-                    row = client.cached("book-v1-" + href, load, 86400)
+                    row = client.cached("book-v2-" + href, load, 86400)
                 except Problem as exc:
                     client.warnings.append(f"AudioBook Bay: {exc}")
                     continue
