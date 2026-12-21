@@ -135,24 +135,78 @@ def direct(client, book, directory, progress):
 
 
 def receive(client, book, temporary, progress, *, part=False):
+    """Retain partial HTTP files only for a queued app job, keyed to this exact media path."""
+    import hashlib
     provider = golden if book.golden else shelf
+    cache = getattr(client, "workspace", None)
+    if not cache:
+        return stream(client, provider, book, temporary, progress, part)
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if cache.is_symlink():
+        raise Problem("Unsafe transfer directory.")
+    key = hashlib.sha256(json.dumps([book.golden, book.path, book.size]).encode()).hexdigest()
+    path = cache / (key + ".part")
+    marker = path.with_suffix(".json")
+    for item in (path, marker):
+        if item.is_symlink() or (item.exists() and (not item.is_file() or item.stat().st_nlink != 1)):
+            raise Problem("Unsafe partial download.")
+    from preferences import read
+    meta = read(marker, {})
+    if not (path.exists() and meta.get("complete") and path.stat().st_size == meta.get("length")):
+        stream(client, provider, book, path, progress, part, marker, meta)
+    # Keep the checkpoint across cancellation of verification or conversion.
+    with path.open("rb") as src, temporary.open("xb") as dst:
+        shutil.copyfileobj(src, dst, 1024 * 1024)
+
+
+def stream(client, provider, book, path, progress, part, marker=None, meta=None):
+    meta = meta or {}
+    offset = path.stat().st_size if marker and path.exists() else 0
+    validator = meta.get("validator")
+    if not (validator and 0 < offset < meta.get("length", 0)):
+        offset = 0
     try:
-        with provider.open_file(client, book, "GET", part=part) as response, temporary.open("xb") as out:
-            expected = int(response.headers["Content-Length"])
-            if shutil.disk_usage(temporary.parent).free < expected:
+        client.media_range = (offset, validator) if offset else None
+        try:
+            response = provider.open_file(client, book, "GET", part=part)
+        finally:
+            client.media_range = None
+        with response:
+            length = int(response.headers["Content-Length"])
+            if getattr(response, "status_code", 200) == 206:
+                if (not offset or offset + length != meta["length"] or (book.size and book.size != meta["length"])
+                        or response.headers.get("Content-Range") != f"bytes {offset}-{offset+length-1}/{meta['length']}"):
+                    raise Problem("The server returned the wrong range of audio.")
+                field = "ETag" if validator.startswith('"') else "Last-Modified"
+                if response.headers.get(field, validator) != validator:
+                    raise Problem("The source changed during resume.")
+            else:
+                # The origin ignored Range or rejected If-Range. Never splice two versions.
+                offset = 0
+            expected = offset + length
+            if shutil.disk_usage(path.parent).free < length:
                 raise Problem("Insufficient space for this transfer.")
-            last = 0
-            start = time.monotonic()
-            for chunk in response.iter_content(256 * 1024):
-                out.write(chunk)
-                if out.tell() > expected:
-                    raise Problem("Received more data than expected.")
-                now = time.monotonic()
-                if now - last >= .25 or out.tell() == expected:
-                    progress(Transfer(out.tell(), expected, out.tell() / max(.001, now-start)))
-                    last = now
-            if out.tell() != expected:
-                raise Stalled("Incomplete transfer.")
+            with path.open("ab" if offset else "wb" if marker else "xb") as out:
+                if marker:
+                    tag = response.headers.get("ETag", "")
+                    if not tag.startswith('"'):
+                        tag = response.headers.get("Last-Modified")
+                    meta = dict(length=expected, validator=tag or (validator if offset else None))
+                    marker.write_text(json.dumps(meta))
+                last = 0
+                start = time.monotonic()
+                for chunk in response.iter_content(256 * 1024):
+                    out.write(chunk)
+                    if out.tell() > expected:
+                        raise Problem("Received more data than expected.")
+                    now = time.monotonic()
+                    if now - last >= .25 or out.tell() == expected:
+                        progress(Transfer(out.tell(), expected, (out.tell() - offset) / max(.001, now-start)))
+                        last = now
+                if out.tell() != expected:
+                    raise Stalled("Incomplete transfer.")
+            if marker:
+                marker.write_text(json.dumps(dict(meta, complete=True)))
     except requests.RequestException:
         raise Stalled("Transfer interrupted.") from None
 

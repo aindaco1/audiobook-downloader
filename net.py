@@ -51,6 +51,7 @@ class Client:
         self.next_bay = 0
         self.blocked = {}
         self.key = None
+        self.media_range = self.workspace = None
         self.warnings = []
         self.skipped_audio = []
         self.peers = {}
@@ -135,10 +136,14 @@ class Client:
                     raise Problem("Path excluded by the site's crawl rules.")
             time.sleep(max(0, self.next_bay - time.monotonic()))
             self.next_bay = time.monotonic() + 2.0
+        media = url.startswith((FILES + "/", MEDIA + "/"))
+        headers = {"Accept-Encoding": "identity"} if media else {}
+        if media and self.media_range:
+            offset, validator = self.media_range
+            headers.update({"Range": f"bytes={offset}-", "If-Range": validator})
         try:
             response = self.session.request(method, url, timeout=(4, 12) if url.startswith((BAY + "/", GOLDEN + "/")) else (6, 25), stream=True,
-                                            allow_redirects=False, headers={"Accept-Encoding": "identity"}
-                                            if url.startswith((FILES + "/", MEDIA + "/")) else {})
+                                            allow_redirects=False, headers=headers)
         except requests.RequestException as exc:
             if url.startswith(BAY + "/") and isinstance(exc, (requests.Timeout, requests.ConnectionError)):
                 reason = "Connection timed out." if isinstance(exc, requests.Timeout) else "Connection unavailable."
@@ -147,7 +152,7 @@ class Client:
                 self.blocked[host] = f"Connection to {host} failed or timed out. Retry later."
             raise Stalled(self.blocked[host]) from None
         code = response.status_code
-        if code == 200:
+        if code == 200 or (code == 206 and "Range" in headers):
             return response
         response.close()
         if url.startswith(BAY + "/") and code in (429, 502, 503, 504):
@@ -186,7 +191,7 @@ def checked_audio(response, book, part):
         response.close()
         raise Problem("The provider did not return an audio file.")
     if (not length.isascii() or not length.isdigit() or len(length) > 11
-            or not 0 < int(length) <= 12_000_000_000 or (book.size and book.size != int(length))):
+            or not 0 < int(length) <= 12_000_000_000 or (book.size and book.size != int(length) and getattr(response, "status_code", 200) != 206)):
         response.close()
         raise Problem("The file size is unavailable or does not match the listing.")
     return response

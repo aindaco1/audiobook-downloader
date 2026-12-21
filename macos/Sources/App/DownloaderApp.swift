@@ -3,7 +3,7 @@ import DustWaveUpdates
 
 @main
 struct DownloaderApp: App {
-    @StateObject private var store = Store()
+    @StateObject private var store = Store(directory: Engine.home)
     @StateObject private var updater = AppUpdateController(checkingOnLaunch: false)
     var body: some Scene {
         Window("Audiobook Downloader", id: "main") {

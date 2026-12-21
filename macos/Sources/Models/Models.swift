@@ -5,9 +5,11 @@ struct Options: Codable, Equatable {
     var sharing, auto, artwork, names, repair, expanded, hide: Bool
 }
 
-struct Edition: Decodable, Identifiable {
+struct Edition: Codable, Identifiable {
     let id: Int
-    let title, author, narrator, source, route, detail: String
+    let title, author, narrator, source: String
+    var route: String
+    let detail: String
     let collection: Bool
     var action: String {
         switch route {
@@ -31,6 +33,7 @@ struct Batch: Decodable {
     struct Item: Decodable {
         let title, status: String
         let fraction: Double?
+        var id, stage, path: String?
     }
     let updated: Double
     let running: Bool
@@ -49,4 +52,19 @@ struct Event: Decodable {
     var network: [Endpoint]?
     var progress, message, detail, link, path, error, prompt: String?
     var fraction: Double?
+}
+
+struct Download: Codable, Identifiable {
+    enum Stage: String, Codable {
+        case queued, running, pausing, paused, removing, waiting, failed, completed
+    }
+    var id = UUID()
+    let edition: Edition
+    let ticket: String
+    var force: Bool
+    var stage: Stage = .queued
+    var message = "Queued"
+    var fraction: Double?
+    var path: String?
+    var warnings: [String]?
 }

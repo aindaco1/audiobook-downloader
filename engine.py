@@ -66,6 +66,14 @@ def run(request):
     prefs = preferences.settings()
     client = Client()
     client.notify = progress
+    job = request.get("job")
+    if job:
+        import uuid
+        if str(uuid.UUID(job)).lower() != job.lower():
+            raise Problem("Invalid transfer ID.")
+        client.workspace = preferences.HOME / "Transfers" / job
+        if client.workspace.parent.is_symlink() or client.workspace.is_symlink():
+            raise Problem("Unsafe transfer directory.")
     if action == "diagnostics":
         import asyncio
         from keyring.backends.macOS import Keyring
@@ -101,6 +109,8 @@ def run(request):
         return report(path, status=status)
     # Each page keeps its own short-lived selection. A peer prompt for an
     # earlier book can outlive a search, including one with the same row index.
+    pinned = {row.get("ticket") for row in preferences.read(preferences.HOME / "downloads.json", [])
+              if row.get("stage") != "completed"}
     if action in ("find", "saved"):
         hidden, more = 0, False
         if action == "saved":
@@ -114,7 +124,7 @@ def run(request):
         ticket = os.urandom(12).hex()
         for stale in client.cache.glob("window*.json"):
             try:
-                if time.time() - stale.stat().st_mtime > 3600:
+                if stale.stem.removeprefix("window-") not in pinned and time.time() - stale.stat().st_mtime > 3600:
                     stale.unlink()
             except OSError:
                 pass
@@ -127,7 +137,7 @@ def run(request):
         raise Problem("Results have expired. Search again.")
     page = client.cache / f"window-{ticket}.json"
     cache = preferences.read(page, {})
-    if request.get("ticket") != cache.get("ticket") or time.time() - page.stat().st_mtime > 3600:
+    if request.get("ticket") != cache.get("ticket") or (ticket not in pinned and time.time() - page.stat().st_mtime > 3600):
         raise Problem("Results have expired. Search again.")
     b = Book(**cache["books"][request["id"]])
     if action == "copy":
@@ -141,7 +151,10 @@ def run(request):
         raise Problem("Unknown operation.")
     route = book_actions.route(b)
     if route == "Saved":
-        return report(library.destination(b))
+        path = library.destination(b)
+        if job and prefs["repair"] and not b.parts and (client.workspace / "repair").is_file():
+            book_actions.fix(path, progress)
+        return report(path)
     if route in ("Link", "Active"):
         raise Problem("This edition is already active or only offers a link.")
     result = None
@@ -157,6 +170,9 @@ def run(request):
     path, info = result or fallback.download(client, b, progress=progress,
                             auto=prefs["auto"] and not force, artwork=prefs["artwork"])
     if not b.parts and prefs["repair"]:
+        if job:
+            client.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+            (client.workspace / "repair").touch()
         try:
             book_actions.fix(path, progress)
             info = None

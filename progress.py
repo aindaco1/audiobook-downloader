@@ -5,6 +5,10 @@ import preferences
 QUEUE = preferences.HOME / "queue.json"
 
 
+def batch_action(ident):
+    return preferences.read(preferences.HOME / "batch-actions.json", {}).get(ident, "")
+
+
 def clock(seconds):
     minutes, sec = divmod(int(seconds), 60)
     hours, minutes = divmod(minutes, 60)

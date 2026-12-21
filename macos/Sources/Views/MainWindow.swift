@@ -30,7 +30,7 @@ struct MainWindow: View {
                 Label("Network", systemImage: "network").tag(Store.Tab.network)
             }.labelsHidden().pickerStyle(.segmented)
             ForEach(Store.Operation.allCases, id: \.self) { op in
-                if let task = store.activities[op] {
+                if let task = store.activities[op], op == .foreground || store.current == nil {
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 6) {
                             if op == .transfer {
@@ -72,7 +72,7 @@ struct MainWindow: View {
                     }
                 }
                 .padding(.vertical, 18).padding(.horizontal, 1)
-            }
+            }.id(store.tab)
         }
         .padding(.horizontal, 24).padding(.top, 16)
         .frame(minWidth: 720, maxWidth: 1080, minHeight: 530)
@@ -81,6 +81,12 @@ struct MainWindow: View {
             Button { updater.checkForUpdates() } label: { Image(systemName: "arrow.down.circle") }
                 .help("Check for updates").disabled(!updater.canCheckForUpdates || store.busy)
             SettingsLink { Image(systemName: "gearshape") }.help("Settings")
+        }
+        .task {
+            while !Task.isCancelled {
+                await store.refreshBatch()
+                try? await Task.sleep(for: .seconds(2))
+            }
         }
         .onChange(of: store.tab) { _, tab in
             if tab == .network && store.checked == nil && !store.foregroundBusy { store.checkNetwork() }
@@ -165,8 +171,11 @@ struct MainWindow: View {
                             Text(book.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
-                        Button(book.action) { store.choose(book) }
-                            .disabled(store.transferring && !["Active", "Link"].contains(book.route))
+                        if store.existing(book) != nil || store.batchItems.contains(where: { $0.title == book.title && $0.stage != "completed" && store.batch?.live == true }) {
+                            Button("View download") { store.tab = .downloads }
+                        } else {
+                            Button(book.action) { store.choose(book) }
+                        }
                         Menu {
                             Button("Copy link") { store.run("copy", "Getting link…", edition: book) }
                             if ["P2P", "Resume"].contains(book.route) {
@@ -191,32 +200,14 @@ struct MainWindow: View {
     }
 
     @ViewBuilder private var downloads: some View {
-        SectionCard(title: store.batch?.live == true ? "Live queue" : "Downloads", systemImage: "arrow.down.circle") {
-            if let batch = store.batch, !batch.items.isEmpty {
-                if !batch.live { Text("Last report · \(Date(timeIntervalSince1970: batch.updated).formatted())").foregroundStyle(.secondary) }
-                ForEach(batch.items, id: \.title) { item in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(item.title).font(.headline)
-                        if let value = item.fraction { ProgressView(value: value) }
-                        Text(item.status).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                }
-            } else {
-                Text("No pending batch downloads.").foregroundStyle(.secondary)
-            }
-        }.task {
-            while !Task.isCancelled {
-                await store.refreshBatch()
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
+        DownloadList(store: store)
         SectionCard(title: "Local audiobooks", systemImage: "waveform") {
             Text(store.options?.download ?? "").foregroundStyle(.secondary).textSelection(.enabled)
             HStack {
                 Button("Open folder") { store.openLibrary() }
                 Button("Inspect M4B…") { store.file("check") }
-                Button("Repair M4B…") { store.file("repair") }
-            }.disabled(store.busy)
+                Button("Repair M4B…") { store.file("repair") }.disabled(store.transferring)
+            }.disabled(store.foregroundBusy)
             Text("Repairs keep the original and verify the audio without re-encoding it.").font(.callout).foregroundStyle(.secondary)
         }
     }

@@ -162,3 +162,51 @@ class Integration(unittest.TestCase):
                 soulseek.credentials(create=True)
             self.assertNotIn("private data", str(failed.exception))
             self.assertEqual(vault.set_password.call_count, 1)
+
+    def test_pinned_ticket_expires_only_after_dequeue(self):
+        import os
+        book = Book("Book", "Writer", release="a"*40, magnet="magnet:one", files=["1.m4b"])
+        with patch("finder.find", return_value=([[book]], 0, False)):
+            ticket = engine.run(dict(action="find", query="Book", field="title", expanded=False, page=1))["ticket"]
+        page = preferences.CACHE / f"window-{ticket}.json"
+        os.utime(page, (1, 1))
+        queue = self.home / "downloads.json"
+        queue.write_text(json.dumps([dict(ticket=ticket, stage="paused")]))
+        request = dict(action="copy", ticket=ticket, id=0)
+        self.assertEqual(engine.run(request)["link"], book.magnet)
+        queue.write_text(json.dumps([dict(ticket=ticket, stage="completed")]))
+        self.assertRaises(Problem, engine.run, request)
+
+    def test_http_resume_checks_source_and_range(self):
+        def response(data, code=200, span="", tag='"A"'):
+            r = requests.Response()
+            r.status_code = code
+            r.headers.update({"Content-Length": str(len(data)), "ETag": tag, "Content-Range": span})
+            r._content_consumed = True
+            r.iter_content = lambda _: iter([data[:3], data[3:]])
+            return r
+        book = Book("Book", path="one", size=6)
+        for attempt, result in [(response(b"def", 206, "bytes 3-5/6"), b"abcdef"),
+                                (response(b"ABCDEF", tag='"B"'), b"ABCDEF"),
+                                (response(b"def", 206, "bytes 0-2/6"), None),
+                                (response(b"def", 206, "bytes 3-5/6", '"B"'), None)]:
+            client = engine.Client()
+            client.workspace = self.home / str(id(attempt))
+            target = client.workspace / "target"
+            def interrupt(_):
+                raise KeyboardInterrupt
+            with patch("audio.shelf.open_file", return_value=response(b"abcdef")):
+                self.assertRaises(KeyboardInterrupt, audio.receive, client, book, target, interrupt)
+            def restart(*args, **kwargs):
+                self.assertEqual(client.media_range, (3, '"A"'))
+                return attempt
+            with patch("audio.shelf.open_file", side_effect=restart) as source:
+                if result is None:
+                    self.assertRaises(Problem, audio.receive, client, book, target, Mock())
+                    self.assertFalse(target.exists())
+                else:
+                    audio.receive(client, book, target, Mock())
+                    self.assertEqual(target.read_bytes(), result)
+                    audio.receive(client, book, client.workspace / "again", Mock())
+                    source.assert_called_once()
+                self.assertIsNone(client.media_range)
