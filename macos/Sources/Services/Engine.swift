@@ -21,18 +21,38 @@ enum Engine {
         try process.run()
         input.fileHandleForWriting.write(data)
         input.fileHandleForWriting.closeFile()
-        Task.detached {
-            var result: Event?
-            do {
-                for try await line in output.fileHandleForReading.bytes.lines {
-                    guard let event = try? JSONDecoder().decode(Event.self, from: Data(line.utf8)) else { continue }
-                    if event.progress != nil { await update(event) } else { result = event }
-                }
-            } catch { result = Event(error: error.localizedDescription) }
-            process.waitUntilExit()
-            await update(result ?? Event(error: process.terminationStatus == 0
-                ? "No response from the download engine." : "Operation interrupted. Please try again."))
-        }
+        observe(process, output: output.fileHandleForReading, update: update)
         return process
+    }
+
+    static func observe(_ process: Process, output: FileHandle, update: @escaping @MainActor (Event) -> Void) {
+        // Foundation's AsyncBytes reader serializes blocking pipe reads. Give
+        // each helper its own read loop so a silent session can't delay siblings.
+        DispatchQueue.global(qos: .utility).async {
+            var result: Event?
+            var line = Data()
+            func receive() {
+                guard let event = try? JSONDecoder().decode(Event.self, from: line) else { return }
+                if event.progress != nil { DispatchQueue.main.async { update(event) } }
+                else { result = event }
+            }
+            while true {
+                let chunk = output.availableData
+                if chunk.isEmpty { break }
+                var start = chunk.startIndex
+                while let end = chunk[start...].firstIndex(of: 10) {
+                    line.append(chunk[start..<end])
+                    receive()
+                    line.removeAll(keepingCapacity: true)
+                    start = chunk.index(after: end)
+                }
+                line.append(chunk[start...])
+            }
+            if !line.isEmpty { receive() }
+            process.waitUntilExit()
+            let final = result ?? Event(error: process.terminationStatus == 0
+                ? "No response from the download engine." : "Operation interrupted. Please try again.")
+            DispatchQueue.main.async { update(final) }
+        }
     }
 }

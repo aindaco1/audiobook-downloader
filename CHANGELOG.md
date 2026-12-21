@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.8.1 · 2026-12-21
+
+- Fixed a delay that could hold up searches, Network checks and download progress while the persistent Soulseek connection was idle or waiting to reconnect.
+- Pressing **K** on the terminal home screen now opens the shared Soulseek account directly.
+
 ## 1.8.0 · 2026-12-21
 
 - Turn on **Stay connected while the Mac app is open** in Settings to sign in automatically and reconnect after temporary interruptions. This option starts off. You can keep sharing turned off independently.

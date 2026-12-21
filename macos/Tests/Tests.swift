@@ -41,6 +41,41 @@ final class Tests: XCTestCase {
     var requests: [[String: Any]] = []
     var replies: [@MainActor (Event) -> Void] = []
 
+    func testQuietSessionCannotHoldAnotherHelpersReply() async throws {
+        func reader(_ reply: @escaping @MainActor (Event) -> Void) throws -> FileHandle {
+            let process = Process(), input = Pipe(), output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/bin/cat")
+            process.standardInput = input
+            process.standardOutput = output
+            try process.run()
+            Engine.observe(process, output: output.fileHandleForReading, update: reply)
+            return input.fileHandleForWriting
+        }
+        let ready = expectation(description: "Session connected")
+        let session = try reader { if $0.progress == "Connected" { ready.fulfill() } }
+        defer { session.closeFile() }
+        session.write(Data("{\"progress\":\"Connected\"}\n".utf8))
+        await fulfillment(of: [ready], timeout: 3)
+
+        let finished = expectation(description: "Reply while the session pipe stays open")
+        var messages = [String]()
+        let job = try reader { event in
+            if let progress = event.progress { messages.append(progress) }
+            else {
+                XCTAssertEqual(event.message, "Done")
+                finished.fulfill()
+            }
+        }
+        let data = Data("ignored\n{\"progress\":\"One…\"}\n{\"progress\":\"Two\"}\n{\"message\":\"Done\"}".utf8)
+        let split = try XCTUnwrap(data.firstIndex(of: 0xe2)) + 1
+        job.write(data.prefix(split))
+        try await Task.sleep(for: .milliseconds(50))
+        job.write(data.dropFirst(split))
+        job.closeFile()
+        await fulfillment(of: [finished], timeout: 3)
+        XCTAssertEqual(messages, ["One…", "Two"])
+    }
+
     func testAppOwnedSessionIsOptInAndIndependentOfWork() async throws {
         let store = Store { payload, reply in
             self.requests.append(payload)

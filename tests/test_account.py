@@ -134,6 +134,15 @@ class AccountTests(TestCase):
             self.assertIn("signed out", await soulseek.session_status())
         asyncio.run(check())
 
+    def test_home_k_opens_account_instead_of_moving_up(self):
+        win = Mock()
+        win.getmaxyx.return_value = (20, 90)
+        win.get_wch.side_effect = ["K", "q"]
+        with patch("tui.curses.curs_set"), patch("tui.curses.has_colors", return_value=False), \
+             patch("tui.screen"), patch("tui.draw"), patch("tui.soulseek_screen") as account:
+            tui.main(win)
+        account.assert_called_once_with(win)
+
     def test_terminal_guards(self):
         with patch("sys.stdin.isatty", return_value=False):
             self.assertRaises(Problem, cli.manage_account, Obj(action="login"))

@@ -74,7 +74,7 @@ def prompt(win, label, *, secret=False):
             value += key
 
 
-def choose(win, title, rows, footer, selected=0, detail=None, empty=()):
+def choose(win, title, rows, footer, selected=0, detail=None, empty=(), *, shortcuts=()):
     while True:
         height, width = win.getmaxyx()
         count = max(1, height - (10 if detail else 7))
@@ -97,6 +97,8 @@ def choose(win, title, rows, footer, selected=0, detail=None, empty=()):
         key = win.get_wch()
         if isinstance(key, str):
             key = key.lower()
+        if key in shortcuts:
+            return key, selected
         if key in (curses.KEY_UP, "k", curses.KEY_DOWN, "j") and rows:
             selected = (selected + (-1 if key in (curses.KEY_UP, "k") else 1)) % len(rows)
         elif key != curses.KEY_RESIZE:
@@ -439,7 +441,8 @@ def main(win):
     index = 0
     while True:
         items[-1] = "K   Soulseek account · " + soulseek.configure("status").removeprefix("Soulseek ")
-        key, index = choose(win, "Audiobooks", items, "↑ ↓  Choose     Enter  Select     Q  Quit", index)
+        key, index = choose(win, "Audiobooks", items, "↑ ↓  Choose     Enter  Select     Q  Quit", index,
+                            shortcuts=("k",))
         if key in ENTER:
             key = items[index][0].lower()
         try:
