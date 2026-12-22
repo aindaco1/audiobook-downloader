@@ -105,9 +105,6 @@ def listing_facts(book, doc, info):
     categories = [a.get_text(" ", strip=True) for a in doc.select('.postInfo a[rel~="category"]')]
     if categories:
         book.reported["Category"] = ", ".join(dict.fromkeys(categories[:4]))[:120]
-    year = re.search(r"(?:\(P\)|℗)\s*((?:19|20)\d\d)\b", info, re.I)
-    if year:
-        book.reported["Audio copyright"] = year[1]
     if len(book.files) <= 1:
         duration = re.search(r"\b(?:length|duration|run\s*time)\s*[:–-]\s*(\d{1,3}):([0-5]\d):([0-5]\d)\b", info, re.I)
         if duration:

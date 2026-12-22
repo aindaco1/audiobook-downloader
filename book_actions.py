@@ -48,8 +48,8 @@ def link(client, b):
     return url
 
 
-def fix(path, progress):
+def fix(path, progress, reader=""):
     listen = WEIGHTS.is_file() and importlib.util.find_spec("whisper") is not None
     prefs = preferences.settings()
     return repair.run(path, listen=listen, names=prefs["names"], artwork=prefs["artwork"],
-                      lookup=True, progress=progress)
+                      lookup=True, reader=reader, progress=progress)

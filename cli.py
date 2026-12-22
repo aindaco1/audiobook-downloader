@@ -10,6 +10,7 @@ from pathlib import Path
 
 import audio
 import fallback
+from select_books import edition_title
 import preferences
 import network
 import soulseek
@@ -75,7 +76,7 @@ def render(groups, hidden, more, page, show_all):
             label = "Join fallback" if b.parts else "Pick" if not i else "Alternative"
             kind = " · published collection" if b.published else " · possible bundle" if b.collection else ""
             author = (b.author or "unknown author") + (" (inferred)" if b.inferred and b.author else "")
-            print("\n" + safe(f"{number}. {label}  {b.title} — {author}{kind}"))
+            print("\n" + safe(f"{number}. {label}  {edition_title(b)} — {author}{kind}"))
             print(safe(f"   Read by {b.narrator or 'unknown'} · {describe(b)}"))
             provider = "Golden Audiobooks" if b.golden else "I Am Going To Read"
             ident = b.release if b.golden or b.soul else b.shelf[:12]
@@ -120,12 +121,12 @@ def print_report(report):
         print("Warning: " + warning)
 
 
-def fix(path, dry_run=False, listen=False, names=False, artwork=True):
+def fix(path, dry_run=False, listen=False, names=False, artwork=True, reader=""):
     try:
         from repair import run
     except ImportError:
         raise Problem("Install the packages in requirements.txt to enable repair.") from None
-    result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork, lookup=True)
+    result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork, lookup=True, reader=reader)
     print(safe(f"{path.name} · {result['status']}"))
     if result["tags"]:
         print("   Fields  " + ", ".join("cover art" if tag == "covr" else tag for tag in result["tags"]))
@@ -158,7 +159,7 @@ def save(client, ident, directory, repair=False, listen=False, names=False, auto
         print(file=sys.stderr)
     print("Saved " + safe(path))
     if repair and not book.parts:
-        fix(path, listen=listen, names=names, artwork=artwork)
+        fix(path, listen=listen, names=names, artwork=artwork, reader=(client.transfer_book or book).narrator)
         report = audio.inspect(path)
     wishlist.fulfill(book, report)
     print_report(report)

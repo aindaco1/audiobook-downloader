@@ -247,13 +247,19 @@ def rules():
 def tags_for(book, tracks, rule, cover=None):
     first = tracks[0]
     if isinstance(first, MP4):
-        tags = {k: first[k] for k in ("©ART", "©nrt", "©pub", "©day", "covr", "desc", "ldes") if first.get(k)}
-        return repair.normalize(tags, title=library.title_name(book), author=book.author)
+        tags = {k: first[k] for k in ("©ART", "©pub", "©day", "covr", "desc", "ldes") if first.get(k)}
+        readers = [v for track in tracks for v in track.get("©nrt", [])]
+        if readers:
+            tags["©nrt"] = readers
+        return repair.normalize(tags, title=library.title_name(book), author=book.author, reader=book.narrator)
     title = rule.get("title") or str(first.get("TALB") or book.title)
     author = rule.get("author") or str(first.get("TPE1") or book.author)
+    readers = [name for track in tracks if track.tags for frame in track.tags.getall("TXXX")
+               if norm(frame.desc) in ("narrator", "narrators", "read by") for name in frame.text]
     values = {"©nam": title, "©alb": title, "©ART": author, "aART": author,
               "©day": rule.get("year") or first.get("TDRC"), "©gen": rule.get("genre") or first.get("TCON"),
-              "©pub": rule.get("publisher") or first.get("TPUB"), "©nrt": rule.get("narrator") or book.narrator}
+              "©pub": rule.get("publisher") or first.get("TPUB"),
+              "©nrt": rule.get("narrator") or book.narrator or book_metadata.narrators(readers)}
     tags = {key: [str(value)] for key, value in values.items() if value}
     if rule.get("damaged"):
         warning = "Source MP3s contain damaged frames. " + rule.get("damage_note", "Some speech may be missing.")

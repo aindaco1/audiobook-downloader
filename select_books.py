@@ -154,6 +154,8 @@ class Book:
         return Path(self.files[0]).suffix[1:].lower() if self.soul and self.parts else "mp3"
 
     def __post_init__(self):
+        if "Audio copyright" in self.reported:  # Older saved listings.
+            self.reported = {k: v for k, v in self.reported.items() if k != "Audio copyright"}
         # An exact release can have better credits than the public search listing.
         known = KNOWN.get(self.release, {})
         for key in ("title", "author", "lang", "narrator", "kbps", "channels", "codec", "tags", "cover", "chapters", "named"):
@@ -227,6 +229,27 @@ NARRATION = re.compile(
 LABEL = re.compile(r"(?:.*\s)?#\s*\d+(?:\.\d+)?|booktrack edition|(?:un)?abridged|"
                    r"(?:19|20)\d\d|\d+\s*k(?:bps)?|m4b|soulseek|golden", re.I)
 
+MINOR_WORDS = set("a an the and but or nor for as at by in of on per to via from into onto upon with "
+                  "near off over past than till up down out".split())
+
+
+def title_case(title):
+    """Adjust small words only. Keep names, acronyms and hyphenated words intact."""
+    def word(m):
+        token = m[0]
+        if token.lower() not in MINOR_WORDS:
+            return token
+        left = title[:m.start()].rstrip(' \t"“‘')
+        right = title[m.end():].lstrip(' \t"”’.,!?')
+        if not left or left[-1] in ":–—([{|" or not right or right[0] in ":–—)]}|":
+            return token.capitalize()
+        if len(left) == 4 and left.isdecimal() and token.lower() in ("a", "an", "the"):
+            return token.capitalize()  # A missing colon after a year, as in 2001 A Space Odyssey.
+        if token == "A" and title[m.end():].startswith("."):
+            return token  # An initial inside a name.
+        return token.lower()
+    return re.sub(r"(?<![\w'’.-])[A-Za-z]+(?![\w'’-])", word, title)
+
 
 def edition_title(book):
     """Keep genuine subtitles and parentheticals. Strip only recognized trailing credits or labels."""
@@ -245,7 +268,7 @@ def edition_title(book):
         if not match or not match.start():
             break
         title = title[:match.start()].rstrip(" -–—|")
-    return title or book.title
+    return title_case(title or book.title)
 
 
 def work_title(book):

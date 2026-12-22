@@ -1,0 +1,137 @@
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from mutagen.mp4 import MP4, Atoms
+
+import audio
+import book_metadata as meta
+import repair
+from select_books import Book, edition_title
+
+
+def box(key, value):
+    return struct.pack(">I4s", len(value) + 8, key) + value
+
+
+def audible(values):
+    entries = [struct.pack(">BH", 128, len(k)) + k + struct.pack(">HI", 1, len(v)) + v for k, v in values]
+    return box(b"meta", struct.pack(">I", len(entries)) + b"".join(entries))
+
+
+class TagPolicy(unittest.TestCase):
+    def test_generated_book_and_secondary_copyright(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"Book.m4b"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=3",
+                            "-metadata", "title=Along The Edge Of Time", "-metadata", "artist=Ann Li",
+                            "-metadata", "copyright=Old publisher", "-f", "ipod", path], check=True)
+            tags = MP4(path)
+            tags["©nrt"] = ["Sam Lee", "Robin Day"]
+            tags["©wrt"] = ["Another name"]
+            tags[meta.FREE+"COPYRIGHT"] = [b"Other notice"]
+            tags.save()
+            title = (b"TITLE", b"Keep this")
+            block = audible([title, (b"COPYRIGHT", b"Old notice")])
+            cover = box(b"cvrx", b"preserve these unrelated bytes")
+            nested = box(b"tags", block + cover + box(b"tseg", block))
+            extra = box(b"cprt", b"Other copyright") + nested
+            with path.open("r+b") as stream:
+                atoms = Atoms(stream)
+                for key in (b"moov", b"moov.udta"):
+                    atom = atoms[key]
+                    self.assertEqual(atom.offset + atom.length, path.stat().st_size)
+                    stream.seek(atom.offset)
+                    stream.write(struct.pack(">I", atom.length+len(extra)))
+                stream.seek(0, 2)
+                stream.write(extra)
+            original = path.read_bytes()
+            preview = repair.run(path, dry_run=True)
+            self.assertIn("additional copyright", preview["tags"])
+            self.assertEqual(path.read_bytes(), original)
+            result = repair.run(path)
+            backup = Path(result["backup"])
+            self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(repair.packet_hash(backup), repair.packet_hash(path))
+            self.assertEqual(repair.run(path)["status"], "unchanged")
+            self.assertFalse(repair.extra_copyright(path))
+            self.assertIn(audible([title]) + cover + box(b"tseg", audible([title])), path.read_bytes())
+            new = MP4(path)
+            self.assertFalse(any(meta.copyright_tag(k) for k in new))
+            self.assertEqual(new["©wrt"], ["Sam Lee, Robin Day"])
+            self.assertEqual(new["©nrt"], new["©wrt"])
+            self.assertEqual(new["©nam"], ["Along the Edge of Time"])
+            self.assertEqual(new["©nam"], new["©alb"])
+            self.assertEqual(audio.inspect(path)["metadata"]["narrator"], "Sam Lee, Robin Day")
+
+    def test_cast_names_and_missing_credit(self):
+        self.assertEqual(meta.narrators(["Jo A; Sam B & Jo A", "Kim C and Robin D"]), "Jo A, Sam B, Kim C, Robin D")
+        self.assertEqual(meta.narrators(["Various Narrators", "Sam", "Others"]), "Sam")
+        for label in ("Various artists", "Full Cast", "Multiple Narrators"):
+            tags = repair.normalize({"©nrt": [label], "©wrt": ["Other"]})
+            self.assertEqual(tags["©nrt"], ["Various"])
+            self.assertEqual(tags["©wrt"], tags["©nrt"])
+        tags = repair.normalize({"©wrt": ["Music credit"]})
+        self.assertNotIn("©nrt", tags)
+        self.assertEqual(tags["©wrt"], ["Music credit"])
+        self.assertEqual(repair.normalize(tags, reader="Jo Doe")["©wrt"], ["Jo Doe"])
+
+    def test_recording_lookup_supplies_credits(self):
+        tags = {"©nam": ["Orbit"], "©ART": ["Ann Li"], "©nrt": ["Various"]}
+        for readers, expected in [([{}, {}], "Various"), ([{"name":"Sam"}, {"name":"Jo"}], "Sam, Jo")]:
+            with patch("book_metadata.published_work", return_value={}), \
+                 patch("covers.catalog_product", return_value={"narrators": readers}):
+                result = meta.apply(tags, 3600, online=True)
+            self.assertEqual(result["©nrt"], [expected])
+            self.assertEqual(result["©wrt"], [expected])
+
+    def test_titles_and_sort_fields(self):
+        title = "The Map Of A City: A Walk Through The U.S. With McKay"
+        expected = "The Map of a City: A Walk Through the U.S. with McKay"
+        self.assertEqual(edition_title(Book(title)), expected)
+        self.assertEqual(edition_title(Book("What We Live For")), "What We Live For")
+        self.assertEqual(edition_title(Book("A Tale Of Two: The Return Of J. A. Smith (A Memoir)")),
+                         "A Tale of Two: The Return of J. A. Smith (A Memoir)")
+        self.assertEqual(edition_title(Book("A Room With A View")), "A Room with a View")
+        tags = repair.normalize({"©nam": [title], "sonm": [title], "soal": [title], "©ART": ["The Band"]})
+        for key in ("©nam", "©alb", "sonm", "soal"):
+            self.assertEqual(tags[key], [expected])
+        self.assertEqual(tags["©ART"], ["The Band"])
+
+    def test_split_m4bs_combine_readers_and_discard_copyright(self):
+        from join_audio import tags_for
+        with tempfile.TemporaryDirectory() as tmp:
+            tracks = []
+            for i, reader in enumerate(("Sam Lee", "Jo Day", "Sam Lee")):
+                p = Path(tmp)/f"{i}.m4b"
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                                "-metadata", "copyright=notice", "-f", "ipod", p], check=True)
+                track = MP4(p)
+                track["©nrt"] = [reader]
+                tracks.append(track)
+            tags = tags_for(Book("A Walk In The Woods", "Ann Li"), tracks, {})
+            self.assertNotIn("cprt", tags)
+            self.assertEqual(tags["©nam"], ["A Walk in the Woods"])
+            self.assertEqual(tags["©nrt"], ["Sam Lee, Jo Day"])
+            self.assertEqual(tags["©nrt"], tags["©wrt"])
+
+    def test_freeform_tags_and_aliases(self):
+        tags = {meta.FREE+"NARRATOR": [b"Full Cast"], meta.FREE+"SUBTITLE": [b"The Last Of Us"],
+                meta.FREE+"Audio Copyright": [b"notice"], "©cpy": ["notice"], "©phg": ["notice"]}
+        self.assertEqual(repair.normalize(tags), {
+            "©nrt": ["Various"], "©wrt": ["Various"], "stik": [2], "©gen": ["Audiobook"],
+            meta.FREE+"SUBTITLE": [b"The Last of Us"]})
+
+    def test_join_reads_explicit_mp3_credits(self):
+        from mutagen.id3 import ID3, TXXX
+        from join_audio import tags_for
+        class Track(dict):
+            def __init__(self, name):
+                self.tags = ID3()
+                self.tags.add(TXXX(desc="NARRATOR", text=[name]))
+        tags = tags_for(Book("Orbit", "Ann Li"), [Track("Jo Lee"), Track("Robin Day")], {})
+        self.assertEqual(tags["©wrt"], ["Jo Lee, Robin Day"])
+        self.assertEqual(tags["©nrt"], tags["©wrt"])

@@ -11,6 +11,7 @@ import tempfile
 def verify(app, home):
     os.environ.update(M4B_HOME=str(home), M4B_CACHE=str(home/"Cache"))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from mutagen.mp4 import MP4
     import join_audio
     import library
     from select_books import Book
@@ -29,7 +30,7 @@ def verify(app, home):
     (home/"book-metadata.json").write_text(json.dumps([
         dict(title="Orbit", author="A. Writer", year=1981, logline=line)]))
     assert run("diagnostics")["message"] == "Ready"
-    book = Book("Orbit", "A. Writer", lang="English", parts=2, release="ga-" + "b"*16,
+    book = Book("Orbit", "A. Writer", narrator="Jo Ward & Mia Lee", lang="English", parts=2, release="ga-" + "b"*16,
                 golden="https://example.invalid/orbit/")
     dest = library.destination(book)
     sources = join_audio.original_folder(dest, book)
@@ -54,13 +55,29 @@ def verify(app, home):
     result = run("get", id=0, ticket=ticket)
     assert result.get("path") == str(dest), result.get("error")
     assert result["facts"]["Published"] == "1981" and result["facts"]["Comments"] == line
+    joined = MP4(dest)
+    assert joined["©wrt"] == joined["©nrt"] == ["Jo Ward, Mia Lee"]
     assert len(result["chapters"]) == 2 and join_audio.fingerprint(tracks) == digest
     assert set(result["removedWishIDs"]) == {w["id"] for w in wishes if w["author"] != "Other Author"}
     assert [w["author"] for w in run("wishlist")["wishes"]] == ["Other Author"]
     run("wishlist", command="add", title=book.title)
     assert run("check", path=str(dest))["chapters"] == result["chapters"]
     assert len(run("wishlist")["wishes"]) == 2
-    print("Verified packaged engine, rejected changed tracks, verified metadata, joined two chapters and checked wishlist cleanup.")
+    test = home/"Repair.m4b"
+    test.write_bytes(dest.read_bytes())
+    before = MP4(test)
+    before["©nam"] = ["The Sky Of A City"]
+    before["©wrt"] = ["Old credit"]
+    before["cprt"] = ["Old notice"]
+    before.save()
+    catalog = home/"book-metadata.json"
+    catalog.write_text(json.dumps([dict(title="The Sky of a City", author=book.author, year=1981, logline=line)]))
+    assert "error" not in run("repair", path=str(test))
+    after = MP4(test)
+    assert after["©nam"] == after["©alb"] == ["The Sky of a City"]
+    assert "cprt" not in after and after["©wrt"] == after["©nrt"] == ["Jo Ward, Mia Lee"]
+    assert MP4(library.originals(test)/test.name)["cprt"] == ["Old notice"]
+    print("Verified packaged joins, credits, title case, copyright removal, backup and wishlist cleanup.")
 
 
 if __name__ == "__main__":

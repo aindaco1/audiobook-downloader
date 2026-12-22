@@ -18,6 +18,7 @@ import peer
 import library as storage
 import soulseek
 import wishlist
+from select_books import edition_title
 from finder import find
 from net import Client, Problem
 from progress import QUEUE, bar, clock
@@ -172,10 +173,10 @@ def check_peers(win, b, preview, result=None):
             return not preview and key in ("d", "D")
 
 
-def process(win, path, fix, joined=None, *, downloaded=None):
+def process(win, path, fix, joined=None, *, downloaded=None, reader=""):
     status = "Joined · originals in M4B Originals" if joined else "Checked"
     if fix:
-        result = fix_copy(path, indicator(win, path.name))
+        result = fix_copy(path, indicator(win, path.name), reader=reader)
         status = "Repaired · original in M4B Originals" if result["status"] == "verified" else "Checked · unchanged"
     r = joined or audio.inspect(path)
     if downloaded:
@@ -255,7 +256,7 @@ def results(win, field, query, author=""):
         def label(b):
             action = route(b)
             source = "Golden · " if b.golden else "Soulseek · " if b.soul and action != "Soulseek" else ""
-            return f"{action:8}  " + source + ("[Collection] " if b.collection else "") + b.title
+            return f"{action:8}  " + source + ("[Collection] " if b.collection else "") + edition_title(b)
         rows = [label(b) for b in books]
         warnings = list(dict.fromkeys(client.warnings))
         empty = ["No matching individual M4Bs on this page." if not all_editions else "No matches on this page."]
@@ -345,7 +346,8 @@ def results(win, field, query, author=""):
                                 progress(availability.lines()[0] + " · Checking other sources…")
                             alternate = fallback.alternatives(client, b, progress=progress) if auto else None
                             if alternate:
-                                process(win, alternate[0], prefs["repair"], downloaded=b)
+                                process(win, alternate[0], prefs["repair"], downloaded=b,
+                                        reader=(client.transfer_book or b).narrator)
                                 continue
                             if not check_peers(win, b, False, availability):
                                 continue
@@ -376,7 +378,8 @@ def results(win, field, query, author=""):
                     progress("Connecting…")
                     path, info = fallback.download(client, b, progress=progress, auto=auto, artwork=prefs["artwork"],
                                                    metadata=prefs["repair"], names=prefs["names"])
-                    process(win, path, prefs["repair"] and not b.parts, info if b.parts else None, downloaded=b)
+                    process(win, path, prefs["repair"] and not b.parts, info if b.parts else None, downloaded=b,
+                            reader=(client.transfer_book or b).narrator)
                 except KeyboardInterrupt:
                     message(win, "Stopped", ["Completed downloads remain in your library."])
                 except (Problem, OSError, RuntimeError) as exc:

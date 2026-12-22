@@ -7,13 +7,19 @@ import time
 import chapters
 import covers
 import preferences
-from select_books import norm
+from select_books import norm, title_case
 
 FREE = "----:com.apple.iTunes:"
 WARNING = FREE + "SOURCE WARNING"
 YEAR = FREE + "ORIGINAL YEAR"
 PREVIOUS = FREE + "PREVIOUS DATE"
 LOGLINE = FREE + "LOGLINE"
+COPYRIGHT = {"cprt", "©cpy", "©phg", "copyright", "audiocopyright", "recordingcopyright",
+             "copyrightnotice", "copyrightyear", "copyrightowner", "phonographiccopyright"}
+
+
+def copyright_tag(key):
+    return re.sub(r"[\s_-]", "", key.rsplit(":", 1)[-1]).casefold() in COPYRIGHT
 
 
 def text(value):
@@ -24,6 +30,48 @@ def text(value):
 
 def first(tags, key):
     return text((tags.get(key) or [""])[0])
+
+
+def narrators(values):
+    """Prefer named readers to generic cast labels. A missing single credit stays unknown."""
+    names = {}
+    cast = len(values) > 1
+    for value in values:
+        credit = text(value)
+        if norm(credit) in ("n a", "not available", "not specified"):
+            continue
+        for name in re.split(r"\s*(?:,\s*and\s+|[,;|/]|\s+(?:and|&)\s+)\s*", credit, flags=re.I):
+            key = norm(name)
+            if re.fullmatch(r"(?:various|multiple)(?: narrators?| artists?| readers?| voices)?|"
+                            r"(?:full |ensemble |a full )?cast|ensemble|others|more|et al|"
+                            r"(?:reader|narrator) \d+", key):
+                cast = True
+            elif key not in ("", "unknown", "unknown narrator", "uncredited", "none", "tbd"):
+                names.setdefault(name.casefold(), name)
+    return ", ".join(names.values()) or ("Various" if cast else "")
+
+
+def standardize(tags, readers=()):
+    """Apply the same M4B fields to source tags, joins and catalog credits."""
+    values = list(tags.get("©nrt", []))
+    for key in list(tags):
+        field = norm(key.rsplit(":", 1)[-1]) if key.startswith("----:") else ""
+        if copyright_tag(key):
+            del tags[key]
+        elif field in ("narrator", "narrators", "read by"):
+            values.extend(tags.pop(key))
+        elif field in ("series", "subtitle"):
+            tags[key] = [title_case(text(v)).encode() for v in tags[key]]
+    name = narrators(values)
+    if name in ("", "Various"):
+        name = narrators(readers) or name
+    if name:
+        tags["©nrt"] = [name]
+        tags["©wrt"] = [name]
+        for key in ("soco", "©com"):
+            if key in tags:
+                tags[key] = [name]
+    return tags
 
 
 def year(value):
@@ -100,8 +148,11 @@ def apply(tags, seconds, *, online=False):
     edition = {}
     if known and online and not local:
         info = published_work(title, author)
-        if not info.get("logline") or not first(tags, "©nrt") or not first(tags, "©pub"):
-            edition = covers.catalog_product(title, author, seconds, first(tags, "©nrt")) or {}
+        narrator = first(tags, "©nrt")
+        if narrator == "Various":
+            narrator = ""
+        if not info.get("logline") or not narrator or not first(tags, "©pub"):
+            edition = covers.catalog_product(title, author, seconds, narrator) or {}
             asin = chapters.identifier(tags)
             if any(tags.get(key) for key in chapters.ID_FIELDS) and (not asin or edition.get("asin") != asin):
                 edition = {}
@@ -123,10 +174,7 @@ def apply(tags, seconds, *, online=False):
         if str(info.get("position")).isdecimal():
             tags[FREE+"SERIES-PART"] = [str(info["position"]).encode()]
     readers = edition.get("narrators")
-    if isinstance(readers, list) and not first(tags, "©nrt"):
-        names = [text(r.get("name")) for r in readers if isinstance(r, dict)]
-        if names and all(names):
-            tags["©nrt"] = [", ".join(names)]
+    names = [r.get("name") if isinstance(r, dict) else r for r in readers] if isinstance(readers, list) else []
     if not first(tags, "©pub") and text(edition.get("publisher_name")):
         tags["©pub"] = [text(edition["publisher_name"])]
     line = text(info.get("logline")) or synopsis(edition.get("merchandising_summary"))
@@ -139,4 +187,4 @@ def apply(tags, seconds, *, online=False):
         tags["©cmt"] = [line]
         if not local:
             tags[LOGLINE] = [line.encode()]
-    return tags
+    return standardize(tags, names)

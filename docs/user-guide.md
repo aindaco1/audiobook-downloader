@@ -89,7 +89,11 @@ The **Library** button opens the download folder. Configure downloads and Soulse
 
 **Standardize metadata** sets title and album to the book title, artist and album artist to the author, and genre and media kind to Audiobook. It retains the previous descriptive genre in Original Genre. The narrator and publisher stay separate. Cover lookup can upgrade artwork when it finds a suitable match.
 
-The same settings apply to the app, CLI and TUI. On a repair or a join, the engine replaces **Comments** with a short description from your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. If no suitable sentence is available, it clears the old comment and reports the gap. Source damage warnings stay separate.
+The app, CLI and TUI share these settings. Standardization writes the same reader credit to **Narrator** and **Composer**, replacing previous composer credits when a narrator is known. It separates names with commas and uses **Various** for an unnamed cast. An unknown reader alone doesn’t imply a cast. A composer credit alone doesn’t identify a reader.
+
+Book titles, albums, existing sort titles, series and subtitles use lowercase articles and common short prepositions (up to four letters) between the first and last words. The rule keeps the spelling of names and applies to new filenames. Repairs leave existing filenames and chapter names in place. They remove copyright fields, including the extra book and chapter tags in Audible files. Original backups and source tracks retain their tags.
+
+On a repair or a join, the engine replaces **Comments** with a short description from your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. If no suitable sentence is available, it clears the old comment and reports the gap. Source damage warnings stay separate.
 
 The **Year** field uses the original publication year from the private catalog or a matching [Open Library](https://openlibrary.org/) work. A different old date stays in Previous Date. When the year is uncertain, the existing date stays under Released. The engine checks title, author, timing and any existing narrator before filling recording credits from the Audible catalog.
 

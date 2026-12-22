@@ -231,7 +231,7 @@ def run(request):
             client.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
             (client.workspace / "repair").touch()
         try:
-            book_actions.fix(path, transfer_progress)
+            book_actions.fix(path, transfer_progress, reader=(client.transfer_book or b).narrator)
             info = None
         except (Problem, OSError) as exc:
             result = report(path, info, "Saved")

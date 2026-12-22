@@ -112,7 +112,7 @@ class Fallback(unittest.TestCase):
                 patch("fallback.alternatives",return_value=("file",{})) as alt, patch("tui.process") as process:
             tui.results(win,"saved","Shortlist")
         alt.assert_called_once()
-        process.assert_called_once_with(win,"file",True, downloaded=self.book)
+        process.assert_called_once_with(win,"file",True, downloaded=self.book, reader=self.book.narrator)
 
     def test_cli_repair_and_names_default(self):
         with patch("sys.argv", ["m4b","get","id"]), patch("cli.save") as save:

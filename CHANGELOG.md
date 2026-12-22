@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.12.1 · 2026-12-22
+
+- The Mac app, CLI and TUI now write narrator credits to both Narrator and Composer. Named readers are comma-separated. An unnamed cast is credited as “Various”.
+- Post-processing removes copyright tags, including Audible book and chapter fields. New listings omit audio copyright.
+- Book titles, albums, sort titles and new filenames use lowercase articles and common short prepositions within titles. The first and last words of titles and subtitles keep their capitals.
+
 ## 1.12.0 · 2026-12-22
 
 - The Mac app, CLI and TUI now look up original publication years and short descriptions for downloads, repairs and joins. Standardizing metadata clears old Comments and writes a one-sentence description when available. Recording credits and source warnings stay separate.

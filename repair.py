@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -179,6 +180,81 @@ def write_copy(source, target, tags, chapters, language, remux):
         preserve_edits(target, tags, original)
 
 
+def audible_fields(payload):
+    """Audible meta records have a key and a list of length-prefixed values."""
+    count, = struct.unpack_from(">I", payload)
+    offset, kept = 4, []
+    for _ in range(count):
+        start = offset
+        _, length = struct.unpack_from(">BH", payload, offset)
+        offset += 3
+        key = payload[offset:offset+length].decode("latin1")
+        offset += length
+        values, = struct.unpack_from(">H", payload, offset)
+        offset += 2
+        for _ in range(values):
+            size, = struct.unpack_from(">I", payload, offset)
+            offset += 4 + size
+        if not book_metadata.copyright_tag(key):
+            kept.append(payload[start:offset])
+    if offset != len(payload):
+        raise ValueError
+    return struct.pack(">I", len(kept)) + b"".join(kept)
+
+
+def audible_tags(data, segment=False):
+    """Keep the cover and chapter records, including their titles and timing."""
+    offset, result = 0, bytearray()
+    while offset < len(data):
+        size, kind = struct.unpack_from(">I4s", data, offset)
+        if not 8 <= size <= len(data) - offset:
+            raise ValueError
+        payload = data[offset+8:offset+size]
+        if kind == b"meta":
+            payload = audible_fields(payload)
+        elif kind == b"tseg" and not segment:
+            payload = audible_tags(payload, True)
+        result.extend(struct.pack(">I4s", len(payload)+8, kind))
+        result.extend(payload)
+        offset += size
+    return bytes(result)
+
+
+def extra_copyright(path, *, remove=False):
+    """Check copyright outside the iTunes tag list. Only edit a staged copy."""
+    with path.open("r+b" if remove else "rb") as stream:
+        atoms = Atoms(stream)
+        if b"moov.udta" not in atoms:
+            return False
+        found = False
+        for atom in atoms[b"moov.udta"].children:
+            replacement = b""
+            if atom.name == b"tags":
+                if atom.length > 32 * 1024 * 1024:
+                    raise Problem("Oversized Audible metadata. Original retained.")
+                ok, raw = atom.read(stream)
+                if not ok or b"copyright" not in raw.lower():
+                    continue
+                try:
+                    clean = audible_tags(raw)
+                except (ValueError, struct.error):
+                    raise Problem("Unreadable Audible metadata. Original retained.") from None
+                if clean == raw:
+                    continue
+                replacement = struct.pack(">I4s", len(clean)+8, b"tags") + clean
+            elif not book_metadata.copyright_tag(atom.name.decode("latin1")):
+                continue
+            found = True
+            if remove:
+                # Replace removed bytes with a free box so no media offsets move.
+                space = atom.length - len(replacement)
+                if not 8 <= space <= 32 * 1024 * 1024:
+                    raise Problem("Unsupported metadata size. Original retained.")
+                stream.seek(atom.offset)
+                stream.write(replacement + struct.pack(">I4s", space, b"free") + bytes(space-8))
+        return found
+
+
 def write_tags(target, tags):
     book = MP4(target)
     if book.tags is None:
@@ -187,6 +263,7 @@ def write_tags(target, tags):
     book.tags.clear()
     book.tags.update(tags)
     book.save()
+    extra_copyright(target, remove=True)
 
 
 def verify_chapters(target, after, chapters, remux):
@@ -229,7 +306,7 @@ def nero_titles(path, markers):
 def verify(source, target, tags, chapters, language, before, remux):
     current = MP4(target)
     after = audio.inspect(target)
-    if current.tags != tags:
+    if current.tags != tags or extra_copyright(target):
         raise Problem("Tag or artwork verification failed.")
     if language and after["metadata"]["language"] not in (language, {"eng":"English","spa":"Spanish"}.get(language, language)):
         raise Problem("Language verification failed.")
@@ -242,7 +319,7 @@ def verify(source, target, tags, chapters, language, before, remux):
     return fingerprint
 
 
-def normalize(tags, *, title="", author=""):
+def normalize(tags, *, title="", author="", reader=""):
     """Return a consistent set of MP4 library fields, preserving edition details."""
     from select_books import Book, edition_title, norm
     def first(key):
@@ -251,7 +328,7 @@ def normalize(tags, *, title="", author=""):
     artist, album_artist = first("©ART"), first("aART")
     if not author or norm(author) == "unknown author":
         author = artist or album_artist
-    narrator = first("©nrt")
+    narrator = book_metadata.narrators(tags.get("©nrt", []))
     # Some stores append the readers to the author. Never infer a narrator
     # from an uncorroborated composer or split a list of actual coauthors.
     if album_artist and artist.startswith(album_artist + ", "):
@@ -262,7 +339,7 @@ def normalize(tags, *, title="", author=""):
     if not title:
         use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
         title = first("©alb") if use_album and first("©alb") else raw
-    if raw and library.component(raw, "") == title:
+    if raw and library.component(raw, "").casefold() == title.casefold():
         title = raw  # retain punctuation that cannot appear in a filename
     title = edition_title(Book(title, author, narrator)) if title else ""
     updated = dict(tags)
@@ -281,10 +358,11 @@ def normalize(tags, *, title="", author=""):
     if old:
         key = "----:com.apple.iTunes:ORIGINAL GENRE"
         updated[key] = list(dict.fromkeys([*tags.get(key, []), *old]))
-    return updated
+    return book_metadata.standardize(updated, [reader])
 
 
-def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup=False, progress=lambda msg: None):
+def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup=False,
+        reader="", progress=lambda msg: None):
     path = Path(path).expanduser().absolute()
     if path.is_symlink() or not path.is_file() or path.suffix.casefold() != ".m4b":
         raise Problem("Choose a regular .m4b file.")
@@ -331,7 +409,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     managed = path.parent.parent == library.root()
     title = path.stem if managed or not (tags.get("©nam") or tags.get("©alb")) else ""
     author = path.parent.name if managed else ""
-    tags = normalize(tags, title=title, author=author)
+    tags = normalize(tags, title=title, author=author, reader=reader or before["metadata"].get("narrator"))
     tags = book_metadata.apply(tags, before["duration"], online=lookup)
     changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
     missing = chapter_names.missing(before)
@@ -371,6 +449,8 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     if language == before["metadata"].get("language"):
         language = None
     remux = bool(rebuild or language or chapters != before["chapters"])
+    if extra_copyright(path):
+        changes["additional copyright"] = None
     summary = {"file": path.name, "original_sha256": original, "tags": list(changes),
                "language": language, "chapters": rule.get("chapters"), "status": "unchanged"}
     if not changes and not remux:

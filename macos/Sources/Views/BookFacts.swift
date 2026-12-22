@@ -10,7 +10,7 @@ struct BookFacts: View {
     private static let fields = ["Author", "Narrator", "Language", "Edition", "Version", "Files", "Output",
                                  "Chapters", "Duration", "Audio", "Channels", "Sample rate", "Bit depth", "Bitrate mode",
                                  "Size", "Source size", "Joined size", "Torrent total", "Metadata", "Artwork", "Category", "Shelf rating",
-                                 "Peer average", "Torrent created", "Audio copyright", "Publisher",
+                                 "Peer average", "Torrent created", "Publisher",
                                  "Published", "Released", "Comments", "Availability", "Source repair", "Warning"]
     var body: some View {
         if let facts, !facts.isEmpty {
