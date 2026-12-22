@@ -1,4 +1,5 @@
-"""Build one chaptered 128 kbps AAC audiobook from ordered MP3 tracks."""
+"""Build one chaptered 128 kbps AAC audiobook from ordered audio tracks."""
+import asyncio
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 from mutagen import MutagenError
+from mutagen.aac import AAC
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover
 
@@ -21,6 +23,7 @@ import library
 import golden
 import mp3_repair
 import repair
+import soulseek
 from net import API, FILES, Problem
 from progress import Stage, Transfer
 from select_books import Book, HASH, norm
@@ -63,8 +66,14 @@ def check_order(paths):
         raise Problem("Missing, duplicate or ambiguous track numbers. No files joined.")
 
 
-def download_parts(client, book, folder, progress):
-    paths = golden.tracks(client, book) if book.golden else tracks(client, book)
+def download_parts(client, book, folder, progress, peer_tracks=None):
+    if peer_tracks:
+        from soulseek_pool import request
+        progress("Checking the complete Soulseek folder…")
+        asyncio.run(request(book, progress))
+        paths = peer_tracks
+    else:
+        paths = golden.tracks(client, book) if book.golden else tracks(client, book)
     if len(paths) != book.parts:
         raise Problem("Track count changed. Search again.")
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -72,16 +81,23 @@ def download_parts(client, book, folder, progress):
     start = time.monotonic()
     done = 0
     for i, path in enumerate(paths, 1):
-        target = folder / f"{i:03}.mp3"
+        target = folder / f"{i:03}.{book.track_format}"
         def update(item):
+            if not isinstance(item, Transfer):
+                progress(item)
+                return
             if not book.size:
                 progress(Stage(f"Downloading track {i} of {book.parts}", (i-1 + item.fraction) / book.parts))
                 return
             total = done + item.done
             if total > book.size:
                 raise Problem("Tracks exceed the listed size.")
-            progress(Transfer(total, book.size, total / max(.001, time.monotonic() - start)))
-        audio.receive(client, Book(target.name, path=str(path), golden=book.golden), target, update, part=True)
+            progress(Transfer(total, book.size, total / max(.001, time.monotonic() - start), item.peers, item.idle))
+        if peer_tracks:
+            progress(f"Downloading track {i} of {book.parts} from Soulseek…")
+            soulseek.download_track(client, path, target, update)
+        else:
+            audio.receive(client, Book(target.name, path=str(path), golden=book.golden), target, update, part=True)
         done += target.stat().st_size
         files.append(target)
     if book.size and done != book.size:
@@ -97,23 +113,30 @@ def decode(files, pcm, progress, damaged=(), *, golden_source=False):
     """Preserve track padding behavior by decoding each file independently."""
     if not 2 <= len(files) <= 255 or not shutil.which("ffmpeg"):
         raise Problem("Joining requires FFmpeg and 2–255 ordered tracks.")
+    reader, demuxer = {".mp3": (MP3, "mp3"), ".m4b": (MP4, "mov"),
+                       ".m4a": (MP4, "mov"), ".aac": (AAC, "aac")}[files[0].suffix.lower()]
     try:
-        tracks = [MP3(f) for f in files]
+        tracks = [reader(f) for f in files]
     except MutagenError as exc:
-        raise Problem("Unreadable MP3 source. Originals retained.") from exc
+        raise Problem("Unreadable audio track. Originals retained.") from exc
     rates = {t.info.sample_rate for t in tracks}
     layouts = {t.info.channels for t in tracks}
     if not layouts <= {1, 2} or min(rates) <= 0:
-        raise Problem("Expected mono or stereo MP3 tracks with valid sample rates.")
+        raise Problem("Expected mono or stereo tracks with valid sample rates.")
     rate, channels = max(rates), max(layouts)
     if len(rates) > 1 and rate not in (44100, 48000):
         rate = 48000 if rate > 44100 else 44100
-    for key in ("TALB", "TPE1"):
+    for key in ("©alb", "©ART") if reader is MP4 else ("TALB", "TPE1"):
         if len({norm(str(t[key])) for t in tracks if t.get(key)}) > 1:
             raise Problem("Conflicting album or artist tags. No files joined.")
-    if any(t.get("TRCK") and re.fullmatch(r"\d+(/\d+)?", str(t["TRCK"])) and
-           int(str(t["TRCK"]).split("/")[0]) != i for i, t in enumerate(tracks, 1)):
-        raise Problem("File order conflicts with embedded track numbers.")
+    for i, track in enumerate(tracks, 1):
+        if reader is MP4:
+            index, total = (track.get("trkn") or [(0, 0)])[0]
+        else:
+            match = re.fullmatch(r"(\d+)(?:/(\d+))?", str(track.get("TRCK")))
+            index, total = (int(match[1]), int(match[2] or 0)) if match else (0, 0)
+        if index not in (0, i) or total not in (0, len(tracks)):
+            raise Problem("File order conflicts with embedded track numbers.")
     required = sum(t.info.length for t in tracks) * (channels * rate * 3 + 16_000)
     if shutil.disk_usage(pcm.parent).free < required * 1.1 + 512_000_000:
         raise Problem("Insufficient space for the temporary audio and AAC M4B.")
@@ -129,7 +152,7 @@ def decode(files, pcm, progress, damaged=(), *, golden_source=False):
             strict = [] if i in damaged else ["-xerror"]
             def attempt(path):
                 proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *strict, "-protocol_whitelist", "file",
-                                       "-f", "mp3", "-i", str(path), "-map", "0:a:0", *convert, "-f", "s24le", "-"],
+                                       "-f", demuxer, "-i", str(path), "-map", "0:a:0", *convert, "-f", "s24le", "-"],
                                       stdout=stream, stderr=subprocess.PIPE)
                 end, extra = divmod(stream.tell(), 3 * channels)
                 if not (proc.returncode or (proc.stderr and strict) or extra or end <= offsets[-1]):
@@ -152,9 +175,21 @@ def decode(files, pcm, progress, damaged=(), *, golden_source=False):
     return rate, channels, offsets, tracks
 
 
-def chapter_plan(rate, offsets, rule):
+def chapter_plan(rate, offsets, rule, files=()):
     if rule:
         marks = [(offsets[i-1] / rate + seconds, label) for i, seconds, label in rule["markers"]]
+    elif files and files[0].suffix in (".m4a", ".m4b"):
+        marks = []
+        for i, path in enumerate(files):
+            start = offsets[i] / rate
+            local = audio.inspect(path)["chapters"]
+            if not local or local[0]["start"] > 0:
+                marks.append((start, f"Chapter {len(marks)+1}"))
+            for chapter in local:
+                title = chapter["title"]
+                if chapter_names.generic(title):
+                    title = f"Chapter {len(marks)+1}"
+                marks.append((start + chapter["start"], title))
     else:
         marks = [(samples / rate, f"Chapter {i}") for i, samples in enumerate(offsets[:-1], 1)]
     chapters = repair.timed_chapters(marks, offsets[-1] / rate)
@@ -210,6 +245,9 @@ def rules():
 
 def tags_for(book, tracks, rule, cover=None):
     first = tracks[0]
+    if isinstance(first, MP4):
+        tags = {k: first[k] for k in ("©ART", "©nrt", "©pub", "©day", "covr") if first.get(k)}
+        return repair.normalize(tags, title=library.title_name(book), author=book.author)
     title = rule.get("title") or str(first.get("TALB") or book.title)
     author = rule.get("author") or str(first.get("TPE1") or book.author)
     values = {"©nam": title, "©alb": title, "©ART": author, "aART": author,
@@ -301,7 +339,8 @@ def publish(target, dest):
 
 
 def assemble(client, book, dest, progress, *, artwork=False):
-    if book.collection or not (HASH.fullmatch(book.shelf) or
+    peer_tracks = soulseek.tracks(book) if book.soul else None
+    if book.collection or not (peer_tracks or HASH.fullmatch(book.shelf) or
                                (book.golden and re.fullmatch(r"ga-[0-9a-f]{16}", book.release))):
         raise Problem("Only an individual book from a known source can be joined.")
     backup = original_folder(dest, book)
@@ -310,14 +349,14 @@ def assemble(client, book, dest, progress, *, artwork=False):
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".m4b-join-") as temp:
         root = Path(temp)
         if backup.exists():
-            files = [backup / f"{i:03}.mp3" for i in range(1, book.parts+1)]
+            files = [backup / f"{i:03}.{book.track_format}" for i in range(1, book.parts+1)]
             if not (backup / "source.sha256").is_file() or any(p.is_symlink() or not p.is_file() for p in files):
                 raise Problem("Incomplete or unrelated originals folder. No files changed.")
             key = fingerprint(files)
             if key != (backup / "source.sha256").read_text().strip():
                 raise Problem("Originals changed. No files joined.")
         else:
-            downloaded = download_parts(client, book, root / "sources", progress)
+            downloaded = download_parts(client, book, root / "sources", progress, peer_tracks)
             key = fingerprint(downloaded)
             keep_sources(root / "sources", dest, book, key)
             files = [backup / p.name for p in downloaded]
@@ -334,7 +373,7 @@ def assemble(client, book, dest, progress, *, artwork=False):
             raise Problem("Tracks changed during processing. No files joined.")
         if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:
             raise Problem("Recovered samples differ from the checked recording. Originals retained.")
-        plan = chapter_plan(rate, offsets, rule)
+        plan = chapter_plan(rate, offsets, rule, files)
         language = rule.get("language", {"English": "eng", "Spanish": "spa"}.get(book.lang, "und"))
         tags = tags_for(book, source_tags, rule)
         if artwork:

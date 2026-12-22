@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.11.0 · 2026-12-22
+
+- Scroll long search results more smoothly. Edition details wrap to fit the window and all matches stay in one list.
+- Soulseek groups ordered MP3, M4B, M4A and raw AAC parts from one peer and folder. Choose **Join** to verify the folder and convert the parts to one chaptered M4B. The app keeps the original files.
+
 ## 1.10.0 · 2026-12-22
 
 - **Find missing chapters** can now use a locally installed Whisper model to recover numbered spoken headings when a download has no usable chapter list. It preserves opening sections and recognizes book divisions.

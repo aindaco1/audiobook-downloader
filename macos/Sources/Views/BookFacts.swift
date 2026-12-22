@@ -12,17 +12,12 @@ struct BookFacts: View {
                                  "Size", "Source size", "Joined size", "Torrent total", "Metadata", "Artwork", "Category", "Shelf rating",
                                  "Peer average", "Torrent created", "Audio copyright", "Publisher",
                                  "Released", "Availability", "Source repair", "Warning"]
-    private static let summary = ["Language", "Edition", "Files", "Chapters", "Duration", "Audio", "Size"]
     var body: some View {
         if let facts, !facts.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 10) {
-                    ViewThatFits(in: .horizontal) {
-                        strip(listing ? Self.summary : ["Author", "Language", "Chapters", "Duration", "Audio", "Size"], facts)
-                        strip(["Language", "Files", "Chapters", "Duration", "Size"], facts)
-                        strip(["Files", "Chapters", "Size"], facts)
-                        strip(["Chapters", "Size"], facts)
-                    }
+                    summary(facts)
+                        .monospacedDigit().fixedSize(horizontal: false, vertical: true)
                     Button { expanded.toggle() } label: {
                         Image(systemName: "info.circle").font(.body)
                     }
@@ -63,22 +58,30 @@ struct BookFacts: View {
         }
     }
 
-    private func strip(_ keys: [String], _ data: [String: String]) -> some View {
-        HStack(spacing: 12) {
-            ForEach(keys, id: \.self) { key in
-                if key == "Size", let joined = data["Joined size"] {
-                    Text("\(joined) joined").monospacedDigit()
-                } else if key == "Size", let source = data["Source size"] {
-                    Text("\(source) source").monospacedDigit()
-                } else if let value = data[key] {
-                    if key == "Chapters" {
-                        Label(value, systemImage: "list.number")
-                            .foregroundStyle(value == "0 chapters" ? Color.orange : Color.highlight)
-                    } else {
-                        Text(value).foregroundStyle(key == "Edition" && value != "Unabridged" ? Color.orange : .secondary)
-                    }
-                }
+    // Keep one wrapping line of text per edition. Measuring several alternative
+    // stacks of labels for each incoming row is expensive during fast scrolling.
+    static func summaryFields(_ facts: [String: String], listing: Bool) -> [(key: String, value: String)] {
+        let keys = listing ? ["Language", "Edition", "Files", "Chapters", "Duration", "Audio"]
+                           : ["Author", "Language", "Chapters", "Duration", "Audio"]
+        var fields = keys.compactMap { key in facts[key].map { (key, $0) } }
+        if let size = facts["Joined size"] { fields.append(("Size", size + " joined")) }
+        else if let size = facts["Source size"] { fields.append(("Size", size + " source")) }
+        else if let size = facts["Size"] { fields.append(("Size", size)) }
+        return fields
+    }
+
+    private func summary(_ facts: [String: String]) -> Text {
+        let fields = Self.summaryFields(facts, listing: listing)
+        return fields.enumerated().reduce(Text("")) { line, item in
+            let (key, value) = item.element
+            let label: Text
+            if key == "Chapters" {
+                label = Text("\(Image(systemName: "list.number")) \(value)")
+                    .foregroundColor(value == "0 chapters" ? .orange : .highlight)
+            } else {
+                label = Text(verbatim: value).foregroundColor(key == "Edition" && value != "Unabridged" ? .orange : .secondary)
             }
-        }.monospacedDigit().fixedSize().accessibilityElement(children: .combine)
+            return item.offset == 0 ? label : Text("\(line)   \(label)")
+        }
     }
 }

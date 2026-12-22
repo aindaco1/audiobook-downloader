@@ -26,7 +26,7 @@ Scroll through all matching works in one list. Individual works appear first. **
 | I Am Going To Read | Direct HTTPS or join | File size, chapter data, ratings and votes |
 | AudioBook Bay | BitTorrent | Audio size, torrent total, category, creation date, duration and chapter count |
 | Golden Audiobooks | Direct HTTPS or join | MP3 count, combined source size, estimated duration and joined size, rate and channels |
-| Soulseek | Peer to peer | File size, duration, bitrate mode, sample rate, bit depth, free slot or queue and historical upload speed |
+| Soulseek | Peer to peer or join | Track count, size, duration, bitrate mode, sample rate, bit depth, free slot or queue and historical upload speed |
 
 A listing describes what the provider reports. The completed file is inspected separately. A torrent total can include artwork and extras. Golden estimates use short reads of the MP3 headers, up to 16 KiB per track. Combined totals require a complete set. The estimate for a join assumes 128 kb/s AAC and sample table overhead. Artwork and encoder output affect the result.
 
@@ -97,6 +97,8 @@ When a downloaded M4B has no markers or just one placeholder, the app can also l
 
 This check runs locally with `openai-whisper` installed for `/opt/homebrew/bin/python3.11` and the multilingual model at `~/.cache/whisper/base.pt`. The app never downloads a model, uploads audio or saves transcripts. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 
-**Join** converts ordered MP3 tracks to one 128 kb/s AAC M4B. This is lossy. The engine keeps original tracks in **M4B Originals**, aligns channel counts and sample rates, then encodes once. Without a verified chapter map, each track starts a chapter. For Golden downloads, a failed decode can trigger a narrowly checked repair of a repeated byte block or a short incomplete final header. The original files stay untouched.
+**Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine keeps original tracks in **M4B Originals**, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter. For Golden downloads, a failed decode can trigger a narrowly checked repair of a repeated byte block or a short incomplete final header. The original files stay untouched.
+
+Soulseek can show one **Join** result for 2–255 public files numbered consecutively from 1 in the same peer’s folder. Each set must use a single format from MP3, M4B, M4A or raw ADTS AAC. Review the title and track count before confirming. The app checks the folder listing again before downloading and stops if the filenames or sizes differ. A peer that limits search results or refuses folder requests can prevent a join. Search again or choose another edition. **Find & queue** never picks a join automatically.
 
 Metadata repairs on existing M4Bs preserve the audio packets and retain a backup before replacement. Use **Inspect** or the [CLI check command](terminal.md) to see duration, audio format, chapters, metadata and warnings.

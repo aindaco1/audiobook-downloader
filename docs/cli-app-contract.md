@@ -49,6 +49,8 @@ The `command` defaults to `status`. Local status reads the shared Keychain entry
 
 Only for `soulseek-session`, the Mac app may keep stdin open after the JSON request line. A blank line signals a settled network change. It wakes a pending retry without stopping a working session. EOF closes this notification channel. The parent and preferences still control session lifetime.
 
+For multipart results the window receives the existing `Join` route and display facts. The cached Python selection keeps ordered filenames and per-track byte counts. Before fetching parts, the local pool compares the selected folder fingerprint with the peer’s current directory listing. Individual transfers still use the same peer, path and size request.
+
 Local account status reads the session label without a network request. During a session, `network` asks the signed-in client for its own server statistics and includes the returned shared-file count in the provider detail. A missing response leaves sharing unconfirmed.
 
 The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `session` and `note` inside `account`. No password belongs in replies, logs, queue rows, persistent settings, arguments or fixtures from real accounts. Test with a fake Keychain. See [account tests](../tests/test_account.py).

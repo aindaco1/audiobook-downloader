@@ -146,6 +146,13 @@ class Book:
     # Rounded torrent sizes and listing claims must never drive byte verification.
     reported: dict = field(default_factory=dict)
 
+    # Parallel to files for a Soulseek folder. Older selections contain only a single file.
+    track_sizes: list[int] = field(default_factory=list)
+
+    @property
+    def track_format(self):
+        return Path(self.files[0]).suffix[1:].lower() if self.soul and self.parts else "mp3"
+
     def __post_init__(self):
         # An exact release can have better credits than the public search listing.
         known = KNOWN.get(self.release, {})
@@ -296,7 +303,7 @@ def grouped(books, title=""):
 def rank(books):
     """Lexicographic preferences. Bitrate breaks ties only among comparable streams."""
     def quality(b):
-        ready = bool(b.soul or b.direct or (b.magnet and not b.parts and len(b.files) <= 1))
+        ready = not b.parts and bool(b.soul or b.direct or (b.magnet and len(b.files) <= 1))
         return (ready, bool(b.parts), bool(b.direct or b.magnet), not b.collection, {"English": 3, "Spanish": 2, "": 1}.get(b.lang, 0),
                 not b.inferred,
                 2 if len(b.files) == 1 else 0 if b.files else 1, b.edition in ("unabridged", ""),

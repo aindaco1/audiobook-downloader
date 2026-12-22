@@ -48,7 +48,8 @@ def offer(b, index):
         facts["Availability"] = soulseek.availability(b)
     if b.parts:
         rule = join_audio.listing(b)
-        facts["Chapters"] = f"{len(rule['markers'])} verified markers" if rule else "Track boundaries"
+        facts["Chapters"] = (f"{len(rule['markers'])} verified markers" if rule else
+                             "Embedded or track boundaries" if b.track_format in ("m4b", "m4a") else "Track boundaries")
         if rule and rule.get("damaged"):
             facts["Warning"] = "Damaged tracks, some speech may be missing"
         if rule and rule.get("edits"):

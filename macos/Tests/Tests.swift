@@ -2,6 +2,18 @@ import XCTest
 @testable import M4BFinder
 
 final class Tests: XCTestCase {
+    @MainActor func testResultsKeepChapterWarningsAndUseOneSize() {
+        var facts = ["Author": "Jo", "Language": "English", "Edition": "Abridged", "Files": "2 M4A tracks",
+                     "Chapters": "0 chapters", "Source size": "30 MB", "Joined size": "≈52 MB", "Size": "120 MB"]
+        XCTAssertEqual(BookFacts.summaryFields(facts, listing: true).map(\.value),
+                       ["English", "Abridged", "2 M4A tracks", "0 chapters", "≈52 MB joined"])
+        facts["Joined size"] = nil
+        XCTAssertEqual(BookFacts.summaryFields(facts, listing: true).last?.value, "30 MB source")
+        facts["Source size"] = nil
+        XCTAssertEqual(BookFacts.summaryFields(facts, listing: false).map(\.value),
+                       ["Jo", "English", "0 chapters", "120 MB"])
+    }
+
     func testEngineProgress() throws {
         let event = try JSONDecoder().decode(Event.self, from: Data(#"{"progress":"Writing audio","fraction":0.55}"#.utf8))
         XCTAssertEqual(event.fraction, 0.55)
@@ -36,6 +48,17 @@ final class Tests: XCTestCase {
 }
 
 @MainActor final class ConcurrentSearchTests: XCTestCase {
+    func testSoulseekJoinNeedsExplicitConfirmation() async {
+        let store = Store { _, _ in XCTFail("Unexpected automatic transfer"); return Process() }
+        var join = edition
+        join.route = "Join"
+        store.results = Event(books: [join], ticket: "folder")
+        store.choose(join)
+        XCTAssertEqual(store.confirm?.ticket, "folder")
+        XCTAssertTrue(store.confirm?.message.contains("re-encodes") == true)
+        XCTAssertTrue(store.downloads.isEmpty)
+    }
+
     let shelf = Endpoint(name: "I Am Going To Read", state: "Reachable", detail: "", ms: 5, source: "shelf")
     let edition = Edition(id: 0, title: "First", author: "Someone", narrator: "",
                           source: "Soulseek", route: "Soulseek", detail: "", collection: false)

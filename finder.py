@@ -72,7 +72,7 @@ def extra_sources(client, author, title, sources):
                     time.sleep(.3)
                 client.peers[key] = pending.result()
                 if not client.peers[key]:
-                    client.warnings.append("Soulseek: No unlocked M4Bs matched this search.")
+                    client.warnings.append("Soulseek: No public M4Bs or ordered tracks matched this search.")
             except (Problem, OSError) as exc:
                 if isinstance(exc, (Stalled, OSError)):
                     client.unavailable["soulseek"] = str(exc)
@@ -166,7 +166,7 @@ def find(client, *, author="", title="", page=1, show_all=False, source="both", 
         ordered = rank(group)
         shown = ordered if show_all else ordered[:1]
         if not show_all:
-            for test in (lambda b: b.soul, lambda b: b.direct or b.parts):
+            for test in (lambda b: b.soul, lambda b: b.direct or b.parts, lambda b: b.soul and b.parts):
                 alternate = next((b for b in ordered if test(b)), None)
                 if alternate and alternate not in shown:
                     shown.append(alternate)

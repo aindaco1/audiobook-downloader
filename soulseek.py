@@ -231,10 +231,13 @@ async def watch(item, book, target, progress, offset):
         await asyncio.sleep(.35)
 
 
+TRACK_TYPES = (".mp3", ".m4b", ".m4a", ".aac")
+
+
 def allowed(user, path, size):
     parts = path.replace("/", "\\").split("\\")
     return (0 < len(user) <= 128 and 0 < size <= 12_000_000_000 and len(path) < 2048
-            and user.isprintable() and path.isprintable() and path.lower().endswith(".m4b")
+            and user.isprintable() and path.isprintable() and path.lower().endswith(TRACK_TYPES)
             and not any(part in (".", "..") for part in parts))
 
 
@@ -406,15 +409,7 @@ def selection_id(user, path, size):
     return "ss-" + hashlib.sha256(key).hexdigest()[:16]
 
 
-def parse(result, item, author, title):
-    """Read public file results only. A filename cannot prove chapter quality."""
-    path = item.filename
-    if not allowed(result.username, path, item.filesize):
-        return
-    remote = PureWindowsPath(path)
-    stem = without_sequence(remote.stem)
-    if re.search(r"\b(?:disc|cd|part|pt|track|chapter)\s*\d+\b|\b\d+\s+of\s+\d+\b", stem, re.I):
-        return
+def identify(remote, stem, author, title):
     # Do not treat an author's name in an unrelated parent folder as a credit.
     names = set(CATALOG["authors"]) | {"Carl Hiaasen"}
     if author:
@@ -428,7 +423,7 @@ def parse(result, item, author, title):
             break
     if len(fields) >= 2 and not by:
         by = fields[-1] if title and search_match(fields[0], title) else fields[0]
-    if author and not by and search_match(path, author):
+    if author and not by and search_match(str(remote), author):
         by = author
     name = clean_title(stem, by)
     # A matching numeric title query takes precedence over a release year.
@@ -437,6 +432,23 @@ def parse(result, item, author, title):
     name = re.sub(r"\s+[\[(](?:(?:19|20)\d\d|unabridged|\d+k(?:bps)?)[\])]$", "", name, flags=re.I)
     if not norm(name):
         return
+    if matches(Book(name, by), author, title):
+        return name, by
+
+
+def parse(result, item, author, title):
+    """A single-file candidate must be a complete M4B."""
+    path = item.filename
+    if not path.lower().endswith(".m4b") or not allowed(result.username, path, item.filesize):
+        return
+    remote = PureWindowsPath(path)
+    stem = without_sequence(remote.stem)
+    if re.search(r"\b(?:disc|cd|part|pt|track|chapter)\s*\d+\b|\b\d+\s+of\s+\d+\b", stem, re.I):
+        return
+    identity = identify(remote, stem, author, title)
+    if not identity:
+        return
+    name, by = identity
     book = Book(name, by, inferred=True, soul=result.username, path=path, size=item.filesize,
                 files=[remote.name], free_slot=result.has_free_slots, queue=result.queue_size,
                 release=selection_id(result.username, path, item.filesize))
@@ -456,29 +468,157 @@ def parse(result, item, author, title):
         book.reported["Peer average"] = f"{speed/1e6:.1f} MB/s" if speed >= 1e6 else f"{speed/1000:.1f} kB/s"
     if 8 <= bitrate <= 1536:
         book.kbps = bitrate
-    if matches(book, author, title):
+    return book
+
+
+def folder_id(user, folder, entries):
+    # Bind the selection to this peer, directory, filenames and exact sizes.
+    return selection_id(user, folder + json.dumps(sorted(entries)), sum(size for _, size in entries))
+
+
+def ordered(entries):
+    """Search responses are unordered. Accept only a single sequence from 1."""
+    from join_audio import check_order
+    if not 2 <= len(entries) <= 255:
+        raise Problem("Expected 2–255 parts.")
+    paths = [PureWindowsPath(name) for name, _ in entries]
+    if any(p.name != name or p.suffix.lower() not in TRACK_TYPES
+           for p, (name, _) in zip(paths, entries)):
+        raise Problem("Invalid track name.")
+    if len(set(paths)) != len(paths) or len({p.suffix.lower() for p in paths}) != 1:
+        raise Problem("Conflicting files in Soulseek folder.")
+
+    def number_key(path):
+        return [int(t) if t.isdecimal() else t for t in re.split(r"(\d+)", norm(path.stem))]
+
+    paths.sort(key=number_key)
+    for p in paths:
+        if re.search(r"\b(?:book|vol|volume) 0*\d+\b", norm(p.stem)):
+            raise Problem("Separate volumes cannot be joined.")
+        total = re.search(r"\b\d+ of (\d+)\b", norm(p.stem))
+        if total and int(total[1]) != len(paths):
+            raise Problem("Incomplete numbered set.")
+    # A numbered list of different M4B titles can be a series of whole books.
+    prefix = r"(?:track |chapter |part )" if paths[0].suffix.lower() == ".m4b" else r"(?:track |chapter |part )?"
+    if not all(re.match(rf"^{prefix}0*{i} ", norm(p.stem)) for i, p in enumerate(paths, 1)):
+        check_order(paths)
+    sizes = dict(entries)
+    return [(p.name, sizes[p.name]) for p in paths]
+
+
+def tracks(book):
+    """Revalidate saved selections before using even an existing originals folder."""
+    if (not book.path.endswith(("/", "\\")) or len(book.files) != book.parts
+            or len(book.track_sizes) != book.parts or any(type(n) is not int for n in book.track_sizes)
+            or sum(book.track_sizes) != book.size):
+        raise Problem("Incomplete Soulseek selection.")
+    entries = list(zip(book.files, book.track_sizes))
+    if (ordered(entries) != entries or folder_id(book.soul, book.path, entries) != book.release
+            or not all(allowed(book.soul, book.path + name, size) for name, size in entries)):
+        raise Problem("Soulseek selection changed. Search again.")
+    return [Book(book.title, soul=book.soul, path=book.path + name, size=size) for name, size in entries]
+
+
+async def confirm_folder(client, user, folder, suffix, expected):
+    """A search reply can stop at a peer's result limit, even in the middle of a book."""
+    from aioslsk.commands import PeerGetDirectoryContentCommand
+    from aioslsk.exceptions import AioSlskException
+    if (suffix not in TRACK_TYPES or not folder.endswith(("/", "\\"))
+            or not allowed(user, folder + "1" + suffix, 1)):
+        raise Problem("Invalid Soulseek folder.")
+    try:
+        rows = await client.execute(PeerGetDirectoryContentCommand(user, folder[:-1]), response=True, timeout=12)
+    except (TimeoutError, OSError, AioSlskException):
+        raise Stalled("Could not confirm the Soulseek folder. Retry when the peer is available.") from None
+    entries = [(f.filename, f.filesize) for row in rows or [] if row.name == folder[:-1]
+               for f in row.files if f.filename.lower().endswith(suffix)]
+    if not 2 <= len(entries) <= 255 or folder_id(user, folder, entries) != expected:
+        raise Problem("Incomplete or changed Soulseek folder. Search again before joining.")
+
+
+def download_track(client, track, target, progress):
+    """Use the existing pool and retain finished parts across queued pauses."""
+    import library
+    directory = library.staging()
+    library.prepare(directory)
+    cache = getattr(client, "workspace", None)
+    if not cache:
+        return download(track, target, progress, directory, shared=True)
+    library.prepare(cache)
+    saved = cache / (selection_id(track.soul, track.path, track.size) + ".part")
+    if not saved.exists():
+        download(track, saved, progress, directory, shared=True)
+    if (saved.is_symlink() or not saved.is_file() or saved.stat().st_nlink != 1
+            or saved.stat().st_size != track.size):
+        raise Problem("Invalid saved Soulseek track.")
+    with saved.open("rb") as source, target.open("xb") as output:
+        shutil.copyfileobj(source, output, 1024 * 1024)
+
+
+def folder_book(peer, folder, entries, author, title):
+    try:
+        tracks = ordered(entries)
+    except Problem:
+        return
+    remote = PureWindowsPath(folder)
+    identity = identify(remote, without_sequence(remote.name), author, title)
+    if not identity:
+        # Some peers put the title on each part inside a generic audio folder.
+        stem = re.sub(r"(?i)[\s._–—-]+(?:(?:part|pt|track|chapter|disc|cd)[\s._-]*)?0*1(?:\s+of\s+\d+)?$",
+                      "", PureWindowsPath(tracks[0][0]).stem)
+        if stem and all(norm(PureWindowsPath(name).stem).startswith(norm(stem) + " ") for name, _ in tracks):
+            identity = identify(remote / tracks[0][0], stem, author, title)
+    if not identity:
+        return
+    names, sizes = zip(*tracks)
+    book = Book(*identity, inferred=True, soul=peer.username, path=folder, size=sum(sizes),
+                files=list(names), track_sizes=list(sizes), parts=len(tracks),
+                free_slot=peer.has_free_slots, queue=peer.queue_size,
+                release=folder_id(peer.username, folder, tracks))
+    book.annotate(remote.name)
+    if not book.collection:
         return book
+
+
+def selections(peers, author, title):
+    folders = {}
+    for peer in peers:
+        for item in peer.shared_items:
+            path = item.filename
+            if not allowed(peer.username, path, item.filesize):
+                continue
+            remote = PureWindowsPath(path)
+            folder = path[:-len(remote.name)]
+            key = peer.username, folder, remote.suffix.lower()
+            _, items = folders.setdefault(key, (peer, {}))
+            items[path, item.filesize] = item
+    for (_, folder, suffix), (peer, items) in folders.items():
+        if folder and 2 <= len(items) <= 255:
+            entries = [(PureWindowsPath(path).name, size) for path, size in items]
+            group = folder_book(peer, folder, entries, author, title)
+            if group:
+                yield group
+                continue
+        if suffix == ".m4b":
+            for item in items.values():
+                if book := parse(peer, item, author, title):
+                    yield book
 
 
 async def search(client, author, title, seconds=9):
     query = " ".join(x for x in norm(f"{author} {title}").split() if len(x) > 1)
     if not query:
         raise Problem("Enter a longer search.")
-    requests = [await client.searches.search(query + " m4b")]
+    # Keep the M4B-specific search and use a second query without a format filter.
+    broad = query
     if norm(author) and title:
-        # A second, less restrictive query catches series prefixes and
-        # missing initials. parse() still checks both title and author.
         words = [w for w in norm(title).split() if len(w) > 2 and w not in ("the", "del")]
         if words:
-            requests.append(await client.searches.search(" ".join(words + [norm(author).split()[-1]])))
+            broad = " ".join(words + [norm(author).split()[-1]])
+    requests = [await client.searches.search(query + " m4b"), await client.searches.search(broad)]
     await asyncio.sleep(seconds)
-    results = {}
-    for peer in (p for req in requests for p in req.results):
-        for item in peer.shared_items:
-            book = parse(peer, item, author, title)
-            if book:
-                results[book.release] = book
-    return list(results.values())
+    peers = (peer for request in requests for peer in request.results)
+    return list(selections(peers, author, title))
 
 
 @asynccontextmanager

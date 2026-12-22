@@ -57,7 +57,7 @@ extension Store {
     private func clean(_ id: UUID) {
         guard let root = directory?.appendingPathComponent("Transfers"),
               (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return }
-        // The app owns only this job's HTTP checkpoints. Never delete a library path.
+        // The app owns only this job's checkpoints. Never delete a library path.
         try? FileManager.default.removeItem(at: root.appendingPathComponent(id.uuidString))
     }
 

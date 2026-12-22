@@ -250,7 +250,7 @@ def results(win, field, query, author=""):
             books = [b for group in groups for b in group]
         def label(b):
             action = route(b)
-            source = "Golden · " if b.golden else "Soulseek · " if b.soul and action == "Saved" else ""
+            source = "Golden · " if b.golden else "Soulseek · " if b.soul and action != "Soulseek" else ""
             return f"{action:8}  " + source + ("[Collection] " if b.collection else "") + b.title
         rows = [label(b) for b in books]
         warnings = list(dict.fromkeys(client.warnings))
@@ -275,13 +275,15 @@ def results(win, field, query, author=""):
             data = facts(b)
             order = ("Language", "Files", "Chapters", "Duration", "Audio", "Size")
             summary = " · ".join(data[k] for k in order if k in data)
-            if b.soul:
+            if b.soul and not b.parts:
                 partial = soulseek.partial_path(b, storage.staging())
                 resume = f"Resume from {partial.stat().st_size/b.size:.1%}" if partial.is_file() else b.files[0]
                 return [f"{b.author or 'Author unknown'} · {soulseek.availability(b)}", summary, resume]
             if b.parts:
                 rule = join_audio.listing(b)
-                warning = "Damaged source · some speech may be missing" if rule and rule.get("damaged") else note
+                warning = soulseek.availability(b) if b.soul else note
+                if rule and rule.get("damaged"):
+                    warning = "Damaged source · some speech may be missing"
                 sizes = " · ".join(f"{data[k]} {label}" for k, label in
                                    (("Source size", "source"), ("Joined size", "joined")) if k in data)
                 return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary, sizes or data["Output"], warning]
@@ -358,10 +360,10 @@ def results(win, field, query, author=""):
                         continue
                     if current == "Join":
                         rule = join_audio.listing(b)
-                        lines = [f"Join {b.parts} MP3 tracks into one M4B at 128 kbps AAC.",
-                                 "AAC is lossy. The original MP3s stay in M4B Originals.",
+                        lines = [f"Join {facts(b)['Files']} into one M4B at 128 kbps AAC.",
+                                 "AAC is lossy. The original tracks stay in M4B Originals.",
                                  "Use the verified chapter map for this recording." if rule else
-                                 "Only track boundaries are known. These will be labeled Chapter 1, Chapter 2…"]
+                                 "Use embedded chapters where available, otherwise mark each track."]
                         if rule and rule.get("damaged"):
                             lines.append("Damaged source · some speech may be missing. Save a recovered copy?")
                         message(win, b.title, lines, False, "Enter  Join and verify     Esc  Back")

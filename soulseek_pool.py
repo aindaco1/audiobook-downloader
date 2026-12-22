@@ -45,7 +45,9 @@ async def request(book, progress):
     else:
         raise Stalled("Could not start the shared Soulseek connection.")
     try:
-        writer.write(json.dumps([book.soul, book.path, book.size], ensure_ascii=False).encode() + b"\n")
+        selection = ([book.soul, book.path, "." + book.track_format, book.release] if book.parts
+                     else [book.soul, book.path, book.size])
+        writer.write(json.dumps(selection, ensure_ascii=False).encode() + b"\n")
         await writer.drain()
         while True:
             line = await asyncio.wait_for(reader.readline(), 60)
@@ -201,25 +203,34 @@ async def serve(idle_seconds=4, *, online=None):
                 send({"text": item} if isinstance(item, str) else asdict(item))
 
             try:
-                user, remote, size = json.loads(await asyncio.wait_for(reader.readline(), 3))
-                if (not isinstance(user, str) or not isinstance(remote, str) or type(size) is not int
-                        or not soulseek.allowed(user, remote, size)):
+                selection = json.loads(await asyncio.wait_for(reader.readline(), 3))
+                if not isinstance(selection, list) or len(selection) not in (3, 4):
+                    raise Problem("Invalid Soulseek selection.")
+                user, remote, size = selection[:3]
+                folder = len(selection) == 4
+                if folder:
+                    if not all(isinstance(field, str) for field in selection):
+                        raise Problem("Invalid Soulseek folder.")
+                elif (not isinstance(user, str) or not isinstance(remote, str) or type(size) is not int
+                      or not soulseek.allowed(user, remote, size)):
                     raise Problem("Invalid Soulseek selection.")
                 if (user, remote) in active:
                     raise Problem("This Soulseek file is already downloading.")
                 key = (user, remote)
                 active.add(key)
-                book = Book("", soul=user, path=remote, size=size)
-                # Never accept a local destination from a socket client.
-                partial = soulseek.partial_path(book, library.staging())
-                if not partial.is_file():
-                    raise Problem("The Soulseek partial file is missing.")
+                if not folder:
+                    book = Book("", soul=user, path=remote, size=size)
+                    # Never accept a local destination from a socket client.
+                    partial = soulseek.partial_path(book, library.staging())
+                    if not partial.is_file():
+                        raise Problem("The Soulseek partial file is missing.")
                 if login is None:
                     login = asyncio.create_task(connect(stack))
                 progress("Connecting to Soulseek…")
                 client = await asyncio.shield(login)
                 # EOF is cancellation. Pause this file even when its peer is silent.
-                transfer = asyncio.create_task(soulseek.receive(client, book, partial, progress))
+                transfer = asyncio.create_task(soulseek.confirm_folder(client, *selection) if folder
+                                               else soulseek.receive(client, book, partial, progress))
                 closed = asyncio.create_task(reader.read(1))
                 try:
                     await asyncio.wait((transfer, closed), return_when=asyncio.FIRST_COMPLETED)

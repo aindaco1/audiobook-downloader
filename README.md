@@ -9,7 +9,7 @@ Search for an author or title, compare recordings, and save a verified M4B in an
 On an Apple silicon Mac with macOS 15 or later, download the release ZIP, unzip it and move **Audiobook Downloader** to **Applications**. The app includes Python, FFmpeg and FFprobe. Use **Settings → Updates** to check the installed version or request an update.
 
 1. In **Search**, enter a title such as `crime punishment` or a surname such as `hemingway`. Add an author filter to narrow a title search. Both fields support phrases and Boolean expressions.
-2. Compare the language, chapter information, recording, size and source. Individual novels come first. The app favors English, then Spanish, with a preference for chaptered, single-file M4Bs. **Join** converts ordered MP3 tracks into one M4B and keeps the source tracks.
+2. Compare the language, chapter information, recording, size and source. Individual novels come first. The app favors English, then Spanish, with a preference for chaptered, single-file M4Bs. [**Join**](docs/user-guide.md#files-chapters-and-sound) converts ordered tracks into one M4B and keeps the source tracks.
 3. Choose **Download**. Follow progress in **Downloads** or return to Search while the book transfers. The default destination is `~/Desktop/Audiobooks/Author Name/Full Title.m4b`.
 
 **Wishlist** saves a title and optional author. Bookmark a result or type a book you want to find later. **Find editions** lets you compare recordings. **Find & queue** starts an exact, unambiguous single-file match. A successful, verified download removes the matching wish automatically. Failed or paused downloads stay on the list.

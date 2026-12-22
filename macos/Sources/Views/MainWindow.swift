@@ -168,8 +168,7 @@ struct MainWindow: View {
                 }
                 LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(books) { book in
-                        Divider()
-                        edition(book)
+                        edition(book).padding(.top, 14).overlay(alignment: .top) { Divider() }
                     }
                 }.id(result.ticket).disabled(store.foregroundBusy)
             }

@@ -28,7 +28,7 @@ def facts(b):
     details = {**b.reported, "Language": b.lang, "Edition": b.edition.capitalize(),
                "Files": f"{count} M4B" + (" files" if count > 1 else "") if count else ""}
     if b.parts:
-        details["Files"] = f"{b.parts} MP3 tracks"
+        details["Files"] = f"{b.parts} {b.track_format.upper()} tracks"
         details["Output"] = "One M4B · 128 kb/s AAC"
     if any("booktrack" in f.lower() for f in b.files):
         details["Version"] = "Booktrack"
@@ -80,7 +80,8 @@ def render(groups, hidden, more, page, show_all):
             provider = "Golden Audiobooks" if b.golden else "I Am Going To Read"
             ident = b.release if b.golden or b.soul else b.shelf[:12]
             if b.soul:
-                print(f"   Soulseek · {soulseek.availability(b)} · ./m4b get {ident}")
+                suffix = " · joins once at 128 kb/s AAC and keeps originals" if b.parts else ""
+                print(f"   Soulseek · {soulseek.availability(b)} · ./m4b get {ident}{suffix}")
                 print("   " + safe(soulseek.link(b)))
             elif b.parts:
                 from join_audio import listing
