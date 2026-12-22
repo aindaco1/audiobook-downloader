@@ -74,20 +74,24 @@ def candidates(path, duration):
     return [0] + [round(end - .3, 3) for end in sorted(clips)] if len(clips) <= 300 else []
 
 
+def headings(clips):
+    for start, cue in clips:
+        if heading := HEADING.match(cue):
+            lang = "es" if heading[2].lower().startswith("cap") else "en"
+            division = (number(heading[1]) or 0) if heading[1] else None
+            yield start, (lang, number(heading[3]), division)
+
+
 def spoken_plan(clips, duration, language):
     """Accept only a consecutive run from Chapter 1, never silence by itself."""
     starts, titles = [], []
     book = 0
     spanish = language == "es"
-    for start, cue in clips:
-        heading = HEADING.match(cue)
-        if not heading:
-            continue
-        n = number(heading[3])
+    for start, (lang, n, division) in headings(clips):
         # Overlapping clips can hear "Book III. Chapter 19." and then just "Chapter 19."
-        if heading[2].lower().startswith("cap") != spanish:
+        if lang != language:
             return
-        if (starts and n == len(starts) and not heading[1] and " · " in titles[-1]
+        if (starts and n == len(starts) and division is None and " · " in titles[-1]
                 and 0 < start - starts[-1] < 6):
             continue
         if n != len(starts) + 1:
@@ -95,9 +99,9 @@ def spoken_plan(clips, duration, language):
         if starts and start - starts[-1] < 15:
             return
         label = ("Capítulo " if spanish else "Chapter ") + str(n)
-        if heading[1]:
+        if division is not None:
             book += 1
-            if number(heading[1]) != book:
+            if division != book:
                 return
             label = ("Libro " if spanish else "Book ") + f"{book} · {label}"
         starts.append(start)
@@ -109,6 +113,25 @@ def spoken_plan(clips, duration, language):
         titles.insert(0, "Preliminares" if spanish else "Front Matter")
     if len(starts) <= 255:
         return dict(starts=starts, titles=titles)
+
+
+def discover_plan(starts, duration, language, cue):
+    clips = [(start, cue(start, 14)) for start in starts]
+    plan = spoken_plan(clips, duration, language)
+    if plan:
+        return plan
+    # A long clip starting at a disc announcement may also hear the next
+    # chapter. Retry shorter clips independently, keeping all earlier evidence.
+    heard = list(headings(clips))
+    if not heard:
+        return
+    short = [(start, cue(start, 7)) for start in starts]
+    plan = spoken_plan(short, duration, language)
+    if plan:
+        confirmed = list(headings(short))
+        if all(any(label == other and start <= t < start + 14 for t, other in confirmed)
+               for start, label in heard):
+            return plan
 
 
 def analyze(path, duration, labels, discover):
@@ -139,13 +162,13 @@ def analyze(path, duration, labels, discover):
     changes = {"language": {"en":"eng", "es":"spa"}[lang]}
     options = whisper.DecodingOptions(language=lang, without_timestamps=True, fp16=False, sample_len=15)
 
-    def cue(start):
-        result = model.decode(mel(start, 14), options)
+    def cue(start, length=14):
+        result = model.decode(mel(start, length), options)
         return result.text if result.avg_logprob >= -.8 and result.no_speech_prob < .5 else ""
 
     plan = None
     if discover:
-        plan = spoken_plan(((s, cue(s)) for s in candidates(path, duration)), duration, lang)
+        plan = discover_plan(candidates(path, duration), duration, lang, cue)
     elif 5 <= len(labels) <= 255 and all(re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I)
                                        for c in labels):
         plan = infer_chapters([c["title"] for c in labels], [cue(c["start"]) for c in labels])

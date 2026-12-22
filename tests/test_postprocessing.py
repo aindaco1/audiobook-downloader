@@ -12,7 +12,7 @@ import covers
 import engine
 import repair
 from net import Problem
-from speech_check import spoken_plan
+from speech_check import discover_plan, spoken_plan
 from select_books import Book
 
 
@@ -91,6 +91,31 @@ class PostProcessing(unittest.TestCase):
         spanish = [(i*100, f"Capítulo {i+1}") for i in range(4)]
         spanish[1] = (100, "Capítulo dos")
         self.assertEqual(spoken_plan(spanish, 400, "es")["titles"], [f"Capítulo {i+1}" for i in range(4)])
+
+    def test_short_clips_resolve_overlapping_disc_and_chapter_announcements(self):
+        long = {30: "Chapter one", 110: "Chapter 2", 119: "Chapter two", 310: "Chapter IV"}
+        short = {30: "Chapter 1", 110: "End of disc one", 119: "Chapter two",
+                 220: "Chapter three", 310: "Chapter 4"}
+
+        def discover():
+            return discover_plan(sorted(short), 400, "en",
+                                 lambda start, length: (long if length == 14 else short).get(start, ""))
+
+        self.assertEqual(discover(), dict(starts=[0, 30, 119, 220, 310],
+                         titles=["Front Matter", "Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]))
+        for conflict in ("Chapter 5", "Capítulo 2", "Book one. Chapter 2"):
+            long[110] = conflict
+            self.assertIsNone(discover())
+        long[110] = "Chapter 2"
+        short[220] = ""
+        self.assertIsNone(discover())
+
+    def test_no_second_pass_for_an_accepted_plan_or_no_spoken_headings(self):
+        for cues in (["Chapter one", "Chapter 2", "Chapter III", "Chapter four"], ["Music"] * 4):
+            cue = Mock(side_effect=cues)
+            plan = discover_plan([0, 100, 200, 300], 400, "en", cue)
+            self.assertEqual(bool(plan), cues[0] == "Chapter one")
+            self.assertEqual(cue.call_count, 4)
 
     def test_missing_chapters_excludes_existing_tables_and_named_sections(self):
         def missing(*titles):

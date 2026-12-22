@@ -2,6 +2,10 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.11.2 · 2026-12-22
+
+- Improved **Find missing chapters** for audiobooks with disc announcements. When the first pass hears headings but cannot confirm their order, the app retries with shorter clips and checks that every earlier heading still matches.
+
 ## 1.11.1 · 2026-12-22
 
 - Fixed a Soulseek disconnect when many peers reply to a search at once. The helper now makes room for the incoming connections without changing system settings.

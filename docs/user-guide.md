@@ -95,6 +95,8 @@ The **Library** button opens the download folder. Configure downloads and Soulse
 
 When a downloaded M4B has no markers or just one placeholder, the app can also listen for spoken headings. It samples short clips around pauses in English or Spanish recordings at least five minutes long. It requires at least four consecutive headings starting at Chapter 1. A separate opening gets its own marker. Book divisions appear alongside the chapter number. Pauses alone never create chapters.
 
+If the app hears headings but cannot confirm their order, it retries with shorter clips. This can separate a disc announcement from the chapter that follows. The shorter clips must confirm every heading heard on the first pass and form a complete sequence.
+
 This check runs locally with `openai-whisper` installed for `/opt/homebrew/bin/python3.11` and the multilingual model at `~/.cache/whisper/base.pt`. The app never downloads a model, uploads audio or saves transcripts. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 
 **Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine keeps original tracks in **M4B Originals**, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter. For Golden downloads, a failed decode can trigger a narrowly checked repair of a repeated byte block or a short incomplete final header. The original files stay untouched.
