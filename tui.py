@@ -329,10 +329,10 @@ def results(win, field, query, author=""):
                         continue
                     progress = indicator(win, b.title)
                     auto = prefs["auto"]
-                    if current in ("P2P", "Resume"):
-                        if key == "p":
-                            check_peers(win, b, True)
-                            continue
+                    if current in ("P2P", "Resume") and key == "p":
+                        check_peers(win, b, True)
+                        continue
+                    if current == "P2P":
                         availability = peer.probe(b.release, progress)
                         if not availability.ready:
                             if auto and b.author:

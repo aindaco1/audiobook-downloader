@@ -234,6 +234,27 @@ class Integration(unittest.TestCase):
                 get.assert_not_called()
                 self.assertRaises(Problem, engine.run, dict(req, ticket="expired"))
 
+    def test_retry_selects_exact_saved_release_and_checks_partial_before_peers(self):
+        import peer
+        (self.home / "settings.json").write_text(json.dumps(dict(download=str(self.home), repair=False)))
+        books = [Book("Orbit", "Writer", release=c*40, magnet="magnet:test", files=["book.m4b"])
+                 for c in "ab"]
+        chosen = books[1]
+        partial = peer.partial(chosen.release, self.home)
+        partial.mkdir()
+        (partial / "release.torrent").touch()
+        with patch("book_actions.shortlist", return_value=books):
+            self.assertFalse(engine.run(dict(action="saved", release="c"*40))["books"])
+            reply = engine.run(dict(action="saved", release=chosen.release))
+        self.assertEqual([row["route"] for row in reply["books"]], ["Resume"])
+        with patch("peer.probe") as probe, patch("fallback.download", side_effect=Problem("Incomplete")) as get, \
+             patch("wishlist.fulfill") as fulfill:
+            with self.assertRaisesRegex(Problem, "Incomplete"):
+                engine.run(dict(action="get", ticket=reply["ticket"], id=0))
+            self.assertEqual(get.call_args.args[1].release, chosen.release)
+            probe.assert_not_called()
+            fulfill.assert_not_called()
+
     def test_two_searches_keep_their_own_selections(self):
         first = Book("First", "Writer", release="a"*40, magnet="magnet:first", files=["1.m4b"])
         second = Book("Second", "Writer", release="b"*40, magnet="magnet:second", files=["2.m4b"])

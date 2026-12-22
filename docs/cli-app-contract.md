@@ -9,7 +9,7 @@
 | `settings` | None | Effective `settings` and Soulseek `enabled` |
 | `wishlist` | `command` of list, add, remove or clear. Add takes `title` and optional `author`. Remove takes `wish`. | Current `wishes` with stable IDs, cached and owned flags |
 | `find` | `field`, `query`, `expanded`. Optional `sources`, author filter, `literal`, `queue` and legacy `page` | `books`, `ticket`, `hidden`, `more`, `warnings` and optional `recommendedID` |
-| `saved` | Optional `wish` | Same result envelope for local listings |
+| `saved` | Optional `wish` or exact BitTorrent `release` | Same result envelope for local listings |
 | `copy`, `probe` | `ticket` and edition `id` | A link or a peer report |
 | `get` | `ticket` and `id`, optional job UUID and `force` | Report, error or a prompt awaiting an explicit choice |
 | `check`, `repair` | Local `path` | Report for a regular M4B |
@@ -26,6 +26,8 @@ With `searchOnly`, the engine checks only book providers and tests the enabled S
 If a provider fails during a search, the optional `unavailable` map gives the reason by source ID. The app disables those sources until a successful check. An empty result alone leaves a source available.
 
 A result ID is an index into one cached result set. A ticket is 24 lowercase hexadecimal characters. Unpinned results expire after one hour. Pending jobs pin tickets in `downloads.json`. A wish ID identifies a work and a job UUID identifies one transfer. Keep these identifiers separate.
+
+For a manual retry during a live batch countdown, the app sends the row ID as `release` in a `saved` request. It requires one matching edition with a P2P or Resume route. It persists the new job before sending `remove` to the batch and starts the regular `get` workflow with the new ticket. The batch leaves the partial on disk.
 
 For example, in an isolated home, a list after clearing can look like this.
 

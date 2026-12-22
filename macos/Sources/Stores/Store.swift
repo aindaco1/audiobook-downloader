@@ -48,6 +48,7 @@ import AppKit
         var fraction: Double?
         var peerIdle: Int?
         var stopping = false
+        var stalled: Bool { !stopping && (peerIdle ?? 0) >= 15 }
     }
     @Published private(set) var activities = [Operation: Activity]()
     private var processes = [Operation: Process]()
@@ -120,8 +121,9 @@ import AppKit
                         if let provider = event.provider { self.downloads[i].provider = provider }
                         self.downloads[i].fraction = event.fraction
                     }
-                    self.activities[op] = Activity(title: task.title, message: text, fraction: event.fraction, peerIdle: event.peerIdle)
-                    if job != nil && (event.peerIdle ?? 0) >= 15 { self.pump() }
+                    let update = Activity(title: task.title, message: text, fraction: event.fraction, peerIdle: event.peerIdle)
+                    self.activities[op] = update
+                    if job != nil && update.stalled { self.pump() }
                     return
                 }
                 self.processes[op] = nil
@@ -148,6 +150,10 @@ import AppKit
                 }
                 if let error = event.error {
                     self.failure = op == .probe ? "\(task.title) · \(error)" : error
+                    return
+                }
+                if action == "saved", let id = args["release"] as? String {
+                    self.retryBatch(id, selection: event)
                     return
                 }
                 if let options = event.settings { self.options = options; self.expanded = options.expanded }

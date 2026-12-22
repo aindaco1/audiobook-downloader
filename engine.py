@@ -143,6 +143,8 @@ def run(request):
         hidden, more = 0, False
         if action == "saved":
             books = book_actions.shortlist()
+            if "release" in request:
+                books = [b for b in books if b.magnet and b.release == request["release"]]
             if request.get("wish"):
                 books = [b for b in books if wishlist.edition_entry(b)["id"] == request["wish"]]
         else:
@@ -204,7 +206,8 @@ def run(request):
     def transfer_progress(item):
         progress(item, provider_name(client.transfer_book or b))
     force = request.get("force", False)
-    if route in ("P2P", "Resume") and not force:
+    # A saved file list lets libtorrent verify local pieces without any peers.
+    if route == "P2P" and not force:
         state = peer.probe(b.release, progress)
         if not state.ready:
             if prefs["auto"]:

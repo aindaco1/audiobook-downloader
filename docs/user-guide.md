@@ -49,7 +49,9 @@ A failed transfer, interrupted verification, skipped repair or inspection of an 
 
 **Pause** releases a slot. **Resume** queues that job again. **Remove** stops a job and drops its private HTTP checkpoints. **Clear Completed** clears history. Saved books and originals stay on disk. Interrupted active jobs reopen paused. Terminal transfers and the older batch runner operate separately.
 
-A peer check precedes BitTorrent transfers. Progress counts verified bytes of the selected M4B, excluding artwork and extras even when they share a torrent piece. Once all its pieces are verified, the app can finish checking the book without connected peers.
+**Retry Now** appears after 15 seconds without peer progress or during an older batch's retry countdown. It restarts the job when a slot is free. For a batch download the app first looks up the exact saved edition, then takes over the transfer. If it cannot identify the edition, the batch keeps the job.
+
+New BitTorrent downloads check for peers first. Resuming checks saved pieces even without peers. Progress counts verified bytes of the selected M4B, excluding artwork and extras even when they share a torrent piece. A full bar marked **Unverified** still needs a successful file check.
 
 With fallback enabled, a stall triggers a search for the same work. After 15 seconds without peer progress, a waiting book can yield its slot to a new one. A direct transfer resumes only if the server confirms the same version and byte range. A paused join may repeat decoding, encoding and verification.
 

@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.9.1 · 2026-12-22
+
+- Use **Retry Now** when a peer transfer stalls or an older batch is counting down. The app resumes the selected edition from its saved progress.
+- BitTorrent resumes check saved pieces without waiting for a connected peer. A stalled transfer at 100% shows **Unverified** until the file passes its checks.
+
 ## 1.9.0 · 2026-12-22
 
 - Scroll through all matching works in one list in the Mac app. The edition count appears above the results. **Find & queue** checks the full result set for conflicting authors.

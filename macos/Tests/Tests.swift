@@ -408,6 +408,88 @@ final class Tests: XCTestCase {
         XCTAssertEqual(makeStore(dir).batchActions["a"], "resume")
     }
 
+    func testRetryWaitsForStalledWorkerAndKeepsTheSameJob() async throws {
+        let store = makeStore()
+        store.enqueue(book("Orbit"), ticket: "original")
+        let id = store.downloads[0].id
+        replies[0](Event(progress: "Receiving", peerIdle: 14))
+        store.retry(id)
+        XCTAssertEqual(store.downloads[0].stage, .running)
+        replies[0](Event(progress: "Waiting", fraction: 0.8, peerIdle: 15))
+        XCTAssertTrue(store.stalled(store.downloads[0]))
+        store.retry(id)
+        store.retry(id)
+        XCTAssertEqual(store.downloads[0].stage, .yielding)
+        XCTAssertEqual(requests.count, 1)
+        replies[0](Event(error: "Interrupted"))
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests[1]["job"] as? String, id.uuidString)
+        XCTAssertEqual(requests[1]["ticket"] as? String, "original")
+        replies[1](Event(progress: "Waiting", peerIdle: 20))
+        store.retry(id)
+        replies[1](Event(path: "/finished.m4b"))
+        XCTAssertEqual(store.downloads[0].stage, .completed)
+        XCTAssertEqual(requests.count, 2)
+    }
+
+    func testBatchRetryMovesOnlyTheRequestedEditionIntoTheNativeQueue() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = makeStore(dir)
+        let id = String(repeating: "a", count: 40)
+        let item = Batch.Item(title: "Orbit", status: "100.0% · No connected peers · retry in 1:23",
+                              fraction: 1, id: id, stage: "running")
+        store.batch = Batch(updated: 0, running: true, items: [item])
+        store.retryBatch(id)
+        XCTAssertTrue(requests.isEmpty)
+        store.batch = Batch(updated: Date().timeIntervalSince1970, running: true, items: [item])
+        store.results = Event(ticket: "unrelated")
+        store.retryBatch(id)
+        XCTAssertEqual(requests[0]["release"] as? String, id)
+        replies[0](Event(books: [], ticket: "missing"))
+        XCTAssertTrue(store.batchActions.isEmpty)
+        XCTAssertTrue(store.downloads.isEmpty)
+        var edition = book("Orbit")
+        edition.route = "Resume"
+        let selection = Event(books: [edition], ticket: "matched")
+        store.retryBatch(id)
+        store.controlBatch(id, "pause")
+        replies[1](selection)
+        XCTAssertTrue(store.downloads.isEmpty)
+        store.controlBatch(id, "resume")
+        store.retryBatch(id)
+        replies[2](selection)
+        XCTAssertEqual(requests.count, 4)
+        XCTAssertEqual(requests[3]["ticket"] as? String, "matched")
+        XCTAssertEqual(store.results?.ticket, "unrelated")
+        XCTAssertTrue(store.batchItems.isEmpty)
+        let restored = makeStore(dir)
+        XCTAssertEqual(restored.batchActions[id], "remove")
+        XCTAssertEqual(restored.downloads.map(\.ticket), ["matched"])
+    }
+
+    func testBatchKeepsItsJobIfHandoffCannotBeSaved() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = makeStore(dir)
+        let item = Batch.Item(title: "Orbit", status: "No progress · retry in 4:00",
+                              fraction: 0.3, id: "a", stage: "running")
+        store.batch = Batch(updated: Date().timeIntervalSince1970, running: true, items: [item])
+        var edition = book("Orbit")
+        edition.route = "Resume"
+        for file in ["downloads.json", "batch-actions.json"] {
+            let blocked = dir.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+            store.retryBatch("a", selection: Event(books: [edition], ticket: "chosen"))
+            XCTAssertNotNil(store.failure)
+            XCTAssertTrue(store.downloads.isEmpty)
+            XCTAssertTrue(store.canRetryBatch(item))
+            XCTAssertTrue(requests.isEmpty)
+            try FileManager.default.removeItem(at: blocked)
+            XCTAssertTrue(makeStore(dir).downloads.isEmpty)
+        }
+    }
+
     func testParallelTransfersAndLiveLimitChanges() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -38,8 +38,8 @@ extension Store {
         persist()
     }
 
-    private func persist(_ batchOnly: Bool = false) {
-        guard let directory else { return }
+    @discardableResult private func persist(_ batchOnly: Bool = false) -> Bool {
+        guard let directory else { return true }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                      attributes: [.posixPermissions: 0o700])
@@ -47,7 +47,11 @@ extension Store {
             let data = try batchOnly ? encoder.encode(batchActions) : encoder.encode(downloads)
             let file = batchOnly ? "batch-actions.json" : "downloads.json"
             try data.write(to: directory.appendingPathComponent(file), options: .atomic)
-        } catch { failure = "Could not save the download queue. " + error.localizedDescription }
+            return true
+        } catch {
+            failure = "Could not save the download queue. " + error.localizedDescription
+            return false
+        }
     }
 
     private func clean(_ id: UUID) {
@@ -61,12 +65,21 @@ extension Store {
         downloads.first { $0.edition.title == book.title && $0.edition.author == book.author && $0.stage != .completed }
     }
 
-    func enqueue(_ edition: Edition, ticket: String, force: Bool = false) {
+    func enqueue(_ edition: Edition, ticket: String, force: Bool = false, replacingBatch id: String? = nil) {
         tab = .downloads
         info = nil
-        guard existing(edition) == nil, !inBatch(edition.title) else { return }
+        guard existing(edition) == nil, id != nil || !inBatch(edition.title) else { return }
         downloads.append(Download(edition: edition, ticket: ticket, force: force))
-        persist()
+        // Keep the old worker in charge until the replacement is safely queued.
+        guard persist() else {
+            downloads.removeLast()
+            return
+        }
+        if let id, !controlBatch(id, "remove") {
+            downloads.removeLast()
+            persist()
+            return
+        }
         pump()
     }
 
@@ -91,11 +104,8 @@ extension Store {
                 downloads[i].stage = .queued
                 downloads[i].message = "Network changed · queued to retry"
                 downloads[i].networkStall = nil
-            } else if item.stage == .running, (item.provider ?? item.edition.source) == "Soulseek",
-                      (activities[.transfer(item.id)]?.peerIdle ?? 0) >= 15 {
-                downloads[i].stage = .yielding
-                downloads[i].message = "Network changed · reconnecting…"
-                stop(.transfer(item.id))
+            } else if (item.provider ?? item.edition.source) == "Soulseek", stalled(item) {
+                yieldTransfer(i, "Network changed · reconnecting…")
             }
         }
         persist()
@@ -126,14 +136,26 @@ extension Store {
         let ending = downloads.filter { [.yielding, .pausing, .removing].contains($0.stage) }.count
         let occupied = running.count - ending
         guard fresh > 0, occupied >= limit else { return }
-        let stalled = downloads.indices.filter { i in
-            downloads[i].stage == .running && (activities[.transfer(downloads[i].id)]?.peerIdle ?? 0) >= 15
+        let waiting = downloads.indices.filter { stalled(downloads[$0]) }
+        for i in waiting.prefix(fresh + occupied - limit) {
+            yieldTransfer(i, "Waiting for peers · giving the next book a turn…")
         }
-        for i in stalled.prefix(fresh + occupied - limit) {
-            downloads[i].stage = .yielding
-            downloads[i].message = "Waiting for peers · giving the next book a turn…"
-            stop(.transfer(downloads[i].id))
-        }
+    }
+
+    func stalled(_ item: Download) -> Bool {
+        item.stage == .running && activities[.transfer(item.id)]?.stalled == true
+    }
+
+    private func yieldTransfer(_ i: Int, _ message: String) {
+        downloads[i].stage = .yielding
+        downloads[i].message = message
+        stop(.transfer(downloads[i].id))
+    }
+
+    func retry(_ id: UUID) {
+        guard let i = downloads.firstIndex(where: { $0.id == id }), stalled(downloads[i]) else { return }
+        // finish() requeues only after the old worker releases the partial.
+        yieldTransfer(i, "Retrying…")
     }
 
     func pause(_ id: UUID) { interrupt(id, removing: false) }
@@ -225,9 +247,33 @@ extension Store {
         (batch?.items ?? []).filter { batchActions[$0.id ?? ""] != "remove" }
     }
 
-    func controlBatch(_ id: String, _ action: String) {
+    func canRetryBatch(_ item: Batch.Item) -> Bool {
+        guard let id = item.id, item.stage == "running", batch?.live == true,
+              batchActions[id] != "pause", batchActions[id] != "remove" else { return false }
+        return TransferStatus(item.status, fraction: item.fraction, failed: false).retry != nil
+    }
+
+    func retryBatch(_ id: String) {
+        guard let item = batchItems.first(where: { $0.id == id }), canRetryBatch(item) else { return }
+        run("saved", "Checking saved edition…", ["release": id])
+    }
+
+    func retryBatch(_ id: String, selection: Event) {
+        guard let item = batchItems.first(where: { $0.id == id }), canRetryBatch(item) else { return }
+        guard let ticket = selection.ticket, let books = selection.books, books.count == 1,
+              let book = books.first, ["P2P", "Resume"].contains(book.route), existing(book) == nil else {
+            failure = "This edition is unavailable or already active. The original download was kept."
+            return
+        }
+        enqueue(book, ticket: ticket, replacingBatch: id)
+    }
+
+    @discardableResult func controlBatch(_ id: String, _ action: String) -> Bool {
+        let previous = batchActions[id]
         batchActions[id] = action
-        persist(true)
+        if persist(true) { return true }
+        batchActions[id] = previous
+        return false
     }
 
     func clearCompleted() {

@@ -23,7 +23,11 @@ struct DownloadList: View {
                             message: job.message + (retry ? "\nWill retry when the network changes." : ""), fraction: job.fraction,
                             active: job.stage == .running, failed: job.stage == .failed) {
                     switch job.stage {
-                    case .queued, .running: Button("Pause") { store.pause(job.id) }
+                    case .queued, .running:
+                        if store.stalled(job) {
+                            Button("Retry Now") { store.retry(job.id) }
+                        }
+                        Button("Pause") { store.pause(job.id) }
                     case .paused: Button("Resume") { store.resume(job.id) }
                     case .waiting: Button("Try anyway") { store.resume(job.id) }
                     case .failed:
@@ -48,6 +52,11 @@ struct DownloadList: View {
                                 active: report.live && !paused, failed: false) {
                         if let id = item.id {
                             if report.live {
+                                if store.canRetryBatch(item) {
+                                    Button("Retry Now") { store.retryBatch(id) }
+                                        .disabled(store.foregroundBusy)
+                                        .help("Continue this edition in the app using its saved partial.")
+                                }
                                 Button(paused ? "Resume" : "Pause") {
                                     store.controlBatch(id, paused ? "resume" : "pause")
                                 }
@@ -133,7 +142,9 @@ private struct TransferRow<Controls: View>: View {
             }
             let status = TransferStatus(message, fraction: fraction, failed: failed)
             HStack(spacing: 12) {
-                if let fraction, !message.contains("% of ") {
+                if status.waiting && fraction == 1 {
+                    Text("Unverified").foregroundStyle(.orange)
+                } else if let fraction, !message.contains("% of ") {
                     Text(fraction, format: .percent.precision(.fractionLength(1)))
                         .fontWeight(.medium).foregroundStyle(.primary)
                 }
