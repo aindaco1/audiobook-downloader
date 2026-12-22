@@ -11,6 +11,8 @@ import chapters
 import covers
 import engine
 import repair
+from net import Problem
+from speech_check import spoken_plan
 from select_books import Book
 
 
@@ -74,6 +76,72 @@ class PostProcessing(unittest.TestCase):
         with patch("covers.lookup", return_value={"products": [row, row]}):
             self.assertIsNone(covers.catalog_asin("Orbit", "Ann Li", 6000))
 
+    def test_spoken_sequence_needs_recorded_headings_in_order(self):
+        cues = [(0, "Opening"), (30, "Book one. Chapter one."), (130, "Chapter II"),
+                (230, "Book 2. Chapter 3."), (330, "Chapter four")]
+        self.assertEqual(spoken_plan(cues, 420, "en"), dict(
+            starts=[0, 30, 130, 230, 330],
+            titles=["Front Matter", "Book 1 · Chapter 1", "Chapter 2", "Book 2 · Chapter 3", "Chapter 4"]))
+        overlap = cues[:4] + [(233, "Chapter 3")] + cues[4:]
+        self.assertEqual(spoken_plan(overlap, 420, "en"), spoken_plan(cues, 420, "en"))
+        for bad in ("A pause", "In chapter 2", "Chapter 1", "Chapter 5", "Capítulo 2"):
+            self.assertIsNone(spoken_plan(cues[:2]+[(130, bad)]+cues[3:], 420, "en"))
+        self.assertIsNone(spoken_plan(cues, 1200, "en"))
+        self.assertIsNone(spoken_plan([], 420, "en"))
+        spanish = [(i*100, f"Capítulo {i+1}") for i in range(4)]
+        spanish[1] = (100, "Capítulo dos")
+        self.assertEqual(spoken_plan(spanish, 400, "es")["titles"], [f"Capítulo {i+1}" for i in range(4)])
+
+    def test_missing_chapters_excludes_existing_tables_and_named_sections(self):
+        def missing(*titles):
+            return chapters.missing(dict(chapters=[dict(title=t) for t in titles]))
+        self.assertTrue(missing())
+        self.assertTrue(missing("Orbit.mp3"))
+        self.assertTrue(missing("Track 001"))
+        self.assertFalse(missing("End Credits"))
+        self.assertFalse(missing("Chapter 1: Arrival"))
+        self.assertFalse(missing("Track 001", "Track 002"))
+
+    def test_local_discovery_is_optional_and_preserves_the_verified_audio(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "Orbit.m4b"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=8",
+                            "-f", "ipod", str(path)], check=True)
+            original = path.read_bytes()
+            plan = dict(starts=[0, 2, 4, 6], titles=[f"Chapter {n}" for n in range(1, 5)])
+            with patch("chapters.recover", return_value=None), patch("speech_check.suggest") as speech:
+                repair.run(path, dry_run=True, names=False)
+                speech.assert_not_called()
+                speech.side_effect = Problem("Missing local model")
+                self.assertIsNone(repair.run(path, dry_run=True, names=True)["chapters"])
+                speech.side_effect = None
+                speech.return_value = dict(chapters=plan)
+                result = repair.run(path, names=True)
+                self.assertTrue(speech.call_args.kwargs["discover"])
+                speech.reset_mock()
+                self.assertEqual(repair.run(path, names=True)["status"], "unchanged")
+                speech.assert_not_called()
+            backup = Path(result["backup"])
+            self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(repair.packet_hash(path), repair.packet_hash(backup))
+            self.assertEqual(repair.nero_titles(path, audio.inspect(path)["chapters"]), plan["titles"])
+
+    def test_chapter_repair_keeps_the_last_playback_tick(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "Orbit.m4b"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=3",
+                            "-movie_timescale", "600", "-f", "ipod", str(path)], check=True)
+            # End the audio edit one tick before the last AAC packet ends.
+            with path.open("r+b") as stream:
+                edits = repair.Atoms(stream)[b"moov.trak.edts"]
+                stream.seek(edits.offset + 8 + 16)
+                stream.write((1799).to_bytes(4, "big"))
+            duration = audio.inspect(path)["duration"]
+            plan = dict(starts=[0, 1], titles=["Chapter 1", "Chapter 2"])
+            with patch.dict(repair.RECIPES, {repair.file_hash(path): dict(chapters=plan)}):
+                self.assertEqual(repair.run(path)["status"], "verified")
+            self.assertEqual(audio.inspect(path)["duration"], duration)
+
     def test_no_chapters_without_local_alignment_then_lossless_repair(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "Orbit.m4b"
@@ -88,7 +156,9 @@ class PostProcessing(unittest.TestCase):
                 self.assertIsNone(repair.run(p, dry_run=True, names=False)["chapters"])
                 with patch("chapters.quiet_boundary", return_value=False):
                     self.assertIsNone(repair.run(p, dry_run=True, names=True)["chapters"])
-                result = repair.run(p, names=True)
+                with patch("speech_check.suggest") as speech:
+                    result = repair.run(p, names=True)
+                    speech.assert_not_called()
             backup = Path(result["backup"])
             self.assertEqual(backup.read_bytes(), orig)
             self.assertEqual(repair.packet_hash(p), repair.packet_hash(backup))

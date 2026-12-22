@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.10.0 · 2026-12-22
+
+- **Find missing chapters** can now use a locally installed Whisper model to recover numbered spoken headings when a download has no usable chapter list. It preserves opening sections and recognizes book divisions.
+- **Standardize metadata** renames numbered fragments to chapters while keeping their original positions. Repairs check both chapter indexes, playback duration and audio packets before replacing a file.
+
 ## 1.9.1 · 2026-12-22
 
 - Use **Retry Now** when a peer transfer stalls or an older batch is counting down. The app resumes the selected edition from its saved progress.

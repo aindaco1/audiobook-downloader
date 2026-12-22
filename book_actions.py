@@ -1,6 +1,5 @@
 """Actions shared by the terminal and the Mac window."""
 import importlib.util
-from pathlib import Path
 
 import audio
 import bay
@@ -10,6 +9,7 @@ import preferences
 import repair
 import shelf
 import soulseek
+from speech_check import WEIGHTS
 from select_books import Book, SAVED
 
 
@@ -49,6 +49,6 @@ def link(client, b):
 
 
 def fix(path, progress):
-    listen = (Path.home()/".cache/whisper/base.pt").is_file() and importlib.util.find_spec("whisper") is not None
+    listen = WEIGHTS.is_file() and importlib.util.find_spec("whisper") is not None
     prefs = preferences.settings()
     return repair.run(path, listen=listen, names=prefs["names"], artwork=prefs["artwork"], progress=progress)

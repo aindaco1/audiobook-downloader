@@ -59,7 +59,7 @@ Use the first column of the list for `ITEM_ID`. `./m4b wishlist clear --yes` cle
 ./m4b repair "/path/to/Book.m4b"
 ~~~
 
-The preview leaves the file unchanged. Online metadata requests depend on the options selected. The optional `--listen` flag uses a separately installed local Whisper model. On `get` it requires repair. Keep originals until you have checked the output.
+The preview leaves the file unchanged. Online metadata requests depend on the options selected. `--names` includes the [local spoken heading check](user-guide.md#files-chapters-and-sound) when chapters are missing. The optional `--listen` flag also checks language and existing numbered markers using Whisper. On `get` it requires repair. Keep originals until you have checked the output.
 
 ## Network
 

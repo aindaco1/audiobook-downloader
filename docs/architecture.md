@@ -38,7 +38,7 @@ The [app–engine contract](cli-app-contract.md) documents requests, events, set
 | Download and inspect | [audio.py](../audio.py) | Check container, audio packets, duration, chapters and tags. Keep incomplete bytes separate. |
 | Join | [join_audio.py](../join_audio.py), [mp3_repair.py](../mp3_repair.py) | Preserve and fingerprint ordered sources. Accept only recognized repairs. Convert mixed rates and channel layouts for one AAC encode and verify the result. |
 | Repair | [repair.py](../repair.py) | Edit a copy, retain the original, verify audio packet identity and planned changes before replacement. |
-| Match chapters and covers | [chapters.py](../chapters.py), [covers.py](../covers.py) | Preserve names and timing when a recording match is uncertain. Normalize generic labels without inventing chapter boundaries. |
+| Match chapters and covers | [chapters.py](../chapters.py), [covers.py](../covers.py), [speech_check.py](../speech_check.py) | Preserve names and timing when a recording match is uncertain. When fingerprints and catalog timing are unavailable, the optional local Whisper worker can return a sequence of spoken headings. |
 
 Recording rules live in [repairs.json](../repairs.json), [joins.json](../joins.json) and [covers.json](../covers.json). A matching title alone cannot justify reusing another recording's timing or edits.
 

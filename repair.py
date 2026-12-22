@@ -88,18 +88,37 @@ def chapter_metadata(chapters):
     return ("\n".join(lines)+"\n").encode()
 
 
-def preserve_gapless_edits(target, tags):
-    """FFmpeg 8 can remove the encoder delay but leave end padding in the edit list.
-    Shorten only the three matching container durations on our temporary copy.
-    The encoded media, timestamps and sample table must remain untouched.
-    """
+def single_edit(data):
+    """A single, normal-speed edit with an explicit starting sample."""
+    if len(data) not in (28, 36) or data[4:8] != b"elst" or data[12:16] != b"\0\0\0\1":
+        return
+    width = 8 if data[8] == 1 else 4
+    if len(data) == 20 + 2*width and data[-4:] == b"\0\1\0\0":
+        return width, int.from_bytes(data[16:16+width], "big"), int.from_bytes(data[16+width:-4], "big")
+
+
+def movie_clock(source):
+    """Reuse the original clock to avoid rounding an existing playback edit."""
+    with source.open("rb") as stream:
+        atoms = Atoms(stream)
+        if b"moov.trak.edts" in atoms:
+            edit = single_edit(atoms[b"moov.trak.edts"].read(stream)[1])
+            data = atoms[b"moov.mvhd"].read(stream)[1]
+            offset = 20 if data[0] == 1 else 12
+            scale = int.from_bytes(data[offset:offset+4], "big")
+            if edit and 500 <= scale < 2**31:
+                return scale, edit
+    return SourceTags(source).info.sample_rate, None
+
+
+def preserve_edits(target, tags, original):
+    """Shorten matching container durations only. Never edit encoded samples."""
     values = tags.get("----:com.apple.iTunes:iTunSMPB")
-    if not values or not isinstance(values[0], bytes):
+    gapless = None
+    if values and isinstance(values[0], bytes):
+        gapless = audio.gapless_samples(values[0].decode("ascii", "replace"))
+    if not original and not gapless:
         return
-    gapless = audio.gapless_samples(values[0].decode("ascii", "replace"))
-    if not gapless or not gapless[1]:
-        return
-    delay, padding, samples = gapless
     with target.open("r+b") as stream:
         atoms = Atoms(stream)
         try:
@@ -118,31 +137,34 @@ def preserve_gapless_edits(target, tags):
                     int.from_bytes(data[offset-4:offset], "big"))
 
         mv, tk, md = header(movie), header(track, True), header(media)
-        edit = edits.read(stream)[1]
-        if len(edit) not in (28, 36) or edit[4:8] != b"elst" or edit[12:16] != b"\0\0\0\1":
+        edit = single_edit(edits.read(stream)[1])
+        if not edit or not mv[3] or not md[3]:
             return
-        width = 8 if edit[8] == 1 else 4
-        if len(edit) != 20 + 2*width or edit[-4:] != b"\0\1\0\0":
+        width, length, delay = edit
+        if mv[2] != length or tk[2] != length:
             return
-        el = (edits.offset + 8 + 16, width, int.from_bytes(edit[16:16+width], "big"), None)
-        if int.from_bytes(edit[16+width:-4], "big") != delay or md[2] != sum(gapless):
+        if original and original[2] == delay and original[1] == length - 1:
+            # FFmpeg can round the tail up one movie tick when copying AAC.
+            wanted = original[1]
+        elif gapless and delay == gapless[0] and md[2] == sum(gapless):
+            scale, rate = mv[3], md[3]
+            if gapless[2] * scale % rate or length * rate != sum(gapless[1:]) * scale:
+                return
+            wanted = gapless[2] * scale // rate
+        else:
             return
-        scale, rate = mv[3], md[3]
-        if not rate or not scale or samples * scale % rate:
-            return
-        fields = (mv, tk, el)
-        if all(value * rate == (samples + padding) * scale for _, _, value, _ in fields):
-            for offset, size, _, _ in fields:
-                stream.seek(offset)
-                stream.write((samples * scale // rate).to_bytes(size, "big"))
+        for offset, size in (mv[:2], tk[:2], (edits.offset + 8 + 16, width)):
+            stream.seek(offset)
+            stream.write(wanted.to_bytes(size, "big"))
 
 
 def write_copy(source, target, tags, chapters, language, remux):
     if remux:
+        timescale, original = movie_clock(source)
         # Write both QuickTime text and Nero chapters. No audio encoder runs.
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-y", "-protocol_whitelist", "file",
                "-i", str(source), "-f", "ffmetadata", "-i", "pipe:0", "-map", "0:a:0",
-               "-map_chapters", "1", "-movie_timescale", str(SourceTags(source).info.sample_rate), "-c:a", "copy"]
+               "-map_chapters", "1", "-movie_timescale", str(timescale), "-c:a", "copy"]
         if language:
             cmd += ["-metadata:s:a:0", "language=" + language]
         result = subprocess.run(cmd + ["-f", "ipod", str(target)],
@@ -153,7 +175,7 @@ def write_copy(source, target, tags, chapters, language, remux):
         shutil.copyfile(source, target)
     write_tags(target, tags)
     if remux:
-        preserve_gapless_edits(target, tags)
+        preserve_edits(target, tags, original)
 
 
 def write_tags(target, tags):
@@ -297,11 +319,6 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
                 plan = chapter_names.suggest(tags, before)
         if plan:
             rule = {"chapters": plan}
-        if listen:
-            from speech_check import suggest
-            progress("Checking spoken language and chapter headings locally…")
-            speech = suggest(path, before, check_numbers=not rule.get("chapters"))
-            rule = {**speech, **rule}
     changes = {key: [value] for key, value in rule.get("tags", {}).items()}
     if len(tags.get("©pub", [])) > 1 and len(set(tags["©pub"])) == 1:
         changes.setdefault("©pub", tags["©pub"][:1])
@@ -317,13 +334,27 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
     author = path.parent.name if managed else ""
     tags = normalize(tags, title=title, author=author)
     changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
-    if names and tracks and not rule.get("chapters"):
+    missing = chapter_names.missing(before)
+    if names and (tracks or missing) and not rule.get("chapters"):
         import covers
         progress("Checking published chapter times against this recording…")
         plan = chapter_names.recover(path, tags, before, covers.catalog_asin)
         if plan:
             rule = dict(rule, chapters=plan)
-        else:
+    discover = names and missing and not rule.get("chapters")
+    if listen or discover:
+        from speech_check import suggest
+        progress("Checking spoken language and chapter headings locally…")
+        try:
+            speech = suggest(path, before, check_numbers=not rule.get("chapters"), discover=discover)
+            if not listen:
+                speech.pop("language", None)
+            rule = {**speech, **rule}
+        except Problem as exc:
+            if listen:
+                raise
+            progress(str(exc))
+        if discover and not rule.get("chapters"):
             progress("No verified chapter match. Keeping the existing timing.")
     if artwork:
         import covers

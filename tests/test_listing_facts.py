@@ -135,3 +135,11 @@ class ChapterLabels(unittest.TestCase):
         self.assertEqual(match(["Chapter 1","Chapter 2"]), rule)
         self.assertIsNone(match(["Track 01","My chapter"]))
         self.assertIsNone(match(["Track 01","Track 02"], "different"))
+
+    def test_fragments_keep_their_numbers_without_removing_real_names(self):
+        for names in (["Fragment 1", "Fragment 02"], ["Orbit - Fragment 1", "Orbit - Fragment 2"]):
+            self.assertEqual(self.labels(names), ["Chapter 1", "Chapter 2"])
+        self.assertEqual(self.labels(["Fragment 13"]), ["Chapter 13"])
+        self.assertEqual(self.labels(["Opening", "Fragment 1", "Credits"]), ["Opening", "Chapter 1", "Credits"])
+        named = ["Dawn - Fragment 1", "Dusk - Fragment 2", "Fragment 3: The Return"]
+        self.assertEqual(self.labels(named), named)

@@ -11,6 +11,7 @@ GENERIC = re.compile(r"(?:(?:chapter|cap[ií]tulo|track|pista|section|story|tale
 
 
 TRACK = re.compile(r"(?:(?:.+?\s*[-–—:]\s*)?(?:track|pista|file)\s*[.#:-]?\s*)?0*\d{1,3}\.?", re.I)
+FRAGMENT = re.compile(r"(?:(.+?)\s+[-–—:]\s+)?fragmento?\s*[.#:-]?\s*0*([1-9]\d{0,2})\.?", re.I)
 PART = re.compile(r"(?:part|parte)\s+0*\d{1,3}", re.I)
 NUMBERED = re.compile(r"^(chapter|cap[ií]tulo)\s*[.#:-]?\s*0*([1-9]\d*)\b", re.I)
 
@@ -30,16 +31,34 @@ def track_list(markers):
     return True
 
 
+def missing(report):
+    """A single filename is a conversion artifact, not an authored heading."""
+    markers = report["chapters"]
+    if not markers:
+        return True
+    if len(markers) != 1 or "title" not in markers[0]:
+        return False
+    title = markers[0]["title"].strip()
+    return track_list(markers) or bool(re.fullmatch(
+        r"(?:chapter|cap[ií]tulo)\s+0*1|.+\.(mp3|m4[ab]|aac|wav|flac|ogg|opus)", title, re.I))
+
+
 def standardize(markers):
     """Preserve authored subtitles, credits, part labels and story names."""
     only_tracks = track_list(markers)
+    fragments = [FRAGMENT.fullmatch(c["title"].strip()) for c in markers]
+    # Strip a repeated book title only if it is common to the entire list.
+    shared = len(fragments) > 1 and all(fragments) and len({m[1] for m in fragments}) == 1
     labels = []
     number = 0
-    for marker in markers:
+    for marker, fragment in zip(markers, fragments):
         old = marker["title"]
         title = old.strip()
         match = NUMBERED.match(title)
-        if match:
+        if fragment and (not fragment[1] or shared):
+            number = int(fragment[2])
+            title = f"Chapter {number}"
+        elif match:
             number = int(match[2])
             name = "Chapter" if match[1].lower() == "chapter" else "Capítulo"
             title = f"{name} {number}" + title[match.end():]
@@ -101,7 +120,7 @@ def unmarked(report, recipes, fingerprint):
     """Restore a known recording even if artwork or other tags have changed."""
     marks = report["chapters"]
     # A previous offline pass may already have renamed a track list to Chapter N.
-    if not track_list(marks) and not all(NUMBERED.fullmatch(m.get("title", "")) for m in marks):
+    if not track_list(marks) and not missing(report) and not all(NUMBERED.fullmatch(m.get("title", "")) for m in marks):
         return
     candidates = [r for r in recipes if r.get("packet_sha256") and r.get("chapters", {}).get("starts")
                   and abs(r.get("duration", -1) - report["duration"]) < .001]
@@ -226,7 +245,7 @@ def quiet_boundary(path, second):
 
 def recover(path, tags, report, lookup):
     """Never derive chapter counts or boundaries from silence alone."""
-    if not track_list(report["chapters"]):
+    if not track_list(report["chapters"]) and not missing(report):
         return
     asin = edition(tags, report)
     if not asin and not any(tags.get(k) for k in ID_FIELDS):

@@ -1,9 +1,34 @@
-"""Optional local speech checks for unknown editions. Never save transcripts."""
+"""Optional on-device speech checks. Only structured marker plans leave the worker."""
+import importlib.util
+import json
+from pathlib import Path
 import re
 import subprocess
-from pathlib import Path
+import sys
 
-from net import Problem
+WEIGHTS = Path.home() / ".cache/whisper/base.pt"
+HEADING = re.compile(r"^\s*(?:(?:book|libro)\s+(\w+)[\s.,:–—-]+)?(chapter|cap[ií]tulo)[\s.:–—-]+(\w+(?:[- ]\w+)?)", re.I)
+WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+SPANISH = "cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte".split()
+TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def number(text):
+    word, *rest = text.lower().replace("-", " ").split()
+    if word.isdecimal():
+        return int(word)
+    if rest and rest[0] in ("hundred", "thousand"):
+        return
+    if word in WORDS:
+        return WORDS.index(word)
+    if word in SPANISH:
+        return SPANISH.index(word)
+    if word in TENS:
+        units = WORDS.index(rest[0]) if rest and rest[0] in WORDS[1:10] else 0
+        return (TENS.index(word) + 2) * 10 + units
+    if re.fullmatch(r"c{0,2}(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})", word):
+        roman = [dict(i=1,v=5,x=10,l=50,c=100)[ch] for ch in word]
+        return sum(-v if v < nxt else v for v,nxt in zip(roman, roman[1:]+[0]))
 
 
 def infer_chapters(labels, cues):
@@ -13,16 +38,7 @@ def infer_chapters(labels, cues):
     for i, label in enumerate(labels, 1):
         if not re.fullmatch(rf"(chapter|capítulo)\s+0*{i}", label, re.I):
             return None
-    numbers = []
-    for cue in cues:
-        match = re.match(r"^\s*(?:chapter|capítulo)\s+(\d+|[IVXLCDM]+)\b", cue, re.I)
-        if not match:
-            numbers.append(None)
-        elif match[1].isdigit():
-            numbers.append(int(match[1]))
-        else:
-            roman = [dict(I=1,V=5,X=10,L=50,C=100,D=500,M=1000)[ch] for ch in match[1].upper()]
-            numbers.append(sum(-v if v < nxt else v for v,nxt in zip(roman, roman[1:]+[0])))
+    numbers = [number(m[3]) if (m := HEADING.match(cue)) else None for cue in cues]
     if 1 not in numbers:
         return None
     first = numbers.index(1)
@@ -40,49 +56,126 @@ def infer_chapters(labels, cues):
             "prefix": "Capítulo" if spanish else "Chapter"}
 
 
-def suggest(path, report, *, check_numbers=True):
-    try:
-        import numpy as np
-        import torch
-        import whisper
-    except ImportError:
-        raise Problem("Speech analysis requires openai-whisper and a local multilingual base.pt.") from None
-    weights = Path.home() / ".cache/whisper/base.pt"
-    if not weights.is_file():
-        raise Problem("Local Whisper base.pt is unavailable. No model was downloaded.")
+def candidates(path, duration):
+    """Bound the number of clips. A short book heading can precede a longer pause."""
+    result = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-xerror",
+        "-protocol_whitelist", "file", "-i", str(path), "-map", "0:a:0",
+        "-af", "silencedetect=n=-39dB:d=1.5", "-f", "null", "-"],
+        capture_output=True, check=True, timeout=300)
+    pauses = [(float(end), float(length)) for end, length in re.findall(
+        rb"silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)", result.stderr)
+        if 1 < float(end) < duration - 10]
+    clips = set()
+    for i, (end, length) in enumerate(pauses):
+        if length >= 2.5:
+            clips.add(end)
+            if i and end - length - pauses[i-1][0] < 4:
+                clips.add(pauses[i-1][0])
+    return [0] + [round(end - .3, 3) for end in sorted(clips)] if len(clips) <= 300 else []
+
+
+def spoken_plan(clips, duration, language):
+    """Accept only a consecutive run from Chapter 1, never silence by itself."""
+    starts, titles = [], []
+    book = 0
+    spanish = language == "es"
+    for start, cue in clips:
+        heading = HEADING.match(cue)
+        if not heading:
+            continue
+        n = number(heading[3])
+        # Overlapping clips can hear "Book III. Chapter 19." and then just "Chapter 19."
+        if heading[2].lower().startswith("cap") != spanish:
+            return
+        if (starts and n == len(starts) and not heading[1] and " · " in titles[-1]
+                and 0 < start - starts[-1] < 6):
+            continue
+        if n != len(starts) + 1:
+            return
+        if starts and start - starts[-1] < 15:
+            return
+        label = ("Capítulo " if spanish else "Chapter ") + str(n)
+        if heading[1]:
+            book += 1
+            if number(heading[1]) != book:
+                return
+            label = ("Libro " if spanish else "Book ") + f"{book} · {label}"
+        starts.append(start)
+        titles.append(label)
+    if len(starts) < 4 or starts[0] > 600 or duration - starts[-1] > duration / 3:
+        return
+    if starts[0] > 0:
+        starts.insert(0, 0)
+        titles.insert(0, "Preliminares" if spanish else "Front Matter")
+    if len(starts) <= 255:
+        return dict(starts=starts, titles=titles)
+
+
+def analyze(path, duration, labels, discover):
+    import numpy as np
+    import torch
+    import whisper
+
     torch.set_num_threads(min(torch.get_num_threads(), 4))
-    model = whisper.load_model(str(weights), device="cpu")
+    model = whisper.load_model(str(WEIGHTS), device="cpu")
 
     def mel(start, length):
         result = subprocess.run(["ffmpeg","-v","error","-nostdin","-ss",str(start),
                                  "-protocol_whitelist","file","-i",str(path),"-t",str(length),
                                  "-map","0:a:0","-ar","16000","-ac","1","-f","s16le","-"],
-                                capture_output=True)
-        if result.returncode or not result.stdout:
-            raise Problem("Could not read a speech sample.")
+                                capture_output=True, check=True, timeout=20)
         samples = np.frombuffer(result.stdout, dtype="<i2").astype(np.float32) / 32768.
         return whisper.log_mel_spectrogram(whisper.pad_or_trim(samples))
 
-    if report["duration"] < 300:
-        return {}
     languages = []
     for fraction in (.11, .51, .89):
-        _, scores = model.detect_language(mel(report["duration"] * fraction, 30))
+        _, scores = model.detect_language(mel(duration * fraction, 30))
         lang = max(scores, key=scores.get)
         if lang not in ("en","es") or scores[lang] < .95:
             return {}
         languages.append(lang)
     if len(set(languages)) != 1:
         return {}
-    changes = {}
-    if not report["metadata"].get("language"):
-        changes["language"] = {"en":"eng", "es":"spa"}[lang]
-    chapters = report["chapters"]
-    if check_numbers and 5 <= len(chapters) <= 255 and all(re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I)
-                                           for c in chapters):
-        options = whisper.DecodingOptions(language=lang, without_timestamps=True, fp16=False, sample_len=15)
-        cues = [model.decode(mel(c["start"], 14), options).text for c in chapters]
-        plan = infer_chapters([c["title"] for c in chapters], cues)
-        if plan:
-            changes["chapters"] = plan
+    changes = {"language": {"en":"eng", "es":"spa"}[lang]}
+    options = whisper.DecodingOptions(language=lang, without_timestamps=True, fp16=False, sample_len=15)
+
+    def cue(start):
+        result = model.decode(mel(start, 14), options)
+        return result.text if result.avg_logprob >= -.8 and result.no_speech_prob < .5 else ""
+
+    plan = None
+    if discover:
+        plan = spoken_plan(((s, cue(s)) for s in candidates(path, duration)), duration, lang)
+    elif 5 <= len(labels) <= 255 and all(re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I)
+                                       for c in labels):
+        plan = infer_chapters([c["title"] for c in labels], [cue(c["start"]) for c in labels])
+    if plan:
+        changes["chapters"] = plan
     return changes
+
+
+def suggest(path, report, *, check_numbers=True, discover=False):
+    from net import Problem
+    if report["duration"] < 300:
+        return {}
+    if not WEIGHTS.is_file():
+        raise Problem("Local Whisper base.pt is unavailable. No model was downloaded.")
+    # The frozen engine excludes Torch. Use the local Python environment in isolation.
+    python = "/opt/homebrew/bin/python3.11"
+    if not getattr(sys, "frozen", False) and importlib.util.find_spec("whisper"):
+        python = sys.executable
+    request = dict(path=str(path), duration=report["duration"], discover=discover,
+                   labels=report["chapters"] if check_numbers else [])
+    try:
+        result = subprocess.run([python, "-I", str(Path(__file__).with_suffix(".py"))],
+            input=json.dumps(request), text=True, capture_output=True, check=True, timeout=900)
+        changes = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise Problem("Local speech analysis unavailable. Check the Whisper installation.") from None
+    if report["metadata"].get("language"):
+        changes.pop("language", None)
+    return changes
+
+
+if __name__ == "__main__":
+    print(json.dumps(analyze(**json.load(sys.stdin))))
