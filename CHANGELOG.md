@@ -2,6 +2,10 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.11.1 · 2026-12-22
+
+- Fixed a Soulseek disconnect when many peers reply to a search at once. The helper now makes room for the incoming connections without changing system settings.
+
 ## 1.11.0 · 2026-12-22
 
 - Scroll long search results more smoothly. Edition details wrap to fit the window and all matches stay in one list.

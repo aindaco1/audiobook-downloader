@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path, PureWindowsPath
 import re
+import resource
 import shutil
 import time
 from urllib.parse import quote
@@ -103,9 +104,20 @@ async def check_session(client):
                            "Check whether this network allows Soulseek.") from None
 
 
+def allow_peer_connections():
+    # Finder-launched helpers can inherit a limit of 256 files. Each peer
+    # replying to a search needs a socket, alongside transfers and local IPC.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = 8192 if hard == resource.RLIM_INFINITY else min(8192, hard)
+    if soft != resource.RLIM_INFINITY and soft < target:
+        with suppress(OSError, ValueError):
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+
+
 def make_client(folder, identity):
     from aioslsk.client import SoulSeekClient
     from aioslsk.settings import Settings
+    allow_peer_connections()
     # Never print protocol messages, peer paths or login diagnostics in the TUI.
     log = logging.getLogger("aioslsk")
     log.propagate = False

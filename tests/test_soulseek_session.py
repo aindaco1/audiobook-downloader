@@ -14,6 +14,18 @@ from select_books import Book
 
 
 class AppSessionTests(IsolatedAsyncioTestCase):
+    def test_search_socket_capacity_respects_process_limits(self):
+        import resource
+        for soft, hard, expected in [(256, resource.RLIM_INFINITY, 8192), (256, 512, 512),
+                                     (256, 256, None), (16384, 32768, None)]:
+            with self.subTest(soft=soft, hard=hard), \
+                    patch("resource.getrlimit", return_value=(soft, hard)), patch("resource.setrlimit") as limit:
+                soulseek.allow_peer_connections()
+                if expected is None:
+                    limit.assert_not_called()
+                else:
+                    limit.assert_called_once_with(resource.RLIMIT_NOFILE, (expected, hard))
+
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory(dir="/tmp")))
         self.enterContext(patch.object(soulseek, "ENABLED", self.root / "soulseek.on"))
