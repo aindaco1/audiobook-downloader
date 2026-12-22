@@ -51,4 +51,5 @@ def link(client, b):
 def fix(path, progress):
     listen = WEIGHTS.is_file() and importlib.util.find_spec("whisper") is not None
     prefs = preferences.settings()
-    return repair.run(path, listen=listen, names=prefs["names"], artwork=prefs["artwork"], progress=progress)
+    return repair.run(path, listen=listen, names=prefs["names"], artwork=prefs["artwork"],
+                      lookup=True, progress=progress)

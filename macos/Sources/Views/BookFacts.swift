@@ -11,7 +11,7 @@ struct BookFacts: View {
                                  "Chapters", "Duration", "Audio", "Channels", "Sample rate", "Bit depth", "Bitrate mode",
                                  "Size", "Source size", "Joined size", "Torrent total", "Metadata", "Artwork", "Category", "Shelf rating",
                                  "Peer average", "Torrent created", "Audio copyright", "Publisher",
-                                 "Released", "Availability", "Source repair", "Warning"]
+                                 "Published", "Released", "Comments", "Availability", "Source repair", "Warning"]
     var body: some View {
         if let facts, !facts.isEmpty {
             VStack(alignment: .leading, spacing: 5) {

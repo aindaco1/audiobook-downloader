@@ -184,6 +184,10 @@ def process(win, path, fix, joined=None, *, downloaded=None):
     lines = [str(path), f"{m['author'] or '?'}   ·   Read by {m['narrator'] or '?'}",
              f"{m['language'] or '?'}   ·   {r['codec']} {r['kbps'] or '?'} kb/s   ·   {len(r['chapters'])} markers",
              *r["warnings"]]
+    if m.get("published"):
+        lines.insert(2, "Published " + m["date"])
+    if m.get("comment"):
+        lines.insert(3, m["comment"])
     if fix and "covr" in result["tags"]:
         lines.insert(1, "New cover embedded and verified")
     if fix and (result["chapters"] or {}).get("asin"):
@@ -370,7 +374,8 @@ def results(win, field, query, author=""):
                         if win.get_wch() not in ENTER:
                             continue
                     progress("Connecting…")
-                    path, info = fallback.download(client, b, progress=progress, auto=auto, artwork=prefs["artwork"])
+                    path, info = fallback.download(client, b, progress=progress, auto=auto, artwork=prefs["artwork"],
+                                                   metadata=prefs["repair"], names=prefs["names"])
                     process(win, path, prefs["repair"] and not b.parts, info if b.parts else None, downloaded=b)
                 except KeyboardInterrupt:
                     message(win, "Stopped", ["Completed downloads remain in your library."])

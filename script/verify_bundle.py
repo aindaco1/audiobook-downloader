@@ -24,7 +24,10 @@ def verify(app, home):
                                          input=json.dumps(dict(action=action, **fields)) + "\n")
         return json.loads(output.splitlines()[-1])
 
-    (home/"settings.json").write_text(json.dumps(dict(download=str(home/"Books"), artwork=False, sharing=False)))
+    (home/"settings.json").write_text(json.dumps(dict(download=str(home/"Books"), artwork=False, sharing=False, names=False)))
+    line = "Two stranded pilots have one orbit to find their way home."
+    (home/"book-metadata.json").write_text(json.dumps([
+        dict(title="Orbit", author="A. Writer", year=1981, logline=line)]))
     assert run("diagnostics")["message"] == "Ready"
     book = Book("Orbit", "A. Writer", lang="English", parts=2, release="ga-" + "b"*16,
                 golden="https://example.invalid/orbit/")
@@ -50,13 +53,14 @@ def verify(app, home):
     marker.write_text(digest)
     result = run("get", id=0, ticket=ticket)
     assert result.get("path") == str(dest), result.get("error")
+    assert result["facts"]["Published"] == "1981" and result["facts"]["Comments"] == line
     assert len(result["chapters"]) == 2 and join_audio.fingerprint(tracks) == digest
     assert set(result["removedWishIDs"]) == {w["id"] for w in wishes if w["author"] != "Other Author"}
     assert [w["author"] for w in run("wishlist")["wishes"]] == ["Other Author"]
     run("wishlist", command="add", title=book.title)
     assert run("check", path=str(dest))["chapters"] == result["chapters"]
     assert len(run("wishlist")["wishes"]) == 2
-    print("Verified packaged engine, rejected changed tracks, joined two chapters and checked wishlist cleanup.")
+    print("Verified packaged engine, rejected changed tracks, verified metadata, joined two chapters and checked wishlist cleanup.")
 
 
 if __name__ == "__main__":

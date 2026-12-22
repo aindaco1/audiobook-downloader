@@ -140,21 +140,27 @@ def matches(row, title, author):
             any(author_matches(a["name"], author) for a in row.get("authors", [])))
 
 
-def catalog_asin(title, author, seconds, narrator=""):
+def catalog_product(title, author, seconds, narrator=""):
     """Search by title and author only. Confirm runtime and narration locally."""
     if not title or not author or norm(author) == "unknown author":
         return
     for url in AUDIBLE_CATALOGS.values():
-        data = lookup(url, **catalog_params(title, author))
+        params = catalog_params(title, author)
+        params["response_groups"] += ",product_desc"
+        data = lookup(url, **params)
         try:
             results = [r for r in data.get("products", []) if matches(r, title, author)
-                       and abs(int(r.get("runtime_length_min") or 0)*60-seconds) <= 90
+                       and r.get("runtime_length_min") and abs(int(r["runtime_length_min"])*60-seconds) <= 90
                        and (not narrator or norm(narrator) ==
                             norm(", ".join(n["name"] for n in r.get("narrators", []))))]
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             continue
         if results:
-            return results[0].get("asin") if len(results) == 1 else None
+            return results[0] if len(results) == 1 else None
+
+
+def catalog_asin(title, author, seconds, narrator=""):
+    return (catalog_product(title, author, seconds, narrator) or {}).get("asin")
 
 
 def discover(tags, book, title, author, seconds):

@@ -39,7 +39,7 @@ Replace `RESULT_ID` with the exact edition identifier from the results. A wish I
 ./m4b get --help
 ~~~
 
-`--output` is the exact destination directory. The default uses the configured author folder. Use `--no-repair` to skip optional post-processing of a single M4B, `--no-cover` to keep artwork and `--no-names` to skip edition matching. Choosing a multi-track result ID requests a lossy AAC join. **Check the edition and source count before running get.**
+`--output` is the exact destination directory. The default uses the configured author folder. Use `--no-repair` to skip optional metadata and chapter lookup on downloads and joins, `--no-cover` to keep artwork and `--no-names` to skip edition matching. Choosing a multi-track result ID requests a lossy AAC join. **Check the edition and source count before running get.**
 
 ## Manage wishes
 
@@ -81,3 +81,22 @@ Press **K** on the home screen. The menu, CLI and Mac app use the same Keychain 
 If you previously used only the terminal, import your old login before creating a new one. If the Mac app already has a login, all three clients use it. The old terminal entry stays untouched and is never selected automatically. macOS may ask you to allow Keychain access when you first use the shared login from another client.
 
 Before testing, replacing, importing or forgetting a login, turn off **Stay connected** in the app and finish Soulseek activity. Use an interactive terminal for login. Never pass a password as a command argument. An unused name may register a new account. Saving a login leaves the search switch unchanged. Forgetting a generated password can lose access to the account.
+
+## Private book metadata
+
+The app, CLI and TUI share an optional `book-metadata.json` in the [state directory](cli-app-contract.md#local-state). Use it for a preferred logline, a translation or a collection. Match one entry by full title and author. Supply the first publication year of the work. Series and position are optional.
+
+~~~json
+[
+  {
+    "title": "Orbit",
+    "author": "Ann Li",
+    "year": 1981,
+    "logline": "Two stranded pilots have one orbit to find their way home.",
+    "series": "Space",
+    "position": 1
+  }
+]
+~~~
+
+`repair` looks up missing metadata even during preview. `--no-names` disables online chapter matching. `--no-cover` skips artwork requests. Use `check` for a read-only local inspection.

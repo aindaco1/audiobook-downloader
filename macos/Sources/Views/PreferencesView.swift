@@ -44,6 +44,8 @@ struct PreferencesView: View {
                 }
                 Section("After downloading") {
                     Toggle("Standardize metadata and repair chapter numbering", isOn: model.repair)
+                    Text("Replaces Comments with a short synopsis and looks up the original publication year.")
+                        .font(.callout).foregroundStyle(.secondary)
                     Toggle("Find missing chapters and match titles to the recording", isOn: model.names).disabled(!options.repair)
                     Toggle("Look for higher-quality covers", isOn: model.artwork)
                     Toggle("Hide filename extensions in Finder", isOn: model.hide)

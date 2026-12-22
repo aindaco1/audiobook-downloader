@@ -110,9 +110,9 @@ def alternatives(client, book, directory=None, progress=lambda line: None):
     progress("No suitable alternate M4B found")
 
 
-def download(client, book, directory=None, progress=lambda line: None, *, auto=True, artwork=True):
+def download(client, book, directory=None, progress=lambda line: None, *, auto=True, artwork=True, metadata=False, names=False):
     if book.parts:
-        return audio.download(client, book, directory, progress, artwork=artwork)
+        return audio.download(client, book, directory, progress, artwork=artwork, metadata=metadata, names=names)
     try:
         return audio.download(client, book, directory, progress)
     except Stalled as exc:

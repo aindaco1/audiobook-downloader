@@ -133,7 +133,7 @@ class Chapters(unittest.TestCase):
             dict(title="Dusk", startOffsetMs=50000, lengthMs=50000)])
         def match(**override):
             return chapters.match(data["asin"], local, {**data, **override})
-        self.assertEqual(match()["titles"], ["Dawn", "Dusk"])
+        self.assertEqual(match()["titles"], ["Dawn", "Capítulo 2: Dusk"])
         numbered = [dict(row, title=title) for row, title in zip(data["chapters"], ["Prologue", "Capítulo 1"])]
         self.assertEqual(match(chapters=numbered)["titles"], ["Prologue", "Capítulo 1"])
         numbered[0]["title"] = "Chapter 0"

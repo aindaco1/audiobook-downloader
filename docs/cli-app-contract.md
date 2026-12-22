@@ -39,7 +39,7 @@ For example, in an isolated home, a list after clearing can look like this.
 {"wishes":[]}
 ~~~
 
-Progress carries `progress` and optionally `fraction`, `peerIdle` and `provider`. A final report can include `path`, `message`, `facts`, `detail`, `chapters`, `warnings`, `provider` and `removedWishIDs`. A successful response can still warn about skipped repairs. Only explicit removed IDs authorize immediate UI removal. A final `error` can include `networkStall` for a retryable Soulseek failure. [Models.swift](../macos/Sources/Models/Models.swift) keeps optional fields compatible across versions.
+Progress carries `progress` and optionally `fraction`, `peerIdle` and `provider`. A final report can include `path`, `message`, `facts`, `detail`, `chapters`, `warnings`, `provider` and `removedWishIDs`. The existing string map `facts` can include `Published` for a matched original year, `Released` for other dates and `Comments` for a generated logline. A successful response can still warn about skipped repairs. Only explicit removed IDs authorize immediate UI removal. A final `error` can include `networkStall` for a retryable Soulseek failure. [Models.swift](../macos/Sources/Models/Models.swift) keeps optional fields compatible across versions.
 
 ## Soulseek account
 
@@ -62,6 +62,7 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 | Relative path | Owner and use |
 | --- | --- |
 | `settings.json` | Swift writes preferences atomically. Python validates types and absolute paths. |
+| `book-metadata.json` | Optional private array of work overrides. See [terminal guide](terminal.md#private-book-metadata). |
 | `wishlist.json` and `wishlist.lock` | Shared locked edit path. `saved.json` can supply the initial shortlist. |
 | `downloads.json` and `Transfers/<UUID>/` | Swift jobs and private engine checkpoints, including pending repair state |
 | `queue.json` and `batch-actions.json` | Legacy batch status and saved controls |

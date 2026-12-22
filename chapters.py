@@ -100,12 +100,34 @@ def timeline(report):
     return hashlib.sha256(",".join(map(str, marks)).encode()).hexdigest()
 
 
+def subtitle(old, new):
+    """Keep the recording's chapter number when the table supplies just a name."""
+    if not generic(old):
+        return old
+    chapter = NUMBERED.fullmatch(old.strip().rstrip("."))
+    if not chapter or generic(new) or " · " in new:
+        return new
+    if re.match(r"^(?:opening|closing|end|credits?|introduction|foreword|preface|prologue|"
+                r"epilogue|afterword|acknowledg[e]?ments|part|book|prólogo|epílogo|parte|libro)\b", new, re.I):
+        return new
+    name = new
+    if re.match(r"^(?:chapter|cap[ií]tulo)\b", new, re.I):
+        from speech_check import number
+        heading = re.fullmatch(r"(?:chapter|cap[ií]tulo)\s+(\w+(?:[ -]\w+)?)\s*[.:–—-]\s*(.+)", new, re.I)
+        if not heading or str(number(heading[1])) != chapter[2]:
+            return old
+        name = heading[2]
+    prefix = "Chapter" if chapter[1].lower() == "chapter" else "Capítulo"
+    label = f"{prefix} {chapter[2]}: {name}"
+    return label if len(label.encode()) <= 255 else old
+
+
 def fill(local, labels):
     # Preserve hand-edited names. A generic marker alone is never proof of a story.
     if not 2 <= len(local) == len(labels) <= 255:
         return
     current = [c["title"] for c in local]
-    result = [new if generic(old) else old for old, new in zip(current, labels)]
+    result = [subtitle(old, new) for old, new in zip(current, labels)]
     if result != current and any(not generic(new) and old != new for old, new in zip(current, result)):
         return {"titles": result}
 
@@ -222,9 +244,33 @@ def table(asin):
 
 
 def suggest(tags, report):
-    asin = edition(tags, report)
-    if asin and any(generic(c["title"]) for c in report["chapters"]):
+    if not any(generic(c["title"]) for c in report["chapters"]):
+        return
+    from covers import catalog_asin
+    asin = recording(tags, report, catalog_asin)
+    if asin:
         return match(asin, report, table(asin))
+
+
+def recording(tags, report, lookup):
+    asin = edition(tags, report)
+    if asin or any(tags.get(k) for k in ID_FIELDS):
+        return asin
+    def first(key):
+        return (tags.get(key) or [""])[0]
+    if first("©nam") and first("©ART"):
+        return lookup(first("©nam"), first("©ART"), report["duration"], first("©nrt"))
+
+
+def enrich(tags, markers, duration):
+    """Fill only labels. An existing timeline is never moved to fit a catalog."""
+    report = dict(chapters=markers, duration=duration,
+                  metadata=dict(title=(tags.get("©nam") or [""])[0], author=(tags.get("©ART") or [""])[0]))
+    plan = suggest(tags, report)
+    if plan:
+        for marker, label in zip(markers, plan["titles"]):
+            marker["title"] = label
+    return plan
 
 
 def quiet_boundary(path, second):
@@ -247,11 +293,7 @@ def recover(path, tags, report, lookup):
     """Never derive chapter counts or boundaries from silence alone."""
     if not track_list(report["chapters"]) and not missing(report):
         return
-    asin = edition(tags, report)
-    if not asin and not any(tags.get(k) for k in ID_FIELDS):
-        def first(key):
-            return (tags.get(key) or [""])[0]
-        asin = lookup(first("©nam"), first("©ART"), report["duration"], first("©nrt"))
+    asin = recording(tags, report, lookup)
     data = table(asin)
     rows = validated(asin, data, report["duration"], 500)
     if not rows:

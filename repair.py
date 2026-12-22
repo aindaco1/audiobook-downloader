@@ -12,6 +12,7 @@ from mutagen import MutagenError
 from mutagen.mp4 import MP4, Atoms
 
 import audio
+import book_metadata
 import library
 import chapters as chapter_names
 from net import Problem
@@ -283,7 +284,7 @@ def normalize(tags, *, title="", author=""):
     return updated
 
 
-def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progress=lambda msg: None):
+def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup=False, progress=lambda msg: None):
     path = Path(path).expanduser().absolute()
     if path.is_symlink() or not path.is_file() or path.suffix.casefold() != ".m4b":
         raise Problem("Choose a regular .m4b file.")
@@ -315,8 +316,6 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
         markers = before["chapters"]
         if not plan and any(chapter_names.generic(c["title"]) for c in markers):
             plan = chapter_names.fill(markers, nero_titles(path, markers) or [])
-            if not plan and names and not tracks:
-                plan = chapter_names.suggest(tags, before)
         if plan:
             rule = {"chapters": plan}
     changes = {key: [value] for key, value in rule.get("tags", {}).items()}
@@ -333,6 +332,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
     title = path.stem if managed or not (tags.get("©nam") or tags.get("©alb")) else ""
     author = path.parent.name if managed else ""
     tags = normalize(tags, title=title, author=author)
+    tags = book_metadata.apply(tags, before["duration"], online=lookup)
     changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
     missing = chapter_names.missing(before)
     if names and (tracks or missing) and not rule.get("chapters"):
@@ -364,6 +364,9 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, progre
     chapters = chapter_plan(before, rule.get("chapters"))
     if labels := chapter_names.normalize(chapters):
         rule = dict(rule, chapters={**rule.get("chapters", {}), "titles": labels})
+    if names and not (rule.get("chapters") or {}).get("asin") and len(chapters) > 1:
+        if matched := chapter_names.enrich(tags, chapters, before["duration"]):
+            rule = dict(rule, chapters={**rule.get("chapters", {}), **matched})
     language = rule.get("language")
     if language == before["metadata"].get("language"):
         language = None

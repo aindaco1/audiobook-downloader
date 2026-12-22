@@ -18,5 +18,6 @@ downloads.json
 queue.json
 batch-actions.json
 settings.json
+book-metadata.json
 Transfers/
 Cache/

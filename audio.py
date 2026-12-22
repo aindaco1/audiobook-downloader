@@ -94,11 +94,12 @@ def inspect(path):
     tags = {k.casefold(): v.strip() for source in (audio, data["format"])
             for k, v in source.get("tags", {}).items()}
     duration = playback_duration(audio, tags, duration)
+    from book_metadata import work
     extra = audiobook_tags(path)
     metadata = {"title": tags.get("title"), "author": tags.get("artist") or tags.get("author")
                 or tags.get("album_artist"), "album": tags.get("album"), "date": tags.get("date") or extra.get("ReleaseDate"),
-                "narrator": tags.get("narrator") or tags.get("read_by") or extra.get("Narrator"),
-                "publisher": tags.get("publisher") or extra.get("Publisher"),
+                "narrator": extra.get("Narrator") or tags.get("narrator") or tags.get("read_by"),
+                "publisher": extra.get("Publisher") or tags.get("publisher"),
                 "language": tags.get("language"),
                 "cover": any(s["disposition"]["attached_pic"] for s in streams)}
     if audio.get("tags", {}).get("language") in ("eng", "spa"):
@@ -106,8 +107,17 @@ def inspect(path):
     if metadata["language"] == "und":
         metadata["language"] = None
     warnings = ["Unknown or missing " + name for name, value in metadata.items() if not value]
-    if tags.get("comment", "").startswith("Source MP3s contain damaged frames"):
-        warnings.append(tags["comment"])
+    comment = tags.get("comment")
+    if comment and (comment == tags.get("logline") or
+                    comment == (work(metadata["title"], metadata["author"]) or {}).get("logline")):
+        metadata["comment"] = comment
+    elif not comment:
+        warnings.append("Unknown or missing comment")
+    if metadata["date"] and metadata["date"] == tags.get("original year"):
+        metadata["published"] = True
+    warning = tags.get("source warning") or tags.get("comment", "")
+    if warning.startswith("Source MP3s contain damaged frames"):
+        warnings.append(warning)
     chapters = []
     last = 0
     for i, ch in enumerate(data.get("chapters", []), 1):
@@ -222,7 +232,7 @@ def stream(client, provider, book, path, progress, part, marker=None, meta=None)
         raise Stalled("Transfer interrupted.") from None
 
 
-def download(client, book, directory=None, progress=lambda message: None, *, validate=None, artwork=False):
+def download(client, book, directory=None, progress=lambda message: None, *, validate=None, artwork=False, metadata=False, names=False):
     client.transfer_book = book
     require_probe()
     dest = destination(book, directory)
@@ -234,7 +244,7 @@ def download(client, book, directory=None, progress=lambda message: None, *, val
     if book.parts:
         library.prepare(dest.parent)
         from join_audio import assemble
-        return assemble(client, book, dest, progress, artwork=artwork)
+        return assemble(client, book, dest, progress, artwork=artwork, metadata=metadata, names=names)
     if book.shelf or book.soul or (book.golden and book.direct):
         transfer = direct(client, book, staging, progress)
     elif book.magnet and len(book.files) <= 1:

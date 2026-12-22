@@ -45,6 +45,23 @@ class Join(unittest.TestCase):
             return resp
         self.client.request = Mock(side_effect=request)
 
+    def test_join_applies_book_and_chapter_names_before_encoding(self):
+        from mutagen.mp4 import MP4
+        import repair
+        line = "Two stranded pilots have one orbit to find their way home."
+        def table(asin):
+            return dict(asin=asin, isAccurate=True, runtimeLengthMs=3000, chapters=[
+                dict(title="Liftoff", startOffsetMs=0, lengthMs=1000),
+                dict(title="Landing", startOffsetMs=1000, lengthMs=2000)])
+        with patch("book_metadata.work", return_value=dict(logline=line, year=1981)), \
+                patch("covers.catalog_asin", return_value="B123456789"), patch("chapters.table", side_effect=table):
+            path, result = audio.download(self.client, self.book, self.root, metadata=True, names=True)
+        self.assertEqual(result["metadata"]["comment"], line)
+        self.assertEqual(MP4(path)["©day"], ["1981"])
+        titles = ["Chapter 1: Liftoff", "Chapter 2: Landing"]
+        self.assertEqual([c["title"] for c in result["chapters"]], titles)
+        self.assertEqual(repair.nero_titles(path, result["chapters"]), titles)
+
     def test_aac_join_and_reuse_originals(self):
         events = []
         path, result = audio.download(self.client, self.book, self.root, events.append)

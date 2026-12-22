@@ -125,7 +125,7 @@ def fix(path, dry_run=False, listen=False, names=False, artwork=True):
         from repair import run
     except ImportError:
         raise Problem("Install the packages in requirements.txt to enable repair.") from None
-    result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork)
+    result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork, lookup=True)
     print(safe(f"{path.name} · {result['status']}"))
     if result["tags"]:
         print("   Fields  " + ", ".join("cover art" if tag == "covr" else tag for tag in result["tags"]))
@@ -152,7 +152,8 @@ def save(client, ident, directory, repair=False, listen=False, names=False, auto
             print("\r\033[K" + safe(item), end="", file=sys.stderr, flush=True)
         elif isinstance(item, str):
             print(safe(item), file=sys.stderr, flush=True)
-    path, report = fallback.download(client, book, directory, progress, auto=auto, artwork=artwork)
+    path, report = fallback.download(client, book, directory, progress, auto=auto, artwork=artwork,
+                                     metadata=repair, names=names)
     if sys.stderr.isatty():
         print(file=sys.stderr)
     print("Saved " + safe(path))

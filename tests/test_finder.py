@@ -463,12 +463,12 @@ class Transfer(unittest.TestCase):
             response.json.return_value = data
             preview = repair.run(p, dry_run=True, names=True)
             self.assertEqual(p.read_bytes(), raw)
-            self.assertEqual(preview["chapters"]["titles"], ["El comienzo", "Dusk"])
+            self.assertEqual(preview["chapters"]["titles"], ["Chapter 1: El comienzo", "Dusk"])
             result = repair.run(p, names=True)
             self.assertTrue(get.call_args.args[0].endswith("/B123456789/chapters"))
         self.assertEqual(result["status"], "verified")
         self.assertEqual(Path(result["backup"]).read_bytes(), raw)
-        local[0]["title"] = "El comienzo"
+        local[0]["title"] = "Chapter 1: El comienzo"
         self.assertEqual(audio.inspect(p)["chapters"], local)
         self.assertEqual(repair.packet_hash(p), repair.packet_hash(self.recording))
 

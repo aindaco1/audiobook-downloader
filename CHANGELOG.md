@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.12.0 · 2026-12-22
+
+- The Mac app, CLI and TUI now look up original publication years and short descriptions for downloads, repairs and joins. Standardizing metadata clears old Comments and writes a one-sentence description when available. Recording credits and source warnings stay separate.
+- **Find missing chapters** can look up recordings without an embedded edition ID. Matching names appear as “Chapter 1: The Crossing” when the timing agrees. Existing names and subtitles stay intact.
+- Verified file details show the original publication year and new comment when available.
+
 ## 1.11.2 · 2026-12-22
 
 - Improved **Find missing chapters** for audiobooks with disc announcements. When the first pass hears headings but cannot confirm their order, the app retries with shorter clips and checks that every earlier heading still matches.

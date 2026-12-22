@@ -70,7 +70,8 @@ def report(path, info=None, status="Checked", *, downloaded=None):
              "Audio": f'{r["codec"].upper()} {r["kbps"] or "?"} kb/s',
              "Chapters": f"{count} chapters" if count != 1 else "1 chapter",
              "Artwork": "Cover embedded" if m.get("cover") else "No cover",
-             "Publisher": m.get("publisher"), "Released": m.get("date")}
+             "Publisher": m.get("publisher"), "Comments": m.get("comment"),
+             "Published" if m.get("published") else "Released": m.get("date")}
     facts = {k: str(v) for k, v in facts.items() if v}
     removed = wishlist.fulfill(downloaded, r) if downloaded else []
     return dict(path=str(path), message=status + " · " + path.stem, facts=facts, removedWishIDs=removed,
@@ -218,7 +219,8 @@ def run(request):
                             (" No suitable alternative found." if prefs["auto"] else ""))
     try:
         path, info = result or fallback.download(client, b, progress=transfer_progress,
-                                auto=prefs["auto"] and not force, artwork=prefs["artwork"])
+                                auto=prefs["auto"] and not force, artwork=prefs["artwork"],
+                                metadata=prefs["repair"], names=prefs["names"])
     except Stalled as exc:
         if b.soul:
             return dict(error=str(exc), provider="Soulseek", networkStall=True)

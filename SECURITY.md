@@ -6,7 +6,7 @@
 | --- | --- |
 | Search or download | The Mac app sends search terms to selected providers. Download fallback can search other enabled providers. Direct hosts see your network address. |
 | Provider check | The Mac app checks search providers at startup, on refresh and after network changes without sending search terms. It checks the enabled Soulseek server without signing in. The Network tab also checks metadata services and can sign in briefly to Soulseek without searching or sharing. |
-| Cover or chapter lookup | Book identifiers, titles and authors can go to metadata services. Optional speech checking runs locally with a separately installed model. |
+| Book metadata, cover or chapter lookup | Book titles and authors can go to Open Library and Audible. Public edition identifiers can go to Audnexus. The app checks runtime and narration locally. Optional speech checking runs locally with a separately installed model. |
 | BitTorrent | Trackers and peers can see swarm participation and your IP. Transfers can exchange pieces. |
 | Soulseek | The server receives login information. Peers can see requests and your IP. During sharing sessions they can see and download indexed audio. |
 | Updates | Sparkle checks a signed feed on GitHub. Automatic checks and installation are separate choices. |

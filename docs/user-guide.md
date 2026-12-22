@@ -89,9 +89,13 @@ The **Library** button opens the download folder. Configure downloads and Soulse
 
 **Standardize metadata** sets title and album to the book title, artist and album artist to the author, and genre and media kind to Audiobook. It retains the previous descriptive genre in Original Genre. The narrator and publisher stay separate. Cover lookup can upgrade artwork when it finds a suitable match.
 
+The same settings apply to the app, CLI and TUI. On a repair or a join, the engine replaces **Comments** with a short description from your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. If no suitable sentence is available, it clears the old comment and reports the gap. Source damage warnings stay separate.
+
+The **Year** field uses the original publication year from the private catalog or a matching [Open Library](https://openlibrary.org/) work. A different old date stays in Previous Date. When the year is uncertain, the existing date stays under Released. The engine checks title, author, timing and any existing narrator before filling recording credits from the Audible catalog.
+
 **Standardize metadata** also renames numbered fragments such as “Fragment 01” to “Chapter 1” at the same position. It keeps named stories, subtitles and credits.
 
-**Find missing chapters** first checks recording fingerprints and edition metadata. New online timings require a complete table, a runtime match within half a second and local pauses at the proposed transitions.
+**Find missing chapters** first checks recording fingerprints and edition metadata. For numbered chapters, a matching [Audnexus](https://audnex.us/) table can supply a title such as “Chapter 1: The Crossing”. Every boundary must match. A missing edition ID can be looked up using the book and recording details. If no title is verified, a numbered chapter can stay numbered. New online timings require a complete table, a runtime match within half a second and local pauses at the proposed transitions.
 
 When a downloaded M4B has no markers or just one placeholder, the app can also listen for spoken headings. It samples short clips around pauses in English or Spanish recordings at least five minutes long. It requires at least four consecutive headings starting at Chapter 1. A separate opening gets its own marker. Book divisions appear alongside the chapter number. Pauses alone never create chapters.
 

@@ -17,6 +17,7 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover
 
 import audio
+import book_metadata
 import chapters as chapter_names
 import covers
 import library
@@ -246,17 +247,17 @@ def rules():
 def tags_for(book, tracks, rule, cover=None):
     first = tracks[0]
     if isinstance(first, MP4):
-        tags = {k: first[k] for k in ("©ART", "©nrt", "©pub", "©day", "covr") if first.get(k)}
+        tags = {k: first[k] for k in ("©ART", "©nrt", "©pub", "©day", "covr", "desc", "ldes") if first.get(k)}
         return repair.normalize(tags, title=library.title_name(book), author=book.author)
     title = rule.get("title") or str(first.get("TALB") or book.title)
     author = rule.get("author") or str(first.get("TPE1") or book.author)
     values = {"©nam": title, "©alb": title, "©ART": author, "aART": author,
               "©day": rule.get("year") or first.get("TDRC"), "©gen": rule.get("genre") or first.get("TCON"),
-              "©pub": rule.get("publisher") or first.get("TPUB"), "©nrt": rule.get("narrator")}
+              "©pub": rule.get("publisher") or first.get("TPUB"), "©nrt": rule.get("narrator") or book.narrator}
     tags = {key: [str(value)] for key, value in values.items() if value}
     if rule.get("damaged"):
-        tags["©cmt"] = ["Source MP3s contain damaged frames. " +
-                        rule.get("damage_note", "Some speech may be missing.")]
+        warning = "Source MP3s contain damaged frames. " + rule.get("damage_note", "Some speech may be missing.")
+        tags[book_metadata.WARNING] = [warning.encode()]
     if cover:
         tags["covr"] = [MP4Cover(cover, imageformat=MP4Cover.FORMAT_JPEG)]
     else:
@@ -338,7 +339,7 @@ def publish(target, dest):
     target.unlink()
 
 
-def assemble(client, book, dest, progress, *, artwork=False):
+def assemble(client, book, dest, progress, *, artwork=False, metadata=False, names=False):
     peer_tracks = soulseek.tracks(book) if book.soul else None
     if book.collection or not (peer_tracks or HASH.fullmatch(book.shelf) or
                                (book.golden and re.fullmatch(r"ga-[0-9a-f]{16}", book.release))):
@@ -376,6 +377,11 @@ def assemble(client, book, dest, progress, *, artwork=False):
         plan = chapter_plan(rate, offsets, rule, files)
         language = rule.get("language", {"English": "eng", "Spanish": "spa"}.get(book.lang, "und"))
         tags = tags_for(book, source_tags, rule)
+        if metadata:
+            progress("Checking publication and recording details…")
+            tags = book_metadata.apply(tags, plan[-1]["end"], online=True)
+            if names:
+                chapter_names.enrich(tags, plan, plan[-1]["end"])
         if artwork:
             image = covers.upgrade(tags, plan[-1]["end"], progress)
             if image:
