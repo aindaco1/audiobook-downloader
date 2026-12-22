@@ -36,8 +36,8 @@ def progress(item, provider=None):
 
 
 def provider_name(b):
-    return ("Soulseek" if b.soul else "Golden Audiobooks" if b.golden else
-            "I Am Going To Read" if b.shelf else "AudioBook Bay")
+    source = "soulseek" if b.soul else "golden" if b.golden else "shelf" if b.shelf else "bay"
+    return network.SOURCES[source]
 
 
 def offer(b, index):
@@ -126,7 +126,7 @@ def run(request):
         asyncio.run(maintain(request["parent"], progress, route_fd=sys.stdin.fileno()))
         return dict(enabled=soulseek.ENABLED.is_file())
     if action == "network":
-        return dict(network=network.check())
+        return dict(network=network.check(search_only=request.get("searchOnly", False)))
     if action in ("check", "repair"):
         path = Path(request["path"])
         if path.suffix.lower() != ".m4b" or path.is_symlink():
@@ -135,7 +135,7 @@ def run(request):
         if action == "repair":
             status = "Repaired and verified" if book_actions.fix(path, progress)["status"] == "verified" else "Unchanged"
         return report(path, status=status)
-    # Each page keeps its own short-lived selection. A peer prompt for an
+    # Each search keeps its own short-lived selection. A peer prompt for an
     # earlier book can outlive a search, including one with the same row index.
     pinned = {row.get("ticket") for row in preferences.read(preferences.HOME / "downloads.json", [])
               if row.get("stage") != "completed"}
@@ -150,9 +150,12 @@ def run(request):
             terms = {field: request["query"]}
             if field == "title" and request.get("author"):
                 terms["author"] = request["author"]
+            sources = request.get("sources", list(network.SOURCES))
+            if not isinstance(sources, list) or not all(isinstance(s, str) and s in network.SOURCES for s in sources):
+                raise Problem("Invalid search networks.")
             groups, hidden, more = finder.find(client, **terms,
-                page=request["page"], show_all=request["expanded"] or request.get("queue", False),
-                source="all", literal=request.get("literal", False))
+                page=request.get("page"), show_all=request["expanded"] or request.get("queue", False),
+                source=sources, literal=request.get("literal", False))
             books = [b for group in groups for b in group]
         rows = [offer(b, i) for i, b in enumerate(books)]
         choice = None
@@ -170,7 +173,7 @@ def run(request):
         client.store(client.cache / f"window-{ticket}.json", dict(ticket=ticket, books=[
             asdict(replace(b, direct="") if b.shelf else b) for b in books]))
         return dict(books=rows, hidden=hidden, more=more, ticket=ticket, recommendedID=choice,
-                    warnings=list(dict.fromkeys(client.warnings)))
+                    warnings=list(dict.fromkeys(client.warnings)), unavailable=client.unavailable)
     ticket = request.get("ticket", "")
     if not re.fullmatch("[a-f0-9]{24}", ticket):
         raise Problem("Results have expired. Search again.")

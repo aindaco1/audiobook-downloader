@@ -50,6 +50,7 @@ class Client:
         self.rules = None
         self.next_bay = 0
         self.blocked = {}
+        self.unavailable = {}
         self.key = None
         self.media_range = self.workspace = None
         self.warnings = []
@@ -66,6 +67,7 @@ class Client:
 
     def pause_bay(self, reason, seconds):
         notice = f"{reason} Retry in {seconds//60}:{seconds%60:02}."
+        self.unavailable["bay"] = notice
         self.blocked[urlsplit(BAY).netloc] = notice
         try:
             self.store(self.cache / "bay-retry.json", [time.time() + seconds, reason])
@@ -82,7 +84,7 @@ class Client:
         except (OSError, ValueError, TypeError, OverflowError):
             pass
 
-    def cached(self, name, load, ttl=900):
+    def cached(self, name, load, ttl=900, *, search_source=None):
         path = self.cache / (hashlib.sha256(name.encode()).hexdigest() + ".json")
         try:
             if time.time() - path.stat().st_mtime < ttl:
@@ -92,6 +94,9 @@ class Client:
         try:
             value = load()
         except Problem as exc:
+            # A stale listing can still be shown when its provider goes offline.
+            if search_source:
+                self.unavailable[search_source] = str(exc)
             # Previously parsed public listings remain useful during an outage.
             if name.startswith(("search-v1-", "book-v2-", "shelf-v4")):
                 if not path.exists():

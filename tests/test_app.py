@@ -36,6 +36,55 @@ class Integration(unittest.TestCase):
         self.assertFalse(settings["expanded"])
         self.assertFalse(settings["stayConnected"])
 
+    def test_search_checks_skip_metadata_and_never_log_in(self):
+        with patch("network.check_http", return_value=("Reachable", "")) as http, \
+             patch("soulseek.session") as login, patch("socket.create_connection") as connect:
+            request = dict(action="network", searchOnly=True)
+            rows = engine.run(request)["network"]
+            self.assertEqual([row["source"] for row in rows], ["shelf", "bay", "golden", "soulseek"])
+            self.assertEqual(rows[-1]["state"], "Off")
+            self.assertEqual(http.call_count, 3)
+            connect.assert_not_called()
+            soulseek.ENABLED.touch()
+            connect.side_effect = TimeoutError
+            self.assertEqual(engine.run(request)["network"][-1]["state"], "Timed out")
+            login.assert_not_called()
+            self.assertIsNone(network.probe("Open Library").get("source"))
+
+    def test_search_combines_selected_sources_into_one_ticket(self):
+        (self.home / "settings.json").write_text(json.dumps(dict(download=str(self.home))))
+        books = [Book(f"Orbit {i}", "A. Writer", release=str(i)*40, magnet=f"magnet:{i}") for i in range(8)]
+        request = dict(action="find", field="title", query="Orbit", expanded=False, sources=["bay", "golden"])
+        soulseek.ENABLED.touch()
+        with patch("engine.progress"), patch("shelf.library") as shelf, patch("soulseek.collect") as peers, \
+             patch("golden.search", return_value=[]) as golden, patch("bay.search", return_value=(books, False)) as bay:
+            result = engine.run(request)
+            shelf.assert_not_called()
+            peers.assert_not_called()
+            bay.assert_called_once()
+            golden.assert_called_once()
+        self.assertEqual([row["id"] for row in result["books"]], list(range(8)))
+        self.assertFalse(result["more"])
+        self.assertEqual(engine.run(dict(action="copy", ticket=result["ticket"], id=7))["link"], "magnet:7")
+
+    def test_empty_invalid_or_disabled_selection_never_widens_search(self):
+        request = dict(action="find", field="author", query="Writer", expanded=False)
+        with patch("shelf.library") as shelf, patch("bay.search") as bay, \
+             patch("golden.search") as golden, patch("soulseek.collect") as peers:
+            for sources in ([], ["unknown"], ["soulseek"], ["bay", "saved"], "all", None):
+                with self.subTest(sources=sources), self.assertRaises(Problem):
+                    engine.run(dict(request, sources=sources))
+            for provider in (shelf, bay, golden, peers):
+                provider.assert_not_called()
+
+    def test_search_reports_lost_networks_but_not_empty_results(self):
+        request = dict(action="find", field="title", query="Orbit", expanded=False, sources=["golden", "bay"])
+        with patch("engine.progress"), patch("net.Client.read", side_effect=[Problem("Offline"), '<form id="searchform"></form>']):
+            result = engine.run(request)
+        self.assertEqual(result["unavailable"], {"golden": "Offline"})
+        self.assertEqual(result["books"], [])
+        self.assertIn("Golden Audiobooks: Offline", result["warnings"])
+
     def test_folders_are_independent(self):
         settings = preferences.settings()
         settings.update(download=str(self.home / "books"), share=str(self.home / "audio"))

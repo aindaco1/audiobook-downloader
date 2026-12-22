@@ -36,10 +36,85 @@ final class Tests: XCTestCase {
 }
 
 @MainActor final class ConcurrentSearchTests: XCTestCase {
+    let shelf = Endpoint(name: "I Am Going To Read", state: "Reachable", detail: "", ms: 5, source: "shelf")
     let edition = Edition(id: 0, title: "First", author: "Someone", narrator: "",
                           source: "Soulseek", route: "Soulseek", detail: "", collection: false)
     var requests: [[String: Any]] = []
     var replies: [@MainActor (Event) -> Void] = []
+
+    func testNetworkFiltersFollowAvailabilityAndKeepManualChoices() async throws {
+        let store = Store { payload, reply in
+            self.requests.append(payload)
+            self.replies.append(reply)
+            return Process()
+        }
+        store.query = "Orbit"
+        store.checkNetwork()
+        XCTAssertEqual(requests[0]["searchOnly"] as? Bool, true)
+        XCTAssertFalse(store.foregroundBusy)
+        store.search()
+        XCTAssertEqual(requests.count, 1)
+        let data = Data(#"""
+        {"network":[
+            {"source":"shelf","name":"I Am Going To Read","state":"Reachable","detail":"","ms":5},
+            {"source":"golden","name":"Golden Audiobooks","state":"Reachable","detail":"","ms":3},
+            {"source":"bay","name":"AudioBook Bay","state":"Waiting","detail":"Cooldown","ms":0},
+            {"source":"soulseek","name":"Soulseek","state":"Off","detail":"","ms":0}
+        ]}
+        """#.utf8)
+        replies[0](try JSONDecoder().decode(Event.self, from: data))
+        XCTAssertEqual(store.selectedSources, ["shelf", "golden"])
+        XCTAssertFalse(store.available(store.endpoints[2]))
+        store.excludedSources.insert("shelf")
+        store.search()
+        XCTAssertEqual(requests[1]["sources"] as? [String], ["golden"])
+        XCTAssertNil(requests[1]["page"])
+        replies[1](Event(books: [], unavailable: ["golden": "Timed out"]))
+        XCTAssertTrue(store.selectedSources.isEmpty)
+        XCTAssertEqual(store.endpoints[1].detail, "Timed out")
+
+        store.tab = .network
+        store.checkNetwork()
+        XCTAssertEqual(requests[2]["searchOnly"] as? Bool, false)
+        let bay = Endpoint(name: "AudioBook Bay", state: "Reachable", detail: "", ms: 2, source: "bay")
+        let metadata = Endpoint(name: "Open Library", state: "Reachable", detail: "", ms: 4)
+        replies[2](Event(network: [shelf, bay, metadata]))
+        XCTAssertEqual(store.selectedSources, ["bay"])
+        store.excludedSources.insert("bay")
+        store.search()
+        XCTAssertEqual(requests.count, 3)
+        store.tab = .search
+        store.networkChanged()
+        XCTAssertEqual(requests[3]["searchOnly"] as? Bool, true)
+        replies[3](Event(network: [shelf, bay]))
+        XCTAssertTrue(store.selectedSources.isEmpty)
+    }
+
+    func testNewCheckSupersedesPendingAvailabilityAndSoulseekOffTakesEffectImmediately() async {
+        let store = Store { payload, reply in
+            self.requests.append(payload)
+            self.replies.append(reply)
+            return Process()
+        }
+        store.checkNetwork()
+        store.tab = .network
+        store.checkNetwork()
+        XCTAssertEqual(requests.count, 1)
+        replies[0](Event(network: [shelf]))
+        XCTAssertEqual(requests[1]["searchOnly"] as? Bool, false)
+        XCTAssertTrue(store.endpoints.isEmpty)
+        store.enabled = true
+        replies[1](Event(network: [Endpoint(name: "Soulseek", state: "Reachable", detail: "", ms: 1, source: "soulseek")]))
+        XCTAssertEqual(store.selectedSources, ["soulseek"])
+        store.enabled = false
+        XCTAssertTrue(store.selectedSources.isEmpty)
+        store.enabled = true
+        store.networkChanged(.offline)
+        XCTAssertTrue(store.selectedSources.isEmpty)
+        store.networkChanged(.initial)
+        XCTAssertTrue(store.checkingNetwork)
+        XCTAssertEqual(store.networkGeneration, 0)
+    }
 
     func testRouteChangeWakesSessionWithDownloadRetriesDisabled() async throws {
         let session = Process(), input = Pipe(), output = Pipe()
@@ -174,6 +249,7 @@ final class Tests: XCTestCase {
         XCTAssertTrue(store.transferring)
         XCTAssertFalse(store.foregroundBusy)
         store.query = "Second"
+        store.endpoints = [shelf]
         store.search()
         XCTAssertTrue(store.foregroundBusy)
         XCTAssertEqual(requests[1]["query"] as? String, "Second")
@@ -207,6 +283,7 @@ final class Tests: XCTestCase {
             store.results = Event(ticket: "original")
             store.choose(edition)
             store.query = "Second"
+            store.endpoints = [shelf]
             store.search()
             XCTAssertEqual(children.count, 2)
             store.stop(index == 0 ? .transfer(store.downloads[0].id) : .foreground)

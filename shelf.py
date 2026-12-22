@@ -86,7 +86,7 @@ def library(client):
             raise Problem("Shelf response did not contain a book list.")
         skipped = []
         return [asdict(b) for b in parse_shelf(data["books"], skipped)], skipped
-    rows, client.skipped_audio = client.cached("shelf-v4", load)
+    rows, client.skipped_audio = client.cached("shelf-v4", load, search_source="shelf")
     return [Book(**item) for item in rows]
 
 

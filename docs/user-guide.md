@@ -6,6 +6,10 @@
 
 Choose **Title** or **Author**. In title mode, **Add author filter** narrows results to a writer. Return runs the search. Case, accents, punctuation and spacing are normalized locally. You can omit words or use a surname. Each remote service still decides what its search returns.
 
+Under **Networks**, all available providers start checked. Uncheck any you want to skip for subsequent searches, including searches from Wishlist. Choose at least one network. Your choices last until you quit the app. Download fallback and sharing have separate settings.
+
+Unavailable networks are dimmed. Use the refresh arrow to check again or open **Network** for details. A provider that comes back keeps your previous choice. To use Soulseek, first enable **Search Soulseek** in Settings.
+
 | Input | Expected behavior |
 | --- | --- |
 | `crime punishment` | Can match *Crime and Punishment* |
@@ -15,7 +19,7 @@ Choose **Title** or **Author**. In title mode, **Add author filter** narrows res
 
 NOT binds first, followed by AND, then OR. Parentheses change the order. Quote titles containing operator words. Use a positive term in every branch. The limit is six alternatives across both fields.
 
-Individual works appear first. **Include collections and other editions** reveals additional recordings, languages and bundles. Search notices explain which providers returned partial results. Use the info button for more listing details.
+Scroll through all matching works in one list. Individual works appear first. **Include collections and other editions** reveals additional recordings, languages and bundles. Broad searches can take longer while the app checks each listing. Search notices explain which providers returned partial results. Use the info button for more listing details.
 
 | Provider | Transfer | Useful listing details when available |
 | --- | --- | --- |
@@ -31,7 +35,7 @@ A listing describes what the provider reports. The completed file is inspected s
 Type a title and optional author in **Wishlist**, then choose **Add**. Or use the bookmark next to an edition in Search. Saving a wish sends no search and starts no download. On first use the app imports the local shortlist, grouping duplicate editions under one work.
 
 - **Find editions** runs a fresh search. The clock button opens old saved listings when available.
-- **Find & queue** considers the first page. It requires an exact normalized title, a single matching author, an individual M4B, English or Spanish and no known abridgment or unusable chapter count. Unknown chapter details can still be eligible. Named chapters and direct transfers improve the preference. Review uncertain matches and joins yourself.
+- **Find & queue** checks all returned editions. It requires an exact normalized title, a single matching author, an individual M4B, English or Spanish and no known abridgment or unusable chapter count. Unknown chapter details can still be eligible. Named chapters and direct transfers improve the preference. Review uncertain matches and joins yourself.
 - **View download** takes you to an existing job. **In library** means a file exists at the expected path. Inspect that file to see its actual metadata.
 - The minus button removes one wish. **Clear wishlist** asks for confirmation. Both actions preserve your files, downloads and provider records.
 

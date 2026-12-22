@@ -8,18 +8,24 @@
 | --- | --- | --- |
 | `settings` | None | Effective `settings` and Soulseek `enabled` |
 | `wishlist` | `command` of list, add, remove or clear. Add takes `title` and optional `author`. Remove takes `wish`. | Current `wishes` with stable IDs, cached and owned flags |
-| `find` | `field`, `query`, `page`, `expanded`. Optional author filter, `literal` and `queue` | `books`, `ticket`, `hidden`, `more`, `warnings` and optional `recommendedID` |
-| `saved` | Optional `wish` | Same page envelope for local listings |
+| `find` | `field`, `query`, `expanded`. Optional `sources`, author filter, `literal`, `queue` and legacy `page` | `books`, `ticket`, `hidden`, `more`, `warnings` and optional `recommendedID` |
+| `saved` | Optional `wish` | Same result envelope for local listings |
 | `copy`, `probe` | `ticket` and edition `id` | A link or a peer report |
 | `get` | `ticket` and `id`, optional job UUID and `force` | Report, error or a prompt awaiting an explicit choice |
 | `check`, `repair` | Local `path` | Report for a regular M4B |
-| `network` | None | Provider rows with state, detail and elapsed milliseconds |
+| `network` | Optional `searchOnly` | Provider rows with name, state, detail, elapsed milliseconds and optional `source` |
 | `soulseek` | Boolean `enable` | Result message and effective switch |
 | `soulseek-session` | Mac app process ID in `parent` | Connection updates via `progress`, then `enabled` on shutdown or `error` |
 | `account` | See below | Safe account snapshot and effective switch |
 | `diagnostics` | None | Packaged dependencies and readiness |
 
-A result ID is an index into one cached page. A ticket is 24 lowercase hexadecimal characters. Unpinned pages expire after one hour. Pending jobs pin tickets in `downloads.json`. A wish ID identifies a work and a job UUID identifies one transfer. Keep these identifiers separate.
+The Mac app omits `page` to receive all matching works in one response. A positive `page` retains numbered results for older clients. The `expanded` flag controls which editions appear independently of pagination.
+
+With `searchOnly`, the engine checks only book providers and tests the enabled Soulseek server without signing in. Only book providers have a `source` ID. The app sends the checked, reachable IDs in `sources`, for example `["shelf", "bay"]`. Valid IDs are `shelf`, `bay`, `golden` and `soulseek`. Omitting the field searches all enabled providers. An invalid or empty selection fails. The engine rechecks Soulseek enablement before searching.
+
+If a provider fails during a search, the optional `unavailable` map gives the reason by source ID. The app disables those sources until a successful check. An empty result alone leaves a source available.
+
+A result ID is an index into one cached result set. A ticket is 24 lowercase hexadecimal characters. Unpinned results expire after one hour. Pending jobs pin tickets in `downloads.json`. A wish ID identifies a work and a job UUID identifies one transfer. Keep these identifiers separate.
 
 For example, in an isolated home, a list after clearing can look like this.
 

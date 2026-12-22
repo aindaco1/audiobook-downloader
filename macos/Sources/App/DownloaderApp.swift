@@ -8,7 +8,7 @@ struct DownloaderApp: App {
         Window("Audiobook Downloader", id: "main") {
             MainWindow(store: store, updater: updater)
                 .onAppear {
-                    store.connection.start { [weak model = store] in model?.networkChanged() }
+                    store.connection.start { [weak model = store] in model?.networkChanged($0) }
                     store.run("settings", "Opening library…")
                     updater.busy = store.busy
                     updater.checkOnLaunch()

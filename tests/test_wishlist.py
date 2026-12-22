@@ -184,6 +184,16 @@ class Wishlist(unittest.TestCase):
                        dict(lang="German"), dict(files=["1.m4b", "2.m4b"])):
             self.assertIsNone(self.page([replace(self.book, **fields)])["recommendedID"])
 
+    def test_queue_checks_for_conflicting_authors_beyond_five_works(self):
+        unknowns = [replace(self.book, author="", release=str(i)) for i in range(4)]
+        listings = [self.book, *unknowns, replace(self.book, author="B. Writer")]
+        request = dict(action="find", query="Orbit", field="title", sources=["shelf"],
+                       expanded=False, queue=True, literal=True)
+        with patch("shelf.library", return_value=listings), patch("engine.progress"):
+            result = engine.run(request)
+        self.assertEqual(len(result["books"]), 6)
+        self.assertIsNone(result["recommendedID"])
+
     def test_only_soulseek_transfer_stalls_are_retryable(self):
         book = replace(self.book, soul="peer", path="Orbit.m4b", direct="")
         for b in (book, self.book):

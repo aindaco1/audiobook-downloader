@@ -3,6 +3,7 @@ import SystemConfiguration
 
 /// Keep the route in memory only. A Wi-Fi switch can keep the same interface.
 @MainActor final class NetworkChanges {
+    enum Change { case offline, initial, changed }
     private var monitor: NWPathMonitor?
     private var pending: Task<Void, Never>?
     private var previous: String?
@@ -17,7 +18,7 @@ import SystemConfiguration
         return previous != nil && (disconnected || previous != route)
     }
 
-    func start(_ retry: @escaping @MainActor () -> Void) {
+    func start(_ notify: @escaping @MainActor (Change) -> Void) {
         guard monitor == nil else { return }
         let monitor = NWPathMonitor()
         self.monitor = monitor
@@ -25,13 +26,18 @@ import SystemConfiguration
             let route = Self.route(path)
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if route == nil { self.pending?.cancel() }
+                if route == nil {
+                    self.pending?.cancel()
+                    notify(.offline)
+                } else if self.previous == nil {
+                    notify(.initial)
+                }
                 guard self.changed(to: route) else { return }
                 // Allow DHCP, routing and the previous helper session to settle.
                 self.pending?.cancel()
                 self.pending = Task {
                     do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                    retry()
+                    notify(.changed)
                 }
             }
         }

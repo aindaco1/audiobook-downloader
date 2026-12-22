@@ -19,14 +19,16 @@ import AppKit
     @Published var authorFilter = ""
     @Published var showAuthorFilter = false
     let connection = NetworkChanges()
+    @Published var offline = false
     var networkGeneration = 0
     @Published var query = ""
     @Published var field = "title"
     @Published var expanded = false
-    @Published var page = 1
     @Published var results: Event?
     @Published var endpoints = [Endpoint]()
+    @Published var excludedSources = Set<String>()
     @Published var checked: Date?
+    private var recheckNetwork = false
     @Published var batch: Batch?
     @Published var info: Event?
     @Published var failure: String?
@@ -39,7 +41,7 @@ import AppKit
     }
     @Published var confirm: Confirmation?
 
-    enum Operation: Hashable { case transfer(UUID), probe, foreground, account }
+    enum Operation: Hashable { case transfer(UUID), probe, foreground, account, network }
     struct Activity {
         let title: String
         var message: String
@@ -49,8 +51,9 @@ import AppKit
     }
     @Published private(set) var activities = [Operation: Activity]()
     private var processes = [Operation: Process]()
-    var busy: Bool { !activities.isEmpty }
+    var busy: Bool { activities.keys.contains { $0 != .network } }
     var foregroundBusy: Bool { activities[.foreground] != nil }
+    var checkingNetwork: Bool { activities[.network] != nil }
     var running: [UUID] { downloads.compactMap { activities[.transfer($0.id)] == nil ? nil : $0.id } }
     var transferring: Bool { !running.isEmpty }
     var limit: Int { options?.limit ?? 3 }
@@ -91,7 +94,13 @@ import AppKit
     func run(_ action: String, _ label: String, _ args: [String: Any] = [:], edition: Edition? = nil,
              ticket: String? = nil) {
         let job = (args["job"] as? String).flatMap(UUID.init(uuidString:))
-        let op: Operation = job.map(Operation.transfer) ?? (action == "account" ? .account : action == "probe" ? .probe : .foreground)
+        let op: Operation
+        switch action {
+        case "account": op = .account
+        case "probe": op = .probe
+        case "network": op = .network
+        default: op = job.map(Operation.transfer) ?? .foreground
+        }
         guard activities[op] == nil else { return }
         var payload = args
         payload["action"] = action
@@ -99,7 +108,7 @@ import AppKit
         let generation = networkGeneration
         if let edition { payload["id"] = edition.id; payload["ticket"] = selection }
         activities[op] = Activity(title: edition?.title ?? label, message: label)
-        if op == .account { accountError = nil } else { failure = nil }
+        if op == .account { accountError = nil } else if op != .network { failure = nil }
         if action == "find" || action == "saved" { info = nil }
         do {
             processes[op] = try start(payload) { [weak self, args = args.filter { $0.key != "password" }] event in
@@ -123,6 +132,10 @@ import AppKit
                     return
                 }
                 if task.stopping { return }
+                if op == .network && self.recheckNetwork {
+                    self.checkNetwork()
+                    return
+                }
                 if op == .account {
                     self.accountError = event.error
                     if let profile = event.account {
@@ -152,10 +165,18 @@ import AppKit
                     self.enabled = enabled
                     self.syncSoulseek()
                 }
-                if let list = event.network { self.endpoints = list; self.checked = Date() }
+                if let list = event.network {
+                    self.endpoints = list
+                    self.checked = args["searchOnly"] as? Bool == true ? nil : Date()
+                }
+                if let unavailable = event.unavailable, !unavailable.isEmpty {
+                    self.endpoints = self.endpoints.map { row in
+                        guard let source = row.source, let reason = unavailable[source] else { return row }
+                        return Endpoint(name: row.name, state: "Unavailable", detail: reason, ms: 0, source: source)
+                    }
+                }
                 if event.books != nil {
                     self.results = event
-                    self.page = args["page"] as? Int ?? 1
                     if let id = event.recommendedID, args["queue"] as? Bool == true,
                        let book = event.books?.first(where: { $0.id == id }),
                        ["P2P", "Direct", "Soulseek", "Resume"].contains(book.route), !book.collection {
@@ -234,11 +255,23 @@ import AppKit
         Array(processes.keys).forEach(stop)
     }
 
-    func search(_ next: Int = 1, queue: Bool = false, literal: Bool = false) {
+    func available(_ endpoint: Endpoint) -> Bool {
+        !offline && endpoint.source != nil && endpoint.reachable && (endpoint.source != "soulseek" || enabled)
+    }
+
+    var selectedSources: [String] {
+        endpoints.compactMap { row in
+            guard let source = row.source, available(row), !excludedSources.contains(source) else { return nil }
+            return source
+        }
+    }
+
+    func search(queue: Bool = false, literal: Bool = false) {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return }
+        let sources = selectedSources
+        guard !term.isEmpty, !sources.isEmpty else { return }
         run("find", queue ? "Finding an exact match…" : "Searching…",
-            ["query":term, "page":next, "field":field, "expanded":expanded,
+            ["query":term, "sources":sources, "field":field, "expanded":expanded,
              "author":field == "title" ? authorFilter : "", "queue":queue, "literal":literal])
     }
 
@@ -281,7 +314,12 @@ import AppKit
         }
     }
 
-    func checkNetwork() { run("network", "Checking providers…") }
+    func checkNetwork() {
+        // A route, tab or account change can invalidate an in-flight check.
+        recheckNetwork = checkingNetwork
+        guard !recheckNetwork else { return }
+        run("network", "Checking providers…", ["searchOnly": tab != .network])
+    }
 
     func file(_ action: String) {
         let panel = NSOpenPanel()

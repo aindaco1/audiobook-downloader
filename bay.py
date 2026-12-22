@@ -165,7 +165,7 @@ def detail(html, url, title, byline, lang_hint):
 
 
 def search(client, author, title, page, show_all):
-    # Follow public pagination. Keep each search bounded even on frequent names.
+    # A numbered terminal page requests two more listing pages per term.
     seen = set()
     results = []
     before = len(client.warnings)
@@ -173,12 +173,16 @@ def search(client, author, title, page, show_all):
     terms = titles_for(title, author) if title else [author]
     for term in terms:
         url = BAY + "/?" + urlencode({"s": norm(term)})
-        for number in range(1, 2 * page + 1):
-            if not url:
+        visited = set()
+        while url and (page is None or len(visited) < 2 * page):
+            if url in visited:
+                client.warnings.append("AudioBook Bay: Repeated page. Results may be incomplete.")
+                url = ""
                 break
+            visited.add(url)
             try:
-                cards, url = client.cached("search-v1-" + url,
-                                           lambda: listing(client.read(url), url, number))
+                cards, url = client.cached("search-v1-" + url, lambda: listing(client.read(url), url, len(visited)),
+                                           search_source="bay")
             except Problem as exc:
                 url = ""
                 client.warnings.append(f"AudioBook Bay: {exc}")

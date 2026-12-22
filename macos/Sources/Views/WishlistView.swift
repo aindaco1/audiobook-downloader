@@ -21,6 +21,11 @@ struct WishlistView: View {
             if store.wishes.isEmpty {
                 Text("Add a title above or bookmark an edition in Search.").foregroundStyle(.secondary)
             } else {
+                let canSearch = !store.selectedSources.isEmpty
+                if !canSearch {
+                    Text(store.checkingNetwork ? "Checking networks…" : "Choose an available network in Search to find editions.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 HStack {
                     Text("\(store.wishes.count) saved").foregroundStyle(.secondary)
                     Spacer()
@@ -38,7 +43,7 @@ struct WishlistView: View {
                             Button { store.find(wish, saved: true) } label: { Image(systemName: "clock.arrow.circlepath") }
                                 .help("View saved editions").accessibilityLabel("Saved editions for " + wish.title)
                         }
-                        Button("Find editions") { store.find(wish) }
+                        Button("Find editions") { store.find(wish) }.disabled(!canSearch)
                         if wish.owned {
                             Label("In library", systemImage: "checkmark.circle").foregroundStyle(Color.highlight)
                         } else if store.inBatch(wish.title) || store.downloads.contains(where: {
@@ -47,6 +52,7 @@ struct WishlistView: View {
                             Button("View download") { store.tab = .downloads }
                         } else {
                             Button("Find & queue") { store.find(wish, queue: true) }.buttonStyle(.borderedProminent)
+                                .disabled(!canSearch)
                         }
                         Button { store.wishlist("remove", id: wish.id) } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.plain).help("Remove from wishlist")

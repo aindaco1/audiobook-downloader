@@ -4,8 +4,8 @@
 
 | Action | Exposure |
 | --- | --- |
-| Search or download | Enabled providers receive search terms or requests for selected listings. Direct hosts see your network address. |
-| Provider check | The Network tab contacts provider endpoints. An enabled Soulseek check can sign in briefly without searching or sharing. |
+| Search or download | The Mac app sends search terms to selected providers. Download fallback can search other enabled providers. Direct hosts see your network address. |
+| Provider check | The Mac app checks search providers at startup, on refresh and after network changes without sending search terms. It checks the enabled Soulseek server without signing in. The Network tab also checks metadata services and can sign in briefly to Soulseek without searching or sharing. |
 | Cover or chapter lookup | Book identifiers, titles and authors can go to metadata services. Optional speech checking runs locally with a separately installed model. |
 | BitTorrent | Trackers and peers can see swarm participation and your IP. Transfers can exchange pieces. |
 | Soulseek | The server receives login information. Peers can see requests and your IP. During sharing sessions they can see and download indexed audio. |

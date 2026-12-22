@@ -27,7 +27,7 @@ def listing(html):
 
 def search(client, author, title):
     url = GOLDEN + "/?" + urlencode({"s": norm(title or author)})
-    rows = client.cached("golden-search-" + url, lambda: listing(client.read(url)))
+    rows = client.cached("golden-search-" + url, lambda: listing(client.read(url)), search_source="golden")
     books = []
     for label, page in rows:
         fields = re.split(r"\s+[-–—]\s+", label, maxsplit=1)

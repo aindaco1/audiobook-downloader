@@ -76,8 +76,12 @@ extension Store {
 
     var networkRetryEnabled: Bool { enabled && options?.networkRetry != false }
 
-    func networkChanged() {
-        guard !quitting else { return }
+    func networkChanged(_ change: NetworkChanges.Change = .changed) {
+        guard !quitting, change != .initial || offline else { return }
+        offline = change == .offline
+        guard !offline else { return }
+        if !endpoints.isEmpty || checkingNetwork { checkNetwork() }
+        guard change == .changed else { return }
         wakeSoulseek()
         guard networkRetryEnabled else { return }
         networkGeneration += 1

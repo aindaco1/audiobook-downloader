@@ -87,8 +87,11 @@ struct MainWindow: View {
         }
         .onChange(of: store.tab) { _, tab in
             if tab == .wishlist && !store.foregroundBusy { store.wishlist() }
-            if tab == .network && store.checked == nil && !store.foregroundBusy { store.checkNetwork() }
+            if tab == .network && store.checked == nil { store.checkNetwork() }
             if tab == .search { focused = true }
+        }
+        .onChange(of: store.options.map { _ in store.enabled }, initial: true) { _, enabled in
+            if enabled != nil { store.checkNetwork() }
         }
         .onChange(of: store.foregroundBusy) { _, busy in
             if !busy && store.tab == .search { focused = true }
@@ -124,7 +127,7 @@ struct MainWindow: View {
                 TextField(store.field == "title" ? "Book title" : "Author name", text: $store.query)
                     .textFieldStyle(.roundedBorder).focused($focused).onSubmit { store.search() }
                 Button("Search") { store.search() }.buttonStyle(.borderedProminent)
-                    .disabled(store.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(store.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.selectedSources.isEmpty)
             }.controlSize(.large)
             .onChange(of: store.field) { _, field in
                 if field == "author" { store.authorFilter = ""; store.showAuthorFilter = false }
@@ -138,6 +141,7 @@ struct MainWindow: View {
             }
             Text("Try (crime OR mystery) AND punishment NOT collection. Use quotes for exact phrases.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            networkFilters
             HStack {
                 Toggle("Include collections and other editions", isOn: $store.expanded)
                 Spacer()
@@ -157,49 +161,73 @@ struct MainWindow: View {
             }
         }.disabled(store.foregroundBusy)
         if let result = store.results, let books = result.books {
-            SectionCard(title: books.isEmpty ? "No matching editions" : "Editions", systemImage: "list.bullet") {
+            SectionCard(title: books.isEmpty ? "No matching editions" : "Editions (\(books.count))", systemImage: "list.bullet") {
                 Notices(values: result.warnings ?? [])
                 if let hidden = result.hidden, hidden > 0 {
                     Text("\(hidden) hidden. Include collections and other editions to see more.").foregroundStyle(.secondary)
                 }
-                ForEach(books) { book in
-                    Divider()
-                    HStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text([book.source, book.route, book.collection ? "Collection" : "", book.facts?["Availability"] ?? ""].filter { !$0.isEmpty }.joined(separator: "   ·   "))
-                                .font(.system(.caption, design: .monospaced)).foregroundStyle(Color.highlight)
-                            Text(book.title).font(.title3.weight(.medium)).textSelection(.enabled)
-                            Text(book.author + (book.narrator.isEmpty ? "" : "   ·   Read by " + book.narrator))
-                            BookFacts(facts: book.facts, fallback: book.detail, listing: true)
-                        }
-                        Spacer()
-                        Button { store.wishlist("add", book: book) } label: { Image(systemName: "bookmark") }
-                            .buttonStyle(.plain).help("Save to wishlist").accessibilityLabel("Save " + book.title + " to wishlist")
-                        if store.existing(book) != nil || store.inBatch(book.title) {
-                            Button("View download") { store.tab = .downloads }
-                        } else {
-                            Button(book.action) { store.choose(book) }
-                        }
-                        Menu {
-                            Button("Copy link") { store.run("copy", "Getting link…", edition: book) }
-                            if ["P2P", "Resume"].contains(book.route) {
-                                Button("Check peers") { store.run("probe", "Checking peers…", edition: book) }
-                                    .disabled(store.activities[.probe] != nil)
-                            }
-                        } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
-                            .accessibilityLabel("More actions for \(book.title)")
-                    }.disabled(store.foregroundBusy)
-                }
-                if store.page > 1 || result.more == true {
-                    HStack {
-                        Button("Previous") { store.search(store.page - 1) }.disabled(store.page == 1)
-                        Spacer()
-                        Text("Page \(store.page)").foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Next") { store.search(store.page + 1) }.disabled(result.more != true)
-                    }.disabled(store.foregroundBusy)
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(books) { book in
+                        Divider()
+                        edition(book)
+                    }
+                }.id(result.ticket).disabled(store.foregroundBusy)
+            }
+        }
+    }
+
+    @ViewBuilder private var networkFilters: some View {
+        HStack(spacing: 12) {
+            Text("Networks").foregroundStyle(.secondary)
+            ForEach(store.endpoints) { row in
+                if let source = row.source {
+                    Toggle(row.name, isOn: Binding(get: { store.selectedSources.contains(source) }, set: { include in
+                        if include { store.excludedSources.remove(source) }
+                        else { store.excludedSources.insert(source) }
+                    }))
+                    .disabled(!store.available(row))
+                    .help(store.offline ? "Offline" : [row.state, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
                 }
             }
+            Spacer()
+            if store.checkingNetwork {
+                ProgressView().accessibilityLabel("Checking search networks")
+            } else {
+                Button { store.checkNetwork() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.plain).help("Refresh search networks").accessibilityLabel("Refresh search networks")
+            }
+        }.toggleStyle(.checkbox).controlSize(.small)
+        if !store.checkingNetwork && store.selectedSources.isEmpty {
+            Text(store.endpoints.contains(where: store.available) ? "Select a network to search." : "No networks available. Refresh or check Network for details.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func edition(_ book: Edition) -> some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text([book.source, book.route, book.collection ? "Collection" : "", book.facts?["Availability"] ?? ""].filter { !$0.isEmpty }.joined(separator: "   ·   "))
+                    .font(.system(.caption, design: .monospaced)).foregroundStyle(Color.highlight)
+                Text(book.title).font(.title3.weight(.medium)).textSelection(.enabled)
+                Text(book.author + (book.narrator.isEmpty ? "" : "   ·   Read by " + book.narrator))
+                BookFacts(facts: book.facts, fallback: book.detail, listing: true)
+            }
+            Spacer()
+            Button { store.wishlist("add", book: book) } label: { Image(systemName: "bookmark") }
+                .buttonStyle(.plain).help("Save to wishlist").accessibilityLabel("Save " + book.title + " to wishlist")
+            if store.existing(book) != nil || store.inBatch(book.title) {
+                Button("View download") { store.tab = .downloads }
+            } else {
+                Button(book.action) { store.choose(book) }
+            }
+            Menu {
+                Button("Copy link") { store.run("copy", "Getting link…", edition: book) }
+                if ["P2P", "Resume"].contains(book.route) {
+                    Button("Check peers") { store.run("probe", "Checking peers…", edition: book) }
+                        .disabled(store.activities[.probe] != nil)
+                }
+            } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
+                .accessibilityLabel("More actions for \(book.title)")
         }
     }
 
@@ -223,7 +251,12 @@ struct MainWindow: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 SoulseekAccountButton(store: store)
-                Button("Refresh") { store.checkNetwork() }.disabled(store.foregroundBusy)
+                if store.checkingNetwork {
+                    ProgressView().controlSize(.small)
+                    Button("Cancel") { store.stop(.network) }
+                } else {
+                    Button("Refresh") { store.checkNetwork() }
+                }
             }
             if let status = store.soulseekStatus {
                 Text(status).font(.callout).foregroundStyle(.secondary)
@@ -231,8 +264,8 @@ struct MainWindow: View {
             ForEach(store.endpoints) { row in
                 Divider()
                 HStack {
-                    Image(systemName: row.state == "Reachable" ? "checkmark.circle.fill" : row.state == "Off" ? "minus.circle" : "exclamationmark.triangle")
-                        .foregroundStyle(row.state == "Reachable" ? Color.highlight : row.state == "Off" ? Color.gray : Color.orange)
+                    Image(systemName: row.reachable ? "checkmark.circle.fill" : row.state == "Off" ? "minus.circle" : "exclamationmark.triangle")
+                        .foregroundStyle(row.reachable ? Color.highlight : row.state == "Off" ? Color.gray : Color.orange)
                     Text(row.name).fontWeight(.medium)
                     Spacer()
                     VStack(alignment: .trailing) {

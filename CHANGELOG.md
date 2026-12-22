@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.9.0 · 2026-12-22
+
+- Scroll through all matching works in one list in the Mac app. The edition count appears above the results. **Find & queue** checks the full result set for conflicting authors.
+- Choose which networks to search, including for Wishlist. All available providers start checked. Unavailable networks are dimmed. Use the refresh arrow to check again without losing your choices.
+
 ## 1.8.3 · 2026-12-21
 
 - Fixed BitTorrent downloads that could stall at 100% when the audiobook shared a piece with another file. Progress now counts only verified bytes of the selected M4B.

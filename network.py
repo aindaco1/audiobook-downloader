@@ -2,6 +2,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
+import socket
 import time
 
 import requests
@@ -11,14 +12,15 @@ from net import API, BAY, GOLDEN, USER_AGENT, Client, Problem, Stalled
 import soulseek
 
 SITES = {
-    "I Am Going To Read": API + "/library",
-    "AudioBook Bay": BAY + "/robots.txt",
-    "Golden Audiobooks": GOLDEN + "/robots.txt",
-    "Soulseek": None,
-    "Audnexus": "https://api.audnex.us/robots.txt",
-    "Open Library": "https://openlibrary.org/robots.txt",
-    "Audible metadata": covers.AUDIBLE_CATALOGS,
+    "I Am Going To Read": ("shelf", API + "/library"),
+    "AudioBook Bay": ("bay", BAY + "/robots.txt"),
+    "Golden Audiobooks": ("golden", GOLDEN + "/robots.txt"),
+    "Soulseek": ("soulseek", None),
+    "Audnexus": (None, "https://api.audnex.us/robots.txt"),
+    "Open Library": (None, "https://openlibrary.org/robots.txt"),
+    "Audible metadata": (None, covers.AUDIBLE_CATALOGS),
 }
+SOURCES = {source: name for name, (source, _) in SITES.items() if source}
 
 
 def check_http(url, *, catalog=False):
@@ -57,12 +59,12 @@ def check_http(url, *, catalog=False):
         return "Unreachable", ""
 
 
-def probe(name):
+def probe(name, *, search_only=False):
     start = time.monotonic()
-    url = SITES[name]
+    source, url = SITES[name]
 
     def result(state, note=""):
-        return dict(name=name, state=state, detail=note, ms=round(1000 * (time.monotonic() - start)))
+        return dict(name=name, source=source, state=state, detail=note, ms=round(1000 * (time.monotonic() - start)))
 
     try:
         if name == "Audible metadata":
@@ -71,9 +73,15 @@ def probe(name):
                 if state in ("Reachable", "Rate limited"):
                     break
             return result(state, f"{region} {note}".strip())
-        if not url:
+        if source == "soulseek":
             if not soulseek.ENABLED.is_file():
                 return result("Off", "Enable in Settings")
+            if search_only:
+                # Opening Search must not sign in or compete with the app's session.
+                from aioslsk.settings import ServerSettings
+                server = ServerSettings()
+                with socket.create_connection((server.hostname, server.port), timeout=4):
+                    return result("Reachable", "Server reachable. Login not tested.")
             async def verify():
                 async with soulseek.session(probe=True):
                     return result("Reachable", "Login and reply verified · test session closed")
@@ -88,7 +96,7 @@ def probe(name):
                 return result("Stalled", str(exc))
             except Problem as exc:
                 return result("Unavailable", str(exc))
-        if url.startswith(BAY):
+        if source == "bay":
             wait = Client().bay_wait()
             if wait:
                 return result("Waiting", wait)
@@ -99,9 +107,10 @@ def probe(name):
         return result("Unreachable")
 
 
-def check():
-    with ThreadPoolExecutor(len(SITES)) as workers:
-        return list(workers.map(probe, SITES))
+def check(*, search_only=False):
+    names = SOURCES.values() if search_only else SITES
+    with ThreadPoolExecutor(len(names)) as workers:
+        return list(workers.map(lambda name: probe(name, search_only=search_only), names))
 
 
 def describe(row):

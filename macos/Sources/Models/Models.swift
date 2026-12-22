@@ -48,7 +48,9 @@ struct Edition: Codable, Identifiable {
 struct Endpoint: Decodable, Identifiable {
     let name, state, detail: String
     let ms: Int
+    var source: String?
     var id: String { name }
+    var reachable: Bool { state == "Reachable" }
 }
 
 func transferLabel(_ provider: String) -> String {
@@ -94,9 +96,9 @@ struct Event: Decodable {
     var books: [Edition]?
     var ticket: String?
     var hidden: Int?
-    var more: Bool?
     var warnings, chapters: [String]?
     var network: [Endpoint]?
+    var unavailable: [String: String]?
     var progress, message, detail, link, path, error, prompt: String?
     var fraction: Double?
     var peerIdle: Int?

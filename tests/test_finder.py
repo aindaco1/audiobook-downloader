@@ -157,6 +157,23 @@ class Selection(unittest.TestCase):
             self.assertTrue(more)
             self.assertEqual(len(find(Client(), author="Zoe Quinn", page=2)[0]), 3)
 
+    def test_unpaged_search_follows_bay_links_once_and_stops_at_a_loop(self):
+        def read(url):
+            if "/abss/" in url:
+                return DETAIL.replace(ID, url.split("/")[-2] * 40)
+            number = int(url.split("/page/")[1][0]) if "/page/" in url else 1
+            return f"""<div class="post"><div class="postTitle">
+                <a href="/abss/{number}/">Orbit {number} - Zoë Quinn</a></div></div>
+                <a href="/page/{min(number+1, 3)}/?s=orbit" title="{number+1}">Next</a>"""
+
+        with tempfile.TemporaryDirectory() as folder:
+            client = Client(folder)
+            with patch.object(client, "read", side_effect=read) as load:
+                groups, _, more = find(client, title="Orbit", page=None, source="bay")
+            self.assertEqual([group[0].title for group in groups], ["Orbit 1", "Orbit 2", "Orbit 3"])
+            self.assertFalse(more)
+            self.assertEqual(load.call_count, 6)
+
 
 class Transfer(unittest.TestCase):
     """Real HTTP and real ffprobe, with a synthetic local recording and no external network."""

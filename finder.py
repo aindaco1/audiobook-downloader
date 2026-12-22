@@ -1,4 +1,4 @@
-"""Combine free providers and inspect just the visible page of books."""
+"""Combine selected providers and rank editions by work."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
@@ -11,7 +11,8 @@ import golden
 import shelf
 import search_query
 import soulseek
-from net import Problem
+from net import Problem, Stalled
+from network import SOURCES
 from select_books import (Book, SAVED, author_spelling, grouped,
                           merge, norm, rank, work_key)
 
@@ -48,16 +49,16 @@ def lookup(client, ident):
     raise Problem("This selection is missing or expired. Search again.")
 
 
-def extra_sources(client, author, title, source):
+def extra_sources(client, author, title, sources):
     key = (author, title)
-    search_peers = source == "soulseek" or (source == "all" and soulseek.ENABLED.is_file())
+    search_peers = "soulseek" in sources
     books = []
     with ThreadPoolExecutor(max_workers=1) as worker:
         pending = None
         if search_peers and key not in client.peers:
             client.notify("Searching Soulseek for single M4Bs…")
             pending = worker.submit(lambda: asyncio.run(soulseek.collect(author, title)))
-        if source in ("all", "golden"):
+        if "golden" in sources:
             client.notify("Searching Golden Audiobooks…")
             try:
                 books.extend(golden.search(client, author, title))
@@ -73,6 +74,8 @@ def extra_sources(client, author, title, source):
                 if not client.peers[key]:
                     client.warnings.append("Soulseek: No unlocked M4Bs matched this search.")
             except (Problem, OSError) as exc:
+                if isinstance(exc, (Stalled, OSError)):
+                    client.unavailable["soulseek"] = str(exc)
                 client.warnings.append(f"Soulseek: {exc}")
         if search_peers:
             books.extend(client.peers.get(key, []))
@@ -80,14 +83,24 @@ def extra_sources(client, author, title, source):
 
 
 def find(client, *, author="", title="", page=1, show_all=False, source="both", literal=False):
+    """Omit pagination with page=None. Keep numbered pages for terminal callers."""
     author, title = author.strip(), title.strip()
-    if not (author or title) or any(value and not norm(value) for value in (author, title)) or page < 1:
-        raise Problem("Enter an author or title and a positive page number.")
+    if not (author or title) or any(value and not norm(value) for value in (author, title)):
+        raise Problem("Enter an author or title.")
+    if page is not None and (type(page) is not int or page < 1):
+        raise Problem("Enter a positive page number.")
+    if isinstance(source, str):
+        source = {"both": ("shelf", "bay"), "all": SOURCES}.get(source, [source])
+    sources = set(source)
+    if "soulseek" in sources and not soulseek.ENABLED.is_file():
+        sources.discard("soulseek")
+    if not sources:
+        raise Problem("Select at least one available search network.")
     searches = [((author, title), [], [])] if literal else search_query.plans(author, title)
-    if source == "saved":
+    if "saved" in sources:
         library, date = bay.saved("", "")
         client.warnings.append(f"Saved Bay listings from {date}.")
-    elif source in ("both", "shelf", "all"):
+    elif "shelf" in sources:
         client.notify("Searching I Am Going To Read…")
         try:
             library = shelf.library(client)
@@ -113,26 +126,31 @@ def find(client, *, author="", title="", page=1, show_all=False, source="both", 
         if skipped:
             client.warnings.append("Shelf matches outside the single-M4B filter · " + ", ".join(skipped[:3]))
     terms = list(dict.fromkeys(plan[0] for plan in searches))
-    if source in ("all", "golden", "soulseek"):
+    if sources & {"golden", "soulseek"}:
         for by, name in terms:
-            books.extend(b for b in extra_sources(client, by, name, source) if wanted(b))
+            books.extend(b for b in extra_sources(client, by, name, sources) if wanted(b))
         books = merge(books)
     # Keep earlier groups stable when expanding provider pagination.
     seen = set()
-    more = False
+    more = "bay" in sources
     title = terms[0][1]
-    for number in range(1, page + 1):
-        if source in ("all", "both", "bay") and (number == 1 or more):
+    pages = [None] if page is None else range(1, page + 1)
+    for number in pages:
+        if more:
             more = False
             for by, name in terms:
                 client.notify(f"Searching AudioBook Bay…  ·  {len(books)} matches so far")
                 extra, next_page = bay.search(client, by, name, number, show_all)
                 more |= next_page
                 books = merge(books + [b for b in extra if wanted(b)])
-        hidden = sum(not b.visible(title) for b in books)
-        groups = grouped([b for b in books if (show_all or b.visible(title)) and work_key(b) not in seen], title)
-        current = groups[:PAGE_SIZE]
-        seen.update(work_key(group[0]) for group in current)
+        visible = books if show_all else [b for b in books if b.visible(title)]
+        hidden = len(books) - len(visible)
+        if seen:
+            visible = [b for b in visible if work_key(b) not in seen]
+        groups = grouped(visible, title)
+        current = groups if page is None else groups[:PAGE_SIZE]
+        if number != page:
+            seen.update(work_key(group[0]) for group in current)
     selections = []
     for group in current:
         for b in group:
@@ -154,4 +172,4 @@ def find(client, *, author="", title="", page=1, show_all=False, source="both", 
                     shown.append(alternate)
             shown.sort(key=ordered.index)
         selections.append(shown)
-    return selections, hidden, more or len(groups) > PAGE_SIZE
+    return selections, hidden, more or len(groups) > len(current)
