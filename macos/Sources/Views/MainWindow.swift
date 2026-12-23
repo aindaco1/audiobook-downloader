@@ -45,31 +45,15 @@ struct MainWindow: View {
                     }.padding(.top, 14)
                 }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if store.tab != .network, let info = store.info, let title = info.message {
-                        SectionCard(title: title, systemImage: "checkmark.circle") {
-                            if let detail = info.detail { BookFacts(facts: info.facts, fallback: detail) }
-                            Notices(values: info.warnings ?? [])
-                            HStack {
-                                if let path = info.path {
-                                    Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                                }
-                                if !(info.chapters ?? []).isEmpty { Button("Chapters…") { showChapters = true } }
-                                Spacer()
-                                Button("Dismiss") { store.info = nil }
-                            }
-                        }
-                    }
-                    switch store.tab {
-                    case .search: search
-                    case .wishlist: WishlistView(store: store)
-                    case .downloads: downloads
-                    case .network: network
-                    }
+            ZStack {
+                // Keep the native scroll views alive across tab switches. Only a
+                // new set of results should reset the search position.
+                page(.search).id(store.results?.ticket)
+                page(.downloads)
+                if store.tab == .wishlist || store.tab == .network {
+                    page(store.tab).id(store.tab)
                 }
-                .padding(.vertical, 18).padding(.horizontal, 1)
-            }.id(store.tab)
+            }
         }
         .padding(.horizontal, 24).padding(.top, 16)
         .frame(minWidth: 720, maxWidth: 1080, minHeight: 530)
@@ -88,13 +72,13 @@ struct MainWindow: View {
         .onChange(of: store.tab) { _, tab in
             if tab == .wishlist && !store.foregroundBusy { store.wishlist() }
             if tab == .network && store.checked == nil { store.checkNetwork() }
-            if tab == .search { focused = true }
+            focused = tab == .search && store.results == nil
         }
         .onChange(of: store.options.map { _ in store.enabled }, initial: true) { _, enabled in
             if enabled != nil { store.checkNetwork() }
         }
         .onChange(of: store.foregroundBusy) { _, busy in
-            if !busy && store.tab == .search { focused = true }
+            if !busy && store.tab == .search && store.results == nil { focused = true }
         }
         .alert("Could not finish", isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
             Button("OK") { store.failure = nil }
@@ -115,6 +99,39 @@ struct MainWindow: View {
                 Button("Done") { showChapters = false }.keyboardShortcut(.defaultAction)
             }.padding(20).frame(width: 530, height: 460)
         }
+    }
+
+    private func page(_ tab: Store.Tab) -> some View {
+        let active = store.tab == tab
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if tab != .network, let info = store.info, let title = info.message {
+                    SectionCard(title: title, systemImage: "checkmark.circle") {
+                        if let detail = info.detail { BookFacts(facts: info.facts, fallback: detail) }
+                        Notices(values: info.warnings ?? [])
+                        HStack {
+                            if let path = info.path {
+                                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                            }
+                            if !(info.chapters ?? []).isEmpty { Button("Chapters…") { showChapters = true } }
+                            Spacer()
+                            Button("Dismiss") { store.info = nil }
+                        }
+                    }
+                }
+                switch tab {
+                case .search: search
+                case .wishlist: WishlistView(store: store)
+                case .downloads: downloads
+                case .network: network
+                }
+            }
+            .padding(.vertical, 18).padding(.horizontal, 1)
+        }
+        .opacity(active ? 1 : 0)
+        .allowsHitTesting(active)
+        .disabled(!active)
+        .accessibilityHidden(!active)
     }
 
     @ViewBuilder private var search: some View {
@@ -170,7 +187,7 @@ struct MainWindow: View {
                     ForEach(books) { book in
                         edition(book).padding(.top, 14).overlay(alignment: .top) { Divider() }
                     }
-                }.id(result.ticket).disabled(store.foregroundBusy)
+                }.disabled(store.foregroundBusy)
             }
         }
     }

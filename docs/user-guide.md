@@ -21,6 +21,8 @@ NOT binds first, followed by AND, then OR. Parentheses change the order. Quote t
 
 Scroll through all matching works in one list. Individual works appear first. **Include collections and other editions** reveals additional recordings, languages and bundles. Broad searches can take longer while the app checks each listing. Search notices explain which providers returned partial results. Use the info button for more listing details.
 
+In the Mac app, **Search** and **Downloads** each remember where you scrolled while the window stays open. When new results arrive, only **Search** returns to the top.
+
 The globe shows the edition’s language when the provider supplies it or the listing has an explicit marker such as `[es-MX]`. Results without that information leave it blank.
 
 | Provider | Transfer | Useful listing details when available |
