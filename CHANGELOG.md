@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.15.0 · 2026-12-23
+
+- Shorten long silences in compatible AAC audiobooks during repairs and joins. Leave about three seconds of quiet, shift chapter times and keep the uncut original. Turn this off in Settings under After downloading.
+- Recognize the encoder delay in Nero HE-AAC recordings that use two different clocks. Metadata and chapter repairs still require every audio packet and timestamp to match.
+
 ## 1.14.1 · 2026-12-23
 
 - Strip series positions such as “8 - ” from new filenames and book tags. Preserve titles that start with a number and no separator.

@@ -51,6 +51,8 @@ struct PreferencesView: View {
                     Text("Replaces Comments with a short synopsis and looks up the original publication year.")
                         .font(.callout).foregroundStyle(.secondary)
                     Toggle("Find missing chapters and match titles to the recording", isOn: model.names).disabled(!options.repair)
+                    Toggle("Shorten silences of 30 seconds or more", isOn: model.trimmingEnabled).disabled(!options.repair)
+                        .help("Leaves a short pause, adjusts chapter times and keeps the uncut original.")
                     Toggle("Look for higher-quality covers", isOn: model.artwork)
                     Toggle("Hide filename extensions in Finder", isOn: model.hide)
                     Text("Finder’s “Show all filename extensions” setting takes precedence.").font(.callout).foregroundStyle(.secondary)

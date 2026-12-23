@@ -42,6 +42,14 @@ def playback_timing(stream, tags, duration, chapters):
     # Unedited Nero files include encoder delay and padding in the stream duration.
     gapless = gapless_samples(tags.get("itunsmpb", ""))
     rate = int(stream.get("sample_rate", 0))
+    # Some Nero HE-AAC files count packets at the core rate, but express
+    # decoder delay at twice that rate. A remux makes this delay an MP4 edit.
+    if (gapless and stream.get("profile") in ("HE-AAC", "HE-AACv2")
+            and stream["codec_name"] == "aac" and rate and rate % 2 == 0
+            and stream.get("time_base") == f"1/{rate // 2}"
+            and gapless[0] == 2 * stream.get("start_pts", 0)
+            and sum(gapless) == stream.get("duration_ts")):
+        return round((2 * sum(gapless) - gapless[0]) / rate, 6), 0
     if gapless and stream["codec_name"] == "aac" and rate and stream.get("time_base") == f"1/{rate}":
         delay, padding, samples = gapless
         if delay == stream.get("start_pts") and sum(gapless) == stream.get("duration_ts"):
@@ -120,7 +128,8 @@ def inspect(path, *, full=False):
     tags = {k.casefold(): v.strip() for source in (audio, data["format"])
             for k, v in source.get("tags", {}).items()}
     markers = data.get("chapters", [])
-    duration, origin = playback_timing(audio, tags, duration, markers)
+    encoded = duration
+    duration, origin = playback_timing(audio, tags, encoded, markers)
     from book_metadata import work
     from select_books import language
     stream_language = audio.get("tags", {}).get("language")
@@ -152,6 +161,8 @@ def inspect(path, *, full=False):
         if origin:
             start = round(start - origin, 6)
             end = duration if i == len(markers) else round(end - origin, 6)
+        elif i == len(markers) and duration < encoded and duration < end and abs(end - encoded) <= .001:
+            end = duration
         name = ch.get("tags", {}).get("title", "").strip()
         if start < last - .1 or end <= start or end > duration + 1:
             warnings.append(f"Chapter {i} overlaps or has invalid timing")

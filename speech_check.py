@@ -56,21 +56,34 @@ def infer_chapters(labels, cues):
             "prefix": "Capítulo" if spanish else "Chapter"}
 
 
+def pauses(path, level, seconds, duration):
+    """Read only the detector's output, never text from source metadata."""
+    result = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-xerror",
+        "-protocol_whitelist", "file", "-i", str(path), "-map", "0:a:0",
+        "-af", f"silencedetect=n={level}dB:d={seconds},ametadata=print:file=-", "-f", "null", "-"],
+        capture_output=True, check=True, timeout=300)
+    # A trailing silence has no following audio frame to carry its end tag.
+    edges = re.findall(rb"^lavfi\.silence_(start|end)=([\d.]+)$", result.stdout, re.M)
+    start = None
+    for edge, time in edges:
+        if edge == b"start":
+            start = float(time)
+        elif start is not None:
+            yield start, float(time)
+            start = None
+    if start is not None:
+        yield start, duration
+
+
 def candidates(path, duration):
     """Bound the number of clips. A short book heading can precede a longer pause."""
-    result = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-xerror",
-        "-protocol_whitelist", "file", "-i", str(path), "-map", "0:a:0",
-        "-af", "silencedetect=n=-39dB:d=1.5", "-f", "null", "-"],
-        capture_output=True, check=True, timeout=300)
-    pauses = [(float(end), float(length)) for end, length in re.findall(
-        rb"silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)", result.stderr)
-        if 1 < float(end) < duration - 10]
+    gaps = [(start, end) for start, end in pauses(path, -39, 1.5, duration) if 1 < end < duration - 10]
     clips = set()
-    for i, (end, length) in enumerate(pauses):
-        if length >= 2.5:
+    for i, (start, end) in enumerate(gaps):
+        if end - start >= 2.5:
             clips.add(end)
-            if i and end - length - pauses[i-1][0] < 4:
-                clips.add(pauses[i-1][0])
+            if i and start - gaps[i-1][1] < 4:
+                clips.add(gaps[i-1][1])
     return [0] + [round(end - .3, 3) for end in sorted(clips)] if len(clips) <= 300 else []
 
 

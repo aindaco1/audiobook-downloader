@@ -131,6 +131,8 @@ def fix(path, dry_run=False, listen=False, names=False, artwork=True, source=Non
         raise Problem("Install the packages in requirements.txt to enable repair.") from None
     result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork, lookup=True, source=source)
     print(safe(f"{path.name} · {result['status']}"))
+    if result.get("trimmed"):
+        print(f"   Silence to trim  {result['trimmed']:.1f}s" if dry_run else f"   Trimmed  {result['trimmed']:.1f}s")
     if result["tags"]:
         print("   Fields  " + ", ".join("cover art" if tag == "covr" else tag for tag in result["tags"]))
     if result["language"]:
@@ -168,8 +170,8 @@ def save(client, ident, directory, repair=False, listen=False, names=False, auto
 def finish(book, path, report, repair, listen=False, names=False, artwork=True, source=None):
     print("Saved " + safe(path))
     if repair and not book.parts:
-        fix(path, listen=listen, names=names, artwork=artwork, source=source or book)
-        report = audio.inspect(path)
+        fixed = fix(path, listen=listen, names=names, artwork=artwork, source=source or book)
+        report = fixed.get("report") or audio.inspect(path)
     wishlist.fulfill(book, report)
     print_report(report)
 

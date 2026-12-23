@@ -8,6 +8,11 @@ struct Options: Codable, Equatable {
     var stayConnected: Bool?
     var originals: String?
     var trashOriginals: Bool?
+    var trimSilence: Bool?
+    var trimmingEnabled: Bool {
+        get { trimSilence ?? true }
+        set { trimSilence = newValue }
+    }
     var cleanupEnabled: Bool {
         get { trashOriginals ?? true }
         set { trashOriginals = newValue }

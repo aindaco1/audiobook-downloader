@@ -46,6 +46,9 @@ final class Tests: XCTestCase {
         XCTAssertEqual(options.limit, 3)
         XCTAssertFalse(options.keepSoulseekOpen)
         XCTAssertTrue(options.cleanupEnabled)
+        XCTAssertTrue(options.trimmingEnabled)
+        options.trimmingEnabled = false
+        XCTAssertFalse(options.trimmingEnabled)
         options.cleanupEnabled = false
         XCTAssertEqual(options.originalsFolder, "/M4B Originals")
         options.originalsFolder = "/b/backups"

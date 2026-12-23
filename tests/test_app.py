@@ -34,6 +34,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(settings["download"], settings["share"])
         self.assertFalse(settings["originals"])
         self.assertTrue(settings["trashOriginals"])
+        self.assertTrue(settings["trimSilence"])
         self.assertTrue(settings["sharing"] and settings["hide"] and settings["auto"])
         self.assertFalse(settings["expanded"])
         self.assertFalse(settings["stayConnected"])

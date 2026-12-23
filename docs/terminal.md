@@ -68,7 +68,7 @@ After a failed check, press **V** at home, select the file, then press **Enter**
 ./m4b repair "/path/to/Book.m4b"
 ~~~
 
-The preview leaves the file unchanged. Online metadata requests depend on the options selected. `--names` includes the [local spoken heading check](user-guide.md#files-chapters-and-sound) when chapters are missing. The optional `--listen` flag also checks language and existing numbered markers using Whisper. On `get` it requires repair. Keep originals until you have checked the output.
+The preview leaves the file unchanged and reports how many seconds of silence would be removed. Set `"trimSilence": false` in the shared settings to preserve long pauses during repairs and joins. Online metadata requests depend on the options selected. `--names` includes the [local spoken heading check](user-guide.md#files-chapters-and-sound) when chapters are missing. The optional `--listen` flag also checks language and existing numbered markers using Whisper. On `get` it requires repair. Keep originals until you have checked the output.
 
 ## Network
 

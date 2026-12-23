@@ -100,7 +100,8 @@ def verify(app, home):
     import soulseek
     import uuid
     tone = home / "tone.m4b"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=2",
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=40",
+                    "-af", "volume=0:enable='between(t,3,37)'", "-movie_timescale", "44100",
                     "-c:a", "aac", "-f", "ipod", tone], check=True)
     tags = MP4(tone)
     tags["©pub"] = ["Orbit Press"]
@@ -123,8 +124,10 @@ def verify(app, home):
     assert Path(result["path"]).stem == result["facts"]["Title"] == "The Sky of a City"
     assert MP4(result["path"])["©alb"] == ["The Sky of a City"]
     assert result["facts"]["Comments"] == line
+    assert "Trimmed" in result["facts"]["Originals"] and 8 < MP4(result["path"]).info.length < 10
+    assert (archive/book.author/"The Sky of a City.m4b").read_bytes() == tone.read_bytes()
     assert (archive/book.author/"The Sky of a City (before recovery).m4b").read_bytes() == raw
-    print("Verified retained audio, offline retry, index repair and preservation of the damaged original.")
+    print("Verified local recovery, index repair, silence trimming and preservation of both originals.")
 
 
 if __name__ == "__main__":

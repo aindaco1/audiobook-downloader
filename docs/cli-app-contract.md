@@ -77,7 +77,7 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 
 `download` and `share` default to the Desktop Audiobooks folder. The optional `originals` string selects an existing absolute folder for backups and source tracks. An absent or empty value keeps the previous layout under `M4B Originals` beside the library or inside a standalone file’s directory.
 
-`trashOriginals` defaults to true. A verified repair or join can include `facts.Originals` describing retention or a move to Trash. Inspection has no cleanup side effects.
+`trashOriginals` and `trimSilence` default to true. A verified repair or join can include `facts.Originals` describing retention or a move to Trash. Silence trimming always retains the source and reports the number of seconds removed in that field. Inspection has no cleanup side effects.
 
 `concurrentDownloads` defaults to 3 and accepts 1–8. `expanded` and `stayConnected` default off. `sharing`, `auto`, `artwork`, `names`, `repair`, `hide` and `retryOnNetworkChange` default on. The Soulseek provider starts off independently of `sharing`. A partial settings file without valid sharing data disables sharing. Update both Python defaults and Swift decoding when changing these fields.
 

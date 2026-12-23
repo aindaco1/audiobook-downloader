@@ -18,10 +18,12 @@ import audio
 import book_metadata
 import library
 import preferences
+import silence
 import chapters as chapter_names
 from net import Problem
 
 RECIPES = json.loads(Path(__file__).with_name("repairs.json").read_text(encoding="utf-8"))
+TRIM_SKIPPED = "Could not verify the silence trim. Kept the full audio."
 
 
 class SourceTags(MP4):
@@ -209,13 +211,15 @@ def write_audio_language(target, code):
     raise Problem("Unsupported audio language header. Original retained.")
 
 
-def write_copy(source, target, tags, chapters, language, remux, *, codec="aac"):
+def write_copy(source, target, tags, chapters, language, remux, *, codec="aac", trim=None):
     if remux:
         timescale, original = movie_clock(source)
         # Write both QuickTime text and Nero chapters. No audio encoder runs.
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-y", "-protocol_whitelist", "file",
                "-i", str(source), "-f", "ffmetadata", "-i", "pipe:0", "-map", "0:a:0",
                "-map_chapters", "1", "-movie_timescale", str(timescale), "-c:a", "copy"]
+        if trim:
+            cmd += ["-bsf:a", trim.filter()]
         if language:
             cmd += ["-metadata:s:a:0", "language=" + language]
         # FFmpeg's iPod muxer refuses Opus even when copying an existing MP4 stream.
@@ -356,22 +360,56 @@ def nero_titles(path, markers):
         return
 
 
-def verify(source, target, tags, chapters, language, before, remux):
+def verify(source, target, tags, chapters, language, before, remux, *, trim=None):
     current = MP4(target)
-    after = audio.inspect(target)
+    after = audio.inspect(target, full=bool(trim))
     if current.tags != tags or extra_copyright(target):
         raise Problem("Tag or artwork verification failed.")
     if after["stream_language"] != (language or before["stream_language"]):
         raise Problem("Language verification failed.")
-    if any(before[k] != after[k] for k in ("duration", "codec", "channels")):
+    if any(before[k] != after[k] for k in ("codec", "channels")):
         raise Problem("Audio format or duration changed.")
     verify_chapters(target, after, chapters, remux)
+    if trim:
+        if abs(before["duration"] - trim.seconds - after["duration"]) > .000001:
+            raise Problem("Unexpected duration after trimming.")
+        with framehash(source) as left, framehash(target) as right:
+            if not trim.matches(left, right):
+                raise Problem("Unexpected audio change outside the planned pauses.")
+        after["trimmed"] = trim.seconds
+        return None, after
+    if before["duration"] != after["duration"]:
+        raise Problem("Audio format or duration changed.")
     fingerprint = packet_hash(source)
     if fingerprint != packet_hash(target):
         with framehash(source) as left, framehash(target) as right:
             if not rescaled_packets(left, right):
                 raise Problem("Audio packet or timestamp mismatch. Original retained.")
     return fingerprint, after
+
+
+def trimmed_copy(source, target, tags, markers, language, before, trim, progress):
+    """An optional audio edit may never block a verified uncut book."""
+    try:
+        progress(f"Shortening long pauses by {trim.seconds:.1f} seconds…")
+        shifted = [dict(c, start=trim.shift(c["start"]), end=trim.shift(c["end"])) for c in markers]
+        tags = dict(tags)
+        key = "----:com.apple.iTunes:iTunSMPB"
+        if key in tags:
+            # Keep encoder delay and tail padding, reducing only the playable count.
+            value, = tags[key]
+            samples = audio.gapless_samples(value.decode("ascii"))
+            if not samples or abs(samples[2] - before["duration"] * trim.rate) > .5:
+                raise Problem("Unknown gapless timing.")
+            old = value.split()[3]
+            new = f"{samples[2] - trim.samples:0{len(old)}X}".encode()
+            tags[key] = [value.replace(old, new, 1)]
+        write_copy(source, target, tags, shifted, language, True, trim=trim)
+        progress("Checking every retained packet, chapter and the full audio decode…")
+        return verify(source, target, tags, shifted, language, before, True, trim=trim)[1]
+    except (Problem, OSError, MutagenError, ValueError, KeyError, IndexError):
+        progress(TRIM_SKIPPED)
+        target.unlink(missing_ok=True)
 
 
 def normalize(tags, *, title="", author="", reader=""):
@@ -515,7 +553,11 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         changes["additional copyright"] = None
     summary = {"file": path.name, "original_sha256": original, "tags": list(changes),
                "language": language, "chapters": rule.get("chapters"), "status": "unchanged"}
-    if not changes and not remux and not language:
+    trim = silence.plan(path, before, chapters, progress)
+    if trim:
+        summary["trimmed"] = trim.seconds
+    metadata_edit = changes or remux or language
+    if not trim and not metadata_edit:
         return summary
     if dry_run:
         return dict(summary, status="preview")
@@ -526,13 +568,21 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         raise Problem("A backup already exists or its directory is a link. No files changed.")
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".m4b-repair-") as directory:
         target = Path(directory) / path.name
-        try:
-            progress("Writing a temporary copy without re-encoding…")
-            write_copy(path, target, tags, chapters, language, remux, codec=before["codec"])
-            progress("Verifying audio packets, timestamps, artwork and labels…")
-            check, report = verify(path, target, tags, chapters, language, before, remux)
-        except (MutagenError, IndexError, KeyError) as exc:
-            raise Problem("M4B tag processing failed. Original retained.") from exc
+        check = None
+        report = trim and trimmed_copy(path, target, tags, chapters, language, before, trim, progress)
+        if not report:
+            summary.pop("trimmed", None)
+            if not metadata_edit:
+                raise Problem(TRIM_SKIPPED)
+            try:
+                progress("Writing a temporary copy without re-encoding…")
+                write_copy(path, target, tags, chapters, language, remux, codec=before["codec"])
+                progress("Verifying audio packets, timestamps, artwork and labels…")
+                check, report = verify(path, target, tags, chapters, language, before, remux)
+                if trim:
+                    report["warnings"].append(TRIM_SKIPPED)
+            except (MutagenError, IndexError, KeyError) as exc:
+                raise Problem("M4B tag processing failed. Original retained.") from exc
         if file_hash(path) != original:
             raise Problem("Source changed during verification. Repair cancelled.")
         target.chmod(stat.S_IMODE(path.stat().st_mode))

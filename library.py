@@ -115,6 +115,9 @@ def finish_originals(original, report, unchanged):
     """Only the newly created backup or track set can go to Trash, after publication."""
     from chapters import missing
     report["originals"] = "Kept in M4B Originals"
+    if report.get("trimmed"):
+        report["originals"] += f" · Trimmed {report['trimmed']:.1f}s of silence"
+        return False
     metadata = report["metadata"]
     if (not preferences.settings().get("trashOriginals") or report["warnings"] or missing(report)
             or not metadata.get("published") or not metadata.get("cover") or not metadata.get("comment")):

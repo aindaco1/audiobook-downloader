@@ -25,6 +25,7 @@ import library
 import golden
 import mp3_repair
 import repair
+import silence
 import soulseek
 from net import API, FILES, Problem
 from progress import Stage, Transfer
@@ -412,10 +413,17 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
                 tags["covr"] = [image]
         output_rate = encode(pcm, target, rate, channels, plan, code, progress)
         report = finalize(target, tags, plan, output_rate, channels, code, progress)
+        if metadata and (trim := silence.plan(target, report, plan, progress)):
+            shorter = root / "trimmed.m4b"
+            edited = repair.trimmed_copy(target, shorter, tags, plan, None, report, trim, progress)
+            if edited:
+                target, report = shorter, edited
+            else:
+                report["warnings"].append(repair.TRIM_SKIPPED)
         verified = library.media_stamp(target)
         publish(target, dest)
         library.hide_extension(dest)
-        if reused:
+        if reused and not report.get("trimmed"):
             report["originals"] = "Kept existing source tracks"
         else:
             def unchanged():

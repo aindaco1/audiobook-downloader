@@ -63,6 +63,22 @@ class Join(unittest.TestCase):
         self.assertEqual([c["title"] for c in result["chapters"]], titles)
         self.assertEqual(repair.nero_titles(path, result["chapters"]), titles)
 
+    def test_join_shortens_silence_without_another_encode_or_source_cleanup(self):
+        first = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=40",
+            "-af", "volume=0:enable='between(t,3,37)'", "-f", "mp3", "pipe:1"])
+        self.mp3 = [first, self.mp3[1]]
+        self.record["audioSize"] = sum(map(len, self.mp3))
+        self.book = next(shelf.parse_shelf([self.record]))
+        with patch("covers.catalog_product", return_value=None), patch("book_metadata.published_work", return_value={}), \
+             patch("join_audio.encode", wraps=join.encode) as encode, patch("send2trash.send2trash") as trash:
+            path, report = audio.download(self.client, self.book, self.root, metadata=True)
+            encode.assert_called_once()
+            trash.assert_not_called()
+        self.assertTrue(30 < report["trimmed"] < 32)
+        self.assertAlmostEqual(report["chapters"][1]["start"], 9, delta=.2)
+        self.assertTrue(join.original_folder(path, self.book).is_dir())
+
     def test_aac_join_and_reuse_originals(self):
         import preferences
         archive = self.root / "Separate archive"
