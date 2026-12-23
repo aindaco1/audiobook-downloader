@@ -16,6 +16,13 @@ from select_books import Book, merge
 
 
 class ListingFacts(unittest.TestCase):
+    def test_language_in_search_is_never_defaulted(self):
+        for label, expected in [("en-GB", "English"), ("es", "Spanish"), ("und", None), ("", None)]:
+            b = Book("The English Patient", lang=label)
+            b.annotate(b.title)
+            self.assertEqual(cli.facts(b).get("Language"), expected)
+            self.assertEqual(engine.offer(b, 0)["facts"].get("Language"), expected)
+
     def bay_book(self, rows, description=""):
         html = f"""<div class="postInfo">Category: <a rel="category tag">History</a></div>
         <div class="postContent">Format: M4B {description}

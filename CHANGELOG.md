@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.12.2 · 2026-12-23
+
+- Search highlights known languages beside a globe in the Mac app and shows them on each terminal result. Unknown languages stay blank.
+- Downloads, repairs and joins keep existing recording languages, use edition information when available and otherwise tag completed books as English. Language-only repairs preserve audio packets and chapter indexes.
+
 ## 1.12.1 · 2026-12-22
 
 - The Mac app, CLI and TUI now write narrator credits to both Narrator and Composer. Named readers are comma-separated. An unnamed cast is credited as “Various”.

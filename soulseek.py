@@ -464,7 +464,7 @@ def parse(result, item, author, title):
     book = Book(name, by, inferred=True, soul=result.username, path=path, size=item.filesize,
                 files=[remote.name], free_slot=result.has_free_slots, queue=result.queue_size,
                 release=selection_id(result.username, path, item.filesize))
-    book.annotate(stem)
+    book.annotate(f"{stem} {remote.parent.name}")
     attrs = {a.key: a.value for a in item.attributes if type(a.value) is int}
     bitrate = attrs.get(0, 0)
     if 1 <= attrs.get(1, 0) <= 7 * 86400:
@@ -587,7 +587,7 @@ def folder_book(peer, folder, entries, author, title):
                 files=list(names), track_sizes=list(sizes), parts=len(tracks),
                 free_slot=peer.has_free_slots, queue=peer.queue_size,
                 release=folder_id(peer.username, folder, tracks))
-    book.annotate(remote.name)
+    book.annotate(f"{remote.name} {names[0]}")
     if not book.collection:
         return book
 

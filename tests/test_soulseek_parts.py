@@ -59,6 +59,17 @@ class SoulseekParts(unittest.TestCase):
         single = Book("Orbit", "Jo", soul="other", files=["Orbit.m4b"])
         self.assertIs(rank([book, single])[0], single)
 
+    def test_display_explicit_language_only(self):
+        for folder, filename, expected in [
+            ("Orbit [es-MX]", "Jo - Orbit.m4b", "Spanish"),
+            ("Orbit", "Jo - Orbit (EN).m4b", "English"),
+            ("Orbit", "Jo - Orbit.m4b", None),
+        ]:
+            book, = results(peer(filename, folder=folder + "\\"))
+            self.assertEqual(engine.offer(book, 0)["facts"].get("Language"), expected)
+        parts, = results(peer("01 [Spanish].mp3", "02 [Spanish].mp3"))
+        self.assertEqual(parts.lang, "Spanish")
+
     def test_ambiguous_or_incomplete_sets_are_not_offered(self):
         for names in [("01.mp3", "03.mp3"), ("1.mp3", "01.mp3"), ("01.m4a", "02.aac"),
                       ("01 of 03.mp3", "02 of 03.mp3"), ("first.mp3", "last.mp3"),
@@ -125,6 +136,12 @@ class SoulseekParts(unittest.TestCase):
                     if ext in ("m4a", "m4b"):
                         meta = repair.chapter_metadata(repair.timed_chapters([(0, f"Act {i}"), (1, f"Scene {i}")], 2))
                         cmd += ["-f", "ffmetadata", "-i", "pipe:0", "-map_chapters", "1"]
+                        if i == 2:
+                            cmd += ["-metadata:s:a:0", "language=spa"]
+                        elif ext == "m4a":
+                            cmd += ["-metadata:s:a:0", "language=eng"]
+                    elif ext == "mp3":
+                        cmd += ["-metadata", "language=fra"]
                     fmt = {"mp3": "mp3", "m4b": "ipod", "m4a": "ipod", "aac": "adts"}[ext]
                     subprocess.run([*cmd, "-f", fmt, str(path)], input=meta, check=True)
                     tracks[item.filename] = path.read_bytes()
@@ -146,6 +163,8 @@ class SoulseekParts(unittest.TestCase):
                     path, report = audio.download(self.client, book, folder)
                     self.assertEqual(len(fetched), 3)
                 self.assertEqual(report["codec"], "aac")
+                codes = {"aac": "eng", "mp3": "fra", "m4b": "spa", "m4a": "mul"}
+                self.assertEqual(report["stream_language"], codes[ext])
                 self.assertAlmostEqual(report["duration"], 4, delta=.2)
                 expected = (["Act 1", "Scene 1", "Act 2", "Scene 2"] if ext in ("m4a", "m4b")
                             else ["Chapter 1", "Chapter 2"])

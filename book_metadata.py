@@ -7,13 +7,14 @@ import time
 import chapters
 import covers
 import preferences
-from select_books import norm, title_case
+from select_books import LANGUAGES, language, norm, title_case
 
 FREE = "----:com.apple.iTunes:"
 WARNING = FREE + "SOURCE WARNING"
 YEAR = FREE + "ORIGINAL YEAR"
 PREVIOUS = FREE + "PREVIOUS DATE"
 LOGLINE = FREE + "LOGLINE"
+LANGUAGE = FREE + "LANGUAGE"
 COPYRIGHT = {"cprt", "©cpy", "©phg", "copyright", "audiocopyright", "recordingcopyright",
              "copyrightnotice", "copyrightyear", "copyrightowner", "phonographiccopyright"}
 
@@ -30,6 +31,22 @@ def text(value):
 
 def first(tags, key):
     return text((tags.get(key) or [""])[0])
+
+
+def embedded_language(tags):
+    for key in tags:
+        if key.rsplit(":", 1)[-1].lower() in ("language", "lang", "©lan"):
+            if name := language(first(tags, key)):
+                return name
+
+
+def tag_language(tags, *hints):
+    """Keep an explicit language. Only finished books get the English default."""
+    name = next(filter(None, map(language, hints)), "English")
+    tags[LANGUAGE] = [name.encode()]
+    if name in LANGUAGES:
+        return LANGUAGES[name][0]
+    return name.lower() if re.fullmatch("[a-zA-Z]{3}", name) else None
 
 
 def narrators(values):

@@ -27,7 +27,7 @@ import repair
 import soulseek
 from net import API, FILES, Problem
 from progress import Stage, Transfer
-from select_books import Book, HASH, norm
+from select_books import Book, HASH, language, norm
 
 
 def tracks(client, book):
@@ -176,14 +176,14 @@ def decode(files, pcm, progress, damaged=(), *, golden_source=False):
     return rate, channels, offsets, tracks
 
 
-def chapter_plan(rate, offsets, rule, files=()):
+def chapter_plan(rate, offsets, rule, reports=()):
     if rule:
         marks = [(offsets[i-1] / rate + seconds, label) for i, seconds, label in rule["markers"]]
-    elif files and files[0].suffix in (".m4a", ".m4b"):
+    elif reports:
         marks = []
-        for i, path in enumerate(files):
+        for i, report in enumerate(reports):
             start = offsets[i] / rate
-            local = audio.inspect(path)["chapters"]
+            local = report["chapters"]
             if not local or local[0]["start"] > 0:
                 marks.append((start, f"Chapter {len(marks)+1}"))
             for chapter in local:
@@ -284,7 +284,7 @@ def finalize(target, tags, chapters, rate, channels, language, progress):
     if (info["codec"] != "aac" or info["channels"] != channels or stream.tags != tags
             or stream.info.sample_rate != rate or not info["kbps"]
             or abs(info["duration"] - chapters[-1]["end"]) > 1024/rate + .001
-            or (language != "und" and info["metadata"]["language"] != language)):
+            or (language != "und" and info["stream_language"] != language)):
         raise Problem("Joined audio or metadata failed verification. Originals retained.")
     repair.verify_chapters(target, info, chapters, True)
     run_ffmpeg(["-protocol_whitelist", "file", "-i", str(target), "-map", "0:a:0", "-f", "null", "-"],
@@ -380,9 +380,17 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
             raise Problem("Tracks changed during processing. No files joined.")
         if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:
             raise Problem("Recovered samples differ from the checked recording. Originals retained.")
-        plan = chapter_plan(rate, offsets, rule, files)
-        language = rule.get("language", {"English": "eng", "Spanish": "spa"}.get(book.lang, "und"))
+        reports = [audio.inspect(f) for f in files] if isinstance(source_tags[0], MP4) else []
+        plan = chapter_plan(rate, offsets, rule, reports)
         tags = tags_for(book, source_tags, rule)
+        if reports:
+            hints = [r["metadata"]["language"] or book_metadata.embedded_language(t)
+                     for r, t in zip(reports, source_tags)]
+        else:
+            hints = [str(t.get("TLAN") or "") for t in source_tags]
+        languages = set(filter(None, map(language, hints)))
+        recorded = "mul" if len(languages) > 1 else next(iter(languages), "")
+        code = book_metadata.tag_language(tags, recorded, rule.get("language"), book.lang) or "und"
         if metadata:
             progress("Checking publication and recording details…")
             tags = book_metadata.apply(tags, plan[-1]["end"], online=True)
@@ -392,8 +400,8 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
             image = covers.upgrade(tags, plan[-1]["end"], progress)
             if image:
                 tags["covr"] = [image]
-        output_rate = encode(pcm, target, rate, channels, plan, language, progress)
-        report = finalize(target, tags, plan, output_rate, channels, language, progress)
+        output_rate = encode(pcm, target, rate, channels, plan, code, progress)
+        report = finalize(target, tags, plan, output_rate, channels, code, progress)
         publish(target, dest)
         library.hide_extension(dest)
         return dest, report

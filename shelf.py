@@ -28,8 +28,8 @@ def parse_shelf(rows, skipped=None):
             title = clean_title(row["title"], row["author"])
             title = re.sub(r"\s*\(\d{4}\)(?:\s+\d+k(?:bps)?\s+by chapter)?$", "", title, flags=re.I)
             book = Book(title, author=row["author"], release=ident.lower(), shelf=ident.lower(),
-                        lang=language(row.get("language") or ""), parts=count, size=int(row["audioSize"]), reported=rating(row))
-            book.annotate(row["title"])
+                        lang=row.get("language") or "", parts=count, size=int(row["audioSize"]), reported=rating(row))
+            book.annotate(row["title"] + " " + primary["name"])
             if not book.collection:
                 yield book
                 continue
@@ -72,7 +72,7 @@ def parse_shelf(rows, skipped=None):
                         author = candidate.strip()
                         break
         book = Book(clean_title(title, author), author=author, narrator=narrator,
-                    release=ident.lower(), shelf=ident.lower(), lang=language(row.get("language") or ""),
+                    release=ident.lower(), shelf=ident.lower(), lang=row.get("language") or "",
                     size=int(f.get("size") or 0), path=path, files=[f["name"]],
                     cover=bool(row.get("embeddedCover")), inferred=inferred, reported=rating(row))
         book.annotate(" ".join([title, raw, f["name"]]))

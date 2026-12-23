@@ -20,7 +20,7 @@ import soulseek
 import book_actions
 import wishlist
 from net import Client, Problem, Stalled
-from select_books import Book
+from select_books import Book, language
 
 
 def send(**fields):
@@ -61,12 +61,11 @@ def offer(b, index):
 def report(path, info=None, status="Checked", *, downloaded=None):
     r = info or audio.inspect(path)
     m = r["metadata"]
-    language = m.get("language") or ""
     count = len(r["chapters"])
     hours, minutes = divmod(round(r["duration"]/60), 60)
     facts = {"Duration": f"{hours}h {minutes:02d}m", "Size": f"{path.stat().st_size / 1e6:.1f} MB",
              "Author": m.get("author"), "Narrator": m.get("narrator"),
-             "Language": {"eng": "English", "spa": "Spanish"}.get(language.lower(), language.capitalize()),
+             "Language": language(m.get("language")),
              "Audio": f'{r["codec"].upper()} {r["kbps"] or "?"} kb/s',
              "Chapters": f"{count} chapters" if count != 1 else "1 chapter",
              "Artwork": "Cover embedded" if m.get("cover") else "No cover",
@@ -231,7 +230,7 @@ def run(request):
             client.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
             (client.workspace / "repair").touch()
         try:
-            book_actions.fix(path, transfer_progress, reader=(client.transfer_book or b).narrator)
+            book_actions.fix(path, transfer_progress, source=client.transfer_book or b)
             info = None
         except (Problem, OSError) as exc:
             result = report(path, info, "Saved")

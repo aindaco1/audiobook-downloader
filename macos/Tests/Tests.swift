@@ -12,6 +12,8 @@ final class Tests: XCTestCase {
         facts["Source size"] = nil
         XCTAssertEqual(BookFacts.summaryFields(facts, listing: false).map(\.value),
                        ["Jo", "English", "0 chapters", "120 MB"])
+        facts["Language"] = nil
+        XCTAssertEqual(BookFacts.summaryFields(facts, listing: true).first?.key, "Edition")
     }
 
     func testEngineProgress() throws {

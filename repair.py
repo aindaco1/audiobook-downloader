@@ -160,6 +160,24 @@ def preserve_edits(target, tags, original):
             stream.write(wanted.to_bytes(size, "big"))
 
 
+def write_audio_language(target, code):
+    # Change only the two packed ISO 639-2 bytes. Remuxing for a tag alone
+    # would discard secondary chapter indexes and nonstandard metadata.
+    packed = sum((ord(c) - 96) << shift for c, shift in zip(code, (10, 5, 0)))
+    with target.open("r+b") as stream:
+        for track in Atoms(stream)[b"moov"].findall(b"trak"):
+            if track[b"mdia", b"hdlr"].read(stream)[1][8:12] != b"soun":
+                continue
+            header = track[b"mdia", b"mdhd"]
+            ok, data = header.read(stream)
+            if not ok or (data[:1], len(data)) not in ((b"\0", 24), (b"\1", 36)):
+                break
+            stream.seek(-4, os.SEEK_CUR)
+            stream.write(packed.to_bytes(2, "big"))
+            return
+    raise Problem("Unsupported audio language header. Original retained.")
+
+
 def write_copy(source, target, tags, chapters, language, remux):
     if remux:
         timescale, original = movie_clock(source)
@@ -175,6 +193,8 @@ def write_copy(source, target, tags, chapters, language, remux):
             raise Problem("Chapter stream copy failed. Original retained.")
     else:
         shutil.copyfile(source, target)
+        if language:
+            write_audio_language(target, language)
     write_tags(target, tags)
     if remux:
         preserve_edits(target, tags, original)
@@ -308,7 +328,7 @@ def verify(source, target, tags, chapters, language, before, remux):
     after = audio.inspect(target)
     if current.tags != tags or extra_copyright(target):
         raise Problem("Tag or artwork verification failed.")
-    if language and after["metadata"]["language"] not in (language, {"eng":"English","spa":"Spanish"}.get(language, language)):
+    if after["stream_language"] != (language or before["stream_language"]):
         raise Problem("Language verification failed.")
     if any(before[k] != after[k] for k in ("duration", "codec", "channels")):
         raise Problem("Audio format or duration changed.")
@@ -362,7 +382,7 @@ def normalize(tags, *, title="", author="", reader=""):
 
 
 def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup=False,
-        reader="", progress=lambda msg: None):
+        source=None, progress=lambda msg: None):
     path = Path(path).expanduser().absolute()
     if path.is_symlink() or not path.is_file() or path.suffix.casefold() != ".m4b":
         raise Problem("Choose a regular .m4b file.")
@@ -409,9 +429,9 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     managed = path.parent.parent == library.root()
     title = path.stem if managed or not (tags.get("©nam") or tags.get("©alb")) else ""
     author = path.parent.name if managed else ""
-    tags = normalize(tags, title=title, author=author, reader=reader or before["metadata"].get("narrator"))
+    tags = normalize(tags, title=title, author=author,
+                     reader=(source and source.narrator) or before["metadata"].get("narrator"))
     tags = book_metadata.apply(tags, before["duration"], online=lookup)
-    changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
     missing = chapter_names.missing(before)
     if names and (tracks or missing) and not rule.get("chapters"):
         import covers
@@ -438,22 +458,23 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         import covers
         image = covers.upgrade(tags, before["duration"], progress)
         if image:
-            tags["covr"] = changes["covr"] = [image]
+            tags["covr"] = [image]
     chapters = chapter_plan(before, rule.get("chapters"))
     if labels := chapter_names.normalize(chapters):
         rule = dict(rule, chapters={**rule.get("chapters", {}), "titles": labels})
     if names and not (rule.get("chapters") or {}).get("asin") and len(chapters) > 1:
         if matched := chapter_names.enrich(tags, chapters, before["duration"]):
             rule = dict(rule, chapters={**rule.get("chapters", {}), **matched})
-    language = rule.get("language")
-    if language == before["metadata"].get("language"):
-        language = None
-    remux = bool(rebuild or language or chapters != before["chapters"])
+    code = book_metadata.tag_language(tags, before["stream_language"], book_metadata.embedded_language(tags),
+                                      before["metadata"]["language"], rule.get("language"), source and source.lang)
+    language = None if before["stream_language"] else code
+    changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
+    remux = bool(rebuild or chapters != before["chapters"])
     if extra_copyright(path):
         changes["additional copyright"] = None
     summary = {"file": path.name, "original_sha256": original, "tags": list(changes),
                "language": language, "chapters": rule.get("chapters"), "status": "unchanged"}
-    if not changes and not remux:
+    if not changes and not remux and not language:
         return summary
     if dry_run:
         return dict(summary, status="preview")

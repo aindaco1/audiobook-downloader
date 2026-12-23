@@ -25,6 +25,8 @@ With `searchOnly`, the engine checks only book providers and tests the enabled S
 
 If a provider fails during a search, the optional `unavailable` map gives the reason by source ID. The app disables those sources until a successful check. An empty result alone leaves a source available.
 
+Search rows omit `facts.Language` when the language is unknown. The English default applies only during post-processing. The terminal’s `check --json` also returns `stream_language` for the audio track, or `null` when undefined, separately from the book’s `metadata.language`.
+
 A result ID is an index into one cached result set. A ticket is 24 lowercase hexadecimal characters. Unpinned results expire after one hour. Pending jobs pin tickets in `downloads.json`. A wish ID identifies a work and a job UUID identifies one transfer. Keep these identifiers separate.
 
 For a manual retry during a live batch countdown, the app sends the row ID as `release` in a `saved` request. It requires one matching edition with a P2P or Resume route. It persists the new job before sending `remove` to the batch and starts the regular `get` workflow with the new ticket. The batch leaves the partial on disk.

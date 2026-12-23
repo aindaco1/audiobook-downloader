@@ -75,7 +75,9 @@ struct BookFacts: View {
         return fields.enumerated().reduce(Text("")) { line, item in
             let (key, value) = item.element
             let label: Text
-            if key == "Chapters" {
+            if key == "Language" {
+                label = Text("\(Image(systemName: "globe")) \(value)").foregroundColor(.highlight)
+            } else if key == "Chapters" {
                 label = Text("\(Image(systemName: "list.number")) \(value)")
                     .foregroundColor(value == "0 chapters" ? .orange : .highlight)
             } else {

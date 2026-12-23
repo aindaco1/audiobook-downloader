@@ -104,13 +104,18 @@ def clean_title(title, author):
                   "", without_sequence(title), flags=re.I).strip(" -–—") or title
 
 
+LANGUAGES = {"English": ("eng", "en"), "Spanish": ("spa", "es", "esp", "espanol", "castellano"),
+             "French": ("fra", "fr", "fre", "francais"), "German": ("deu", "de", "ger", "deutsch"),
+             "Italian": ("ita", "it", "italiano"), "Portuguese": ("por", "pt", "portugues"),
+             "Multilingual": ("mul", "mixed", "multi")}
+
+
 def language(label):
-    value = norm(label)
-    if value in ("en", "eng", "english"):
-        return "English"
-    if value in ("es", "spa", "esp", "spanish", "espanol", "castellano"):
-        return "Spanish"
-    return "" if value in ("", "unknown", "und", "mixed", "multi") else label.strip()
+    label = (label or "").strip()
+    value = norm(re.sub(r"^([a-z]{2,3})[-_][a-z]{2}$", r"\1", label, flags=re.I))
+    if value in ("", "unknown", "und", "undefined", "unspecified", "n a"):
+        return ""
+    return next((name for name, codes in LANGUAGES.items() if value == name.lower() or value in codes), label)
 
 
 @dataclass
@@ -161,6 +166,7 @@ class Book:
         for key in ("title", "author", "lang", "narrator", "kbps", "channels", "codec", "tags", "cover", "chapters", "named"):
             if known.get(key) and (key in ("title", "narrator") or known.get("tags") or not getattr(self, key)):
                 setattr(self, key, known[key])
+        self.lang = language(self.lang or self.reported.get("Language"))
 
     @property
     def published(self):
@@ -194,9 +200,11 @@ class Book:
             if match:
                 self.edition = match[1].lower()
         if not self.lang:
-            match = re.search(r"\[(english|spanish|eng|spa|esp|español)\]", text, re.I)
-            if match:
-                self.lang = language(match[1])
+            for marker in re.findall(r"[\[(]([\w-]+)[\])]", text):
+                name = language(marker)
+                if name in LANGUAGES:
+                    self.lang = name
+                    break
         if not self.kbps:
             match = re.search(r"\b(\d{2,3})\s*k(?:bps|b/s)\b", text, re.I)
             if match:

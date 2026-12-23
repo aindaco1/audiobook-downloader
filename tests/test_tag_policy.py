@@ -60,12 +60,39 @@ class TagPolicy(unittest.TestCase):
             self.assertFalse(repair.extra_copyright(path))
             self.assertIn(audible([title]) + cover + box(b"tseg", audible([title])), path.read_bytes())
             new = MP4(path)
+            self.assertEqual(new[meta.LANGUAGE], [b"English"])
+            self.assertEqual(audio.inspect(path)["stream_language"], "eng")
             self.assertFalse(any(meta.copyright_tag(k) for k in new))
             self.assertEqual(new["©wrt"], ["Sam Lee, Robin Day"])
             self.assertEqual(new["©nrt"], new["©wrt"])
             self.assertEqual(new["©nam"], ["Along the Edge of Time"])
             self.assertEqual(new["©nam"], new["©alb"])
             self.assertEqual(audio.inspect(path)["metadata"]["narrator"], "Sam Lee, Robin Day")
+
+    def test_language_uses_recording_then_listing_then_default(self):
+        for stream, tag, listing, name, code in [
+            ("spa", None, "English", "Spanish", "spa"),
+            ("deu", None, "Spanish", "German", "deu"),
+            ("und", "French", "English", "French", "fra"),
+            ("und", "und", "es-MX", "Spanish", "spa"),
+            ("und", None, "", "English", "eng"),
+        ]:
+            with self.subTest(stream=stream, tag=tag, listing=listing), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)/"Orbit.m4b"
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                                "-metadata:s:a:0", "language="+stream, "-f", "ipod", path], check=True)
+                if tag:
+                    book = MP4(path)
+                    book["----:com.pilabor.tone:LANGUAGE"] = [tag.encode()]
+                    book.save()
+                if not tag and stream == "und":
+                    self.assertIsNone(audio.inspect(path)["metadata"]["language"])
+                source = Book("Orbit", narrator="Jo Ward", lang=listing)
+                repair.run(path, source=source)
+                self.assertEqual(MP4(path)[meta.LANGUAGE], [name.encode()])
+                self.assertEqual(MP4(path)["©nrt"], ["Jo Ward"])
+                self.assertEqual(audio.inspect(path)["stream_language"], code)
+                self.assertEqual(repair.run(path)["status"], "unchanged")
 
     def test_cast_names_and_missing_credit(self):
         self.assertEqual(meta.narrators(["Jo A; Sam B & Jo A", "Kim C and Robin D"]), "Jo A, Sam B, Kim C, Robin D")

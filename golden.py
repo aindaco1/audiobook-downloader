@@ -12,7 +12,7 @@ from mutagen.mp3 import MPEGInfo
 from requests import RequestException
 
 from net import GOLDEN, MEDIA, Problem, checked_audio
-from select_books import Book, clean_title, matches, norm
+from select_books import Book, clean_title, language, matches, norm
 
 POST = re.compile(re.escape(GOLDEN) + r"/[a-zA-Z0-9_%.-]+/")
 
@@ -140,12 +140,13 @@ def enrich(client, book):
         book.parts = len(urls)
         from join_audio import listing
         if rule := listing(book):
-            book.lang = {"eng": "English", "spa": "Spanish"}.get(rule.get("language"), "")
+            book.lang = language(rule.get("language")) or book.lang
             book.narrator = rule.get("narrator", "")
             book.reported.update(Publisher=rule.get("publisher"), Released=rule.get("year"))
     else:
         book.path = book.direct = urls[0]
         book.files = [media_path(book.path, ".m4b").name]
+        book.annotate(book.files[0])
     try:
         media_facts(client, book, urls)
     except Problem:

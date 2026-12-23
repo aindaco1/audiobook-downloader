@@ -12,6 +12,7 @@ def verify(app, home):
     os.environ.update(M4B_HOME=str(home), M4B_CACHE=str(home/"Cache"))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from mutagen.mp4 import MP4
+    from book_metadata import LANGUAGE
     import join_audio
     import library
     from select_books import Book
@@ -30,7 +31,7 @@ def verify(app, home):
     (home/"book-metadata.json").write_text(json.dumps([
         dict(title="Orbit", author="A. Writer", year=1981, logline=line)]))
     assert run("diagnostics")["message"] == "Ready"
-    book = Book("Orbit", "A. Writer", narrator="Jo Ward & Mia Lee", lang="English", parts=2, release="ga-" + "b"*16,
+    book = Book("Orbit", "A. Writer", narrator="Jo Ward & Mia Lee", parts=2, release="ga-" + "b"*16,
                 golden="https://example.invalid/orbit/")
     dest = library.destination(book)
     sources = join_audio.original_folder(dest, book)
@@ -56,6 +57,7 @@ def verify(app, home):
     assert result.get("path") == str(dest), result.get("error")
     assert result["facts"]["Published"] == "1981" and result["facts"]["Comments"] == line
     joined = MP4(dest)
+    assert joined[LANGUAGE] == [b"English"] and result["facts"]["Language"] == "English"
     assert joined["©wrt"] == joined["©nrt"] == ["Jo Ward, Mia Lee"]
     assert len(result["chapters"]) == 2 and join_audio.fingerprint(tracks) == digest
     assert set(result["removedWishIDs"]) == {w["id"] for w in wishes if w["author"] != "Other Author"}
@@ -77,7 +79,7 @@ def verify(app, home):
     assert after["©nam"] == after["©alb"] == ["The Sky of a City"]
     assert "cprt" not in after and after["©wrt"] == after["©nrt"] == ["Jo Ward, Mia Lee"]
     assert MP4(library.originals(test)/test.name)["cprt"] == ["Old notice"]
-    print("Verified packaged joins, credits, title case, copyright removal, backup and wishlist cleanup.")
+    print("Verified packaged joins, language, credits, title case, copyright removal, backup and wishlist cleanup.")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,8 @@ NOT binds first, followed by AND, then OR. Parentheses change the order. Quote t
 
 Scroll through all matching works in one list. Individual works appear first. **Include collections and other editions** reveals additional recordings, languages and bundles. Broad searches can take longer while the app checks each listing. Search notices explain which providers returned partial results. Use the info button for more listing details.
 
+The globe shows the edition’s language when the provider supplies it or the listing has an explicit marker such as `[es-MX]`. Results without that information leave it blank.
+
 | Provider | Transfer | Useful listing details when available |
 | --- | --- | --- |
 | I Am Going To Read | Direct HTTPS or join | File size, chapter data, ratings and votes |
@@ -96,6 +98,8 @@ Book titles, albums, existing sort titles, series and subtitles use lowercase ar
 On a repair or a join, the engine replaces **Comments** with a short description from your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. If no suitable sentence is available, it clears the old comment and reports the gap. Source damage warnings stay separate.
 
 The **Year** field uses the original publication year from the private catalog or a matching [Open Library](https://openlibrary.org/) work. A different old date stays in Previous Date. When the year is uncertain, the existing date stays under Released. The engine checks title, author, timing and any existing narrator before filling recording credits from the Audible catalog.
+
+**Standardize metadata** and **Join** write the book’s **Language** tag and fill in missing audio-track language codes. The recording’s own metadata takes priority, followed by verified recording details and the selected edition’s language. If none is available, the completed book gets English (`eng`). Search and read-only checks never assume English.
 
 **Standardize metadata** also renames numbered fragments such as “Fragment 01” to “Chapter 1” at the same position. It keeps named stories, subtitles and credits.
 

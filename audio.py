@@ -95,17 +95,17 @@ def inspect(path):
             for k, v in source.get("tags", {}).items()}
     duration = playback_duration(audio, tags, duration)
     from book_metadata import work
+    from select_books import language
+    stream_language = audio.get("tags", {}).get("language")
+    if not language(stream_language):
+        stream_language = None
     extra = audiobook_tags(path)
     metadata = {"title": tags.get("title"), "author": tags.get("artist") or tags.get("author")
                 or tags.get("album_artist"), "album": tags.get("album"), "date": tags.get("date") or extra.get("ReleaseDate"),
                 "narrator": extra.get("Narrator") or tags.get("narrator") or tags.get("read_by"),
                 "publisher": extra.get("Publisher") or tags.get("publisher"),
-                "language": tags.get("language"),
+                "language": stream_language or language(tags.get("language")) or None,
                 "cover": any(s["disposition"]["attached_pic"] for s in streams)}
-    if audio.get("tags", {}).get("language") in ("eng", "spa"):
-        metadata["language"] = audio["tags"]["language"]
-    if metadata["language"] == "und":
-        metadata["language"] = None
     warnings = ["Unknown or missing " + name for name, value in metadata.items() if not value]
     comment = tags.get("comment")
     if comment and (comment == tags.get("logline") or
@@ -137,7 +137,7 @@ def inspect(path):
         warnings.append(f"Unmarked tail ({duration-last:.1f}s)")
     return {"duration": duration, "codec": audio["codec_name"], "channels": audio["channels"],
             "kbps": round(int(audio.get("bit_rate", 0)) / 1000) or None,
-            "metadata": metadata, "chapters": chapters, "warnings": warnings}
+            "stream_language": stream_language, "metadata": metadata, "chapters": chapters, "warnings": warnings}
 
 
 @contextmanager

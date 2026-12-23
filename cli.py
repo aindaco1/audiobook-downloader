@@ -121,12 +121,12 @@ def print_report(report):
         print("Warning: " + warning)
 
 
-def fix(path, dry_run=False, listen=False, names=False, artwork=True, reader=""):
+def fix(path, dry_run=False, listen=False, names=False, artwork=True, source=None):
     try:
         from repair import run
     except ImportError:
         raise Problem("Install the packages in requirements.txt to enable repair.") from None
-    result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork, lookup=True, reader=reader)
+    result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork, lookup=True, source=source)
     print(safe(f"{path.name} · {result['status']}"))
     if result["tags"]:
         print("   Fields  " + ", ".join("cover art" if tag == "covr" else tag for tag in result["tags"]))
@@ -159,7 +159,7 @@ def save(client, ident, directory, repair=False, listen=False, names=False, auto
         print(file=sys.stderr)
     print("Saved " + safe(path))
     if repair and not book.parts:
-        fix(path, listen=listen, names=names, artwork=artwork, reader=(client.transfer_book or book).narrator)
+        fix(path, listen=listen, names=names, artwork=artwork, source=client.transfer_book or book)
         report = audio.inspect(path)
     wishlist.fulfill(book, report)
     print_report(report)

@@ -18,7 +18,7 @@ import peer
 import library as storage
 import soulseek
 import wishlist
-from select_books import edition_title
+from select_books import edition_title, language
 from finder import find
 from net import Client, Problem
 from progress import QUEUE, bar, clock
@@ -173,17 +173,17 @@ def check_peers(win, b, preview, result=None):
             return not preview and key in ("d", "D")
 
 
-def process(win, path, fix, joined=None, *, downloaded=None, reader=""):
+def process(win, path, fix, joined=None, *, downloaded=None, source=None):
     status = "Joined · originals in M4B Originals" if joined else "Checked"
     if fix:
-        result = fix_copy(path, indicator(win, path.name), reader=reader)
+        result = fix_copy(path, indicator(win, path.name), source=source)
         status = "Repaired · original in M4B Originals" if result["status"] == "verified" else "Checked · unchanged"
     r = joined or audio.inspect(path)
     if downloaded:
         wishlist.fulfill(downloaded, r)
     m = r["metadata"]
     lines = [str(path), f"{m['author'] or '?'}   ·   Read by {m['narrator'] or '?'}",
-             f"{m['language'] or '?'}   ·   {r['codec']} {r['kbps'] or '?'} kb/s   ·   {len(r['chapters'])} markers",
+             f"{language(m['language']) or '?'}   ·   {r['codec']} {r['kbps'] or '?'} kb/s   ·   {len(r['chapters'])} markers",
              *r["warnings"]]
     if m.get("published"):
         lines.insert(2, "Published " + m["date"])
@@ -256,7 +256,8 @@ def results(win, field, query, author=""):
         def label(b):
             action = route(b)
             source = "Golden · " if b.golden else "Soulseek · " if b.soul and action != "Soulseek" else ""
-            return f"{action:8}  " + source + ("[Collection] " if b.collection else "") + edition_title(b)
+            lang = f"{b.lang} · " if b.lang else ""
+            return f"{action:8}  " + source + lang + ("[Collection] " if b.collection else "") + edition_title(b)
         rows = [label(b) for b in books]
         warnings = list(dict.fromkeys(client.warnings))
         empty = ["No matching individual M4Bs on this page." if not all_editions else "No matches on this page."]
@@ -278,7 +279,7 @@ def results(win, field, query, author=""):
                 return [str(path),
                         "Enter checks the saved copy. Other editions share this filename.", source]
             data = facts(b)
-            order = ("Language", "Files", "Chapters", "Duration", "Audio", "Size")
+            order = ("Files", "Chapters", "Duration", "Audio", "Size")
             summary = " · ".join(data[k] for k in order if k in data)
             if b.soul and not b.parts:
                 partial = soulseek.partial_path(b, storage.staging())
@@ -347,7 +348,7 @@ def results(win, field, query, author=""):
                             alternate = fallback.alternatives(client, b, progress=progress) if auto else None
                             if alternate:
                                 process(win, alternate[0], prefs["repair"], downloaded=b,
-                                        reader=(client.transfer_book or b).narrator)
+                                        source=client.transfer_book or b)
                                 continue
                             if not check_peers(win, b, False, availability):
                                 continue
@@ -379,7 +380,7 @@ def results(win, field, query, author=""):
                     path, info = fallback.download(client, b, progress=progress, auto=auto, artwork=prefs["artwork"],
                                                    metadata=prefs["repair"], names=prefs["names"])
                     process(win, path, prefs["repair"] and not b.parts, info if b.parts else None, downloaded=b,
-                            reader=(client.transfer_book or b).narrator)
+                            source=client.transfer_book or b)
                 except KeyboardInterrupt:
                     message(win, "Stopped", ["Completed downloads remain in your library."])
                 except (Problem, OSError, RuntimeError) as exc:
