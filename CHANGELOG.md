@@ -2,6 +2,10 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.12.3 · 2026-12-23
+
+- Fixed skipped repairs on gapless Nero AAC audiobooks whose chapter timestamps include encoder delay and padding. Renaming numbered tracks now preserves their positions in the playable audio. Duration and packet verification remain strict.
+
 ## 1.12.2 · 2026-12-23
 
 - Search highlights known languages beside a globe in the Mac app and shows them on each terminal result. Unknown languages stay blank.

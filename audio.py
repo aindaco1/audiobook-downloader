@@ -38,15 +38,22 @@ def gapless_samples(value):
             return delay, padding, samples
 
 
-def playback_duration(stream, tags, duration):
+def playback_timing(stream, tags, duration, chapters):
     # Unedited Nero files include encoder delay and padding in the stream duration.
     gapless = gapless_samples(tags.get("itunsmpb", ""))
     rate = int(stream.get("sample_rate", 0))
     if gapless and stream["codec_name"] == "aac" and rate and stream.get("time_base") == f"1/{rate}":
         delay, padding, samples = gapless
         if delay == stream.get("start_pts") and sum(gapless) == stream.get("duration_ts"):
-            return round(samples / rate, 6)
-    return duration
+            playable = round(samples / rate, 6)
+            # Nero can timestamp the index on the padded stream clock. Only
+            # translate it when both ends agree with that clock to the sample.
+            if (chapters and round(float(chapters[0]["start_time"]) * rate) == delay
+                    and round(float(chapters[-1]["end_time"]) * rate) == delay + sum(gapless)
+                    and float(chapters[-1]["start_time"]) < (delay + samples) / rate):
+                return playable, float(chapters[0]["start_time"])
+            return playable, 0
+    return duration, 0
 
 
 def audiobook_tags(path):
@@ -93,7 +100,8 @@ def inspect(path):
         raise InvalidAudio("Invalid audio duration.")
     tags = {k.casefold(): v.strip() for source in (audio, data["format"])
             for k, v in source.get("tags", {}).items()}
-    duration = playback_duration(audio, tags, duration)
+    markers = data.get("chapters", [])
+    duration, origin = playback_timing(audio, tags, duration, markers)
     from book_metadata import work
     from select_books import language
     stream_language = audio.get("tags", {}).get("language")
@@ -120,8 +128,11 @@ def inspect(path):
         warnings.append(warning)
     chapters = []
     last = 0
-    for i, ch in enumerate(data.get("chapters", []), 1):
+    for i, ch in enumerate(markers, 1):
         start, end = float(ch["start_time"]), float(ch["end_time"])
+        if origin:
+            start = round(start - origin, 6)
+            end = duration if i == len(markers) else round(end - origin, 6)
         name = ch.get("tags", {}).get("title", "").strip()
         if start < last - .1 or end <= start or end > duration + 1:
             warnings.append(f"Chapter {i} overlaps or has invalid timing")

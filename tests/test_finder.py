@@ -408,7 +408,7 @@ class Transfer(unittest.TestCase):
         for starts in ([0, 1], [.2, .5, 1], [0, 1, 1], [0, 1, 2.1]):
             self.assertRaises(Problem, repair.chapter_plan, info, dict(rule, starts=starts))
 
-    def test_nero_gapless_audio_keeps_its_playable_duration(self):
+    def gapless_nero_book(self):
         from mutagen.mp4 import MP4FreeForm
         p = self.dest / "Nero.m4b"
         p.parent.mkdir(exist_ok=True)
@@ -421,12 +421,53 @@ class Transfer(unittest.TestCase):
         smpb = f" 00000000 00000A40 0000032B {valid:016X}" + " 00000000"*8
         tags["----:com.apple.iTunes:iTunSMPB"] = [MP4FreeForm(smpb.encode())]
         tags.save()
+        return p, valid
+
+    def test_nero_gapless_audio_keeps_its_playable_duration(self):
+        p, valid = self.gapless_nero_book()
         rule = {"chapters": {"titles": ["Opening", "Chapter 1"], "starts": [0, .25]}}
         self.assertAlmostEqual(audio.inspect(p)["duration"], valid/44100, places=5)
         with patch.dict(repair.RECIPES, {repair.file_hash(p): rule}):
             result = repair.run(p)
         self.assertEqual(result["status"], "verified")
         self.assertEqual(repair.packet_hash(p), repair.packet_hash(Path(result["backup"])))
+
+    def test_numbered_nero_index_uses_the_playable_clock(self):
+        p, valid = self.gapless_nero_book()
+        # A Nero-only index with the first marker at the AAC encoder delay.
+        raw = bytearray(b"\x01" + bytes(7) + b"\x02")
+        for samples, label in [(2624, b"001"), (2624 + 44100, b"002")]:
+            raw.extend(round(samples * 10_000_000 / 44100).to_bytes(8, "big"))
+            raw.extend(bytes([len(label)]) + label)
+        size = 8 + len(raw)
+        with p.open("r+b") as stream:
+            atoms = repair.Atoms(stream)
+            for key in (b"moov", b"moov.udta"):
+                atom = atoms[key]
+                self.assertEqual(atom.offset + atom.length, p.stat().st_size)
+                stream.seek(atom.offset)
+                stream.write((atom.length + size).to_bytes(4, "big"))
+            stream.seek(0, 2)
+            stream.write(size.to_bytes(4, "big") + b"chpl" + raw)
+        original = p.read_bytes()
+        before = audio.inspect(p)
+        self.assertEqual([m["start"] for m in before["chapters"]], [0, 1])
+        self.assertEqual(before["chapters"][-1]["end"], round(valid / 44100, 6))
+        result = repair.run(p)
+        after = audio.inspect(p)
+        self.assertEqual(Path(result["backup"]).read_bytes(), original)
+        self.assertEqual(after["duration"], before["duration"])
+        self.assertEqual(after["chapters"], [dict(c, title=f"Chapter {i}")
+                                             for i, c in enumerate(before["chapters"], 1)])
+        self.assertEqual(repair.nero_titles(p, after["chapters"]), ["Chapter 1", "Chapter 2"])
+        self.assertEqual(repair.run(p)["status"], "unchanged")
+
+    def test_unconfirmed_chapter_clocks_are_never_shifted(self):
+        stream = dict(codec_name="aac", sample_rate=44100, time_base="1/44100", start_pts=1024, duration_ts=46080)
+        tags = {"itunsmpb": " 00000000 00000400 000003BC 000000000000AC44"}
+        for first, end in [(0, 47104), (1024, 46080), (1023, 47104), (1024, 47103)]:
+            markers = [dict(start_time=str(first / 44100), end_time=str(end / 44100))]
+            self.assertEqual(audio.playback_timing(stream, tags, 46080/44100, markers), (1, 0))
 
     def test_rebuild_damaged_nero_index_only_for_exact_recording(self):
         from mutagen.mp4 import MP4FreeForm
