@@ -76,6 +76,23 @@ def audiobook_tags(path):
         return {}
 
 
+def verify_stored_audio(path, expected, played):
+    """MP4 edit lists can omit real packets from the playback timeline."""
+    source = ["-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-ignore_editlist", "1", "-i", str(path)]
+    probe = subprocess.run(["ffprobe", *source, "-select_streams", "a:0", "-count_packets",
+                            "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0"], capture_output=True)
+    count = probe.stdout.strip()
+    if probe.returncode or probe.stderr.strip() or count != str(expected).encode():
+        actual = int(count) if count.isdigit() else played
+        raise InvalidAudio(f"Incomplete audio stream. Read {actual} of {expected} packets. Try another recording.")
+    if not shutil.which("ffmpeg"):
+        raise InvalidAudio("Install FFmpeg to verify this edited audio stream.")
+    decode = subprocess.run(["ffmpeg", "-nostdin", "-xerror", *source, "-map", "0:a:0", "-f", "null", "-"],
+                            capture_output=True)
+    if decode.returncode or decode.stderr.strip():
+        raise InvalidAudio("Could not decode the complete audio stream. Try another recording.")
+
+
 def inspect(path):
     require_probe()
     path = Path(path).resolve()
@@ -92,7 +109,7 @@ def inspect(path):
     if not audio or not int(audio.get("nb_read_packets", 0)):
         raise InvalidAudio("No readable audio stream.")
     if audio.get("nb_frames", "").isdigit() and int(audio["nb_read_packets"]) < int(audio["nb_frames"]) - 1:
-        raise InvalidAudio("Incomplete audio stream.")
+        verify_stored_audio(path, int(audio["nb_frames"]), int(audio["nb_read_packets"]))
     if any(s["codec_type"] == "video" and not s["disposition"]["attached_pic"] for s in streams):
         raise InvalidAudio("Expected an audiobook, found a video track.")
     duration = float(audio.get("duration") or data["format"].get("duration") or 0)

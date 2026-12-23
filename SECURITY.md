@@ -17,7 +17,7 @@ Soulseek starts disabled. Sharing is configured on by default for Soulseek sessi
 
 Opting into **Stay connected while the Mac app is open** makes eligible files available even while the app is idle if sharing is on. Quitting ends that connection. Terminal commands can independently start on-demand sessions.
 
-The engine checks candidate M4Bs before indexing. It excludes hidden paths, links, partials and `M4B Originals`. It can include eligible files you placed in that folder yourself. Eligibility, live indexing and successful uploads are different observations. Finish or stop active sessions before relying on a change of settings.
+The engine checks candidate M4Bs before indexing. It excludes hidden paths, links, partials and `M4B Originals`. A hidden `.m4b-originals` marker keeps custom backup folders excluded even after you change the setting. Leave this marker in place. The shared folder can include eligible files you placed there yourself. Eligibility, live indexing and successful uploads are different observations. Finish or stop active sessions before relying on a change of settings.
 
 ## Credentials and local data
 

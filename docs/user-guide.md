@@ -91,15 +91,23 @@ Turn off **Stay connected** and finish Soulseek activity before testing, changin
 
 The **Library** button opens the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. Filenames retain the complete title and subtitle. The app strips padded series positions and trailing narrator credits. Finder's global extension setting takes precedence.
 
+In **Settings → Folders → M4B Originals**, choose a dedicated folder for repair backups and source tracks. Keep it separate from downloads and sharing. The app uses that folder directly, with a subfolder for each author in the library. **Use Default** puts future originals beside the library (`~/Desktop/M4B Originals` by default). Existing files stay in place. To retry a join with previously saved tracks, select the folder that holds them.
+
+**Move verified originals to Trash** is on by default. It applies to the backup made by a new repair or the tracks downloaded for a new join. The finished book must pass verification with no warnings, have chapters, cover art, a title, album, author, narrator, publisher, language, original publication year and description. Turn it off before processing to keep every original, especially if you want the source audio after a lossy join.
+
+Existing backups and reused track sets stay in place. If the originals change, a track folder contains extra files or Trash is unavailable, the app keeps the originals. The file details show the outcome. You can recover trashed originals until the Trash is emptied.
+
+If the folder is unavailable, reconnect the drive or choose another folder. Joins require a usable location. A downloaded M4B stays unchanged if its backup fails.
+
 **Standardize metadata** sets title and album to the book title, artist and album artist to the author, and genre and media kind to Audiobook. It retains the previous descriptive genre in Original Genre. The narrator and publisher stay separate. Cover lookup can upgrade artwork when it finds a suitable match.
 
 The app, CLI and TUI share these settings. Standardization writes the same reader credit to **Narrator** and **Composer**, replacing previous composer credits when a narrator is known. It separates names with commas and uses **Various** for an unnamed cast. An unknown reader alone doesn’t imply a cast. A composer credit alone doesn’t identify a reader.
 
-Book titles, albums, existing sort titles, series and subtitles use lowercase articles and common short prepositions (up to four letters) between the first and last words. The rule keeps the spelling of names and applies to new filenames. Repairs leave existing filenames and chapter names in place. They remove copyright fields, including the extra book and chapter tags in Audible files. Original backups and source tracks retain their tags.
+Book titles, albums, existing sort titles, series and subtitles use lowercase articles and common short prepositions (up to four letters) between the first and last words. The rule keeps the spelling of names and applies to new filenames. The engine drops trailing labels such as **(Novel)** and **[A Novel]** from new filenames and book titles before looking up metadata. Repairs leave existing filenames and chapter names in place. They remove copyright fields, including the extra book and chapter tags in Audible files. Original backups and source tracks retain their tags.
 
 On a repair or a join, the engine replaces **Comments** with a short description from your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. If no suitable sentence is available, it clears the old comment and reports the gap. Source damage warnings stay separate.
 
-The **Year** field uses the original publication year from the private catalog or a matching [Open Library](https://openlibrary.org/) work. If the year is missing or conflicting, the app checks [Wikidata](https://www.wikidata.org/) for a single year matching the title and author. A different old date stays in Previous Date. When the year is uncertain, the existing date stays under Released.
+The **Year** field uses the original publication year from the private catalog or a matching [Open Library](https://openlibrary.org/) work. For a single author, an exact alternate name on the same record can match a name written in another script. If the year is missing or conflicting, the app checks [Wikidata](https://www.wikidata.org/) for a single year matching the title and author. A different old date stays in Previous Date. When the year is uncertain, the existing date stays under Released.
 
 Missing fields are looked up even if the private catalog already supplies some details. For recording credits, the app checks the Audible edition ID when present, the title (including a separately listed subtitle), author, duration and any named narrator. An uncertain credit stays blank. **Inspect** refreshes the title and other details shown under **Completed** from the saved file.
 
@@ -115,7 +123,7 @@ If the app hears headings but cannot confirm their order, it retries with shorte
 
 This check runs locally with `openai-whisper` installed for `/opt/homebrew/bin/python3.11` and the multilingual model at `~/.cache/whisper/base.pt`. The app never downloads a model, uploads audio or saves transcripts. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 
-**Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine keeps original tracks in **M4B Originals**, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter.
+**Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine saves the tracks in **M4B Originals** before conversion, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter.
 
 The app, CLI and TUI check every join for identical decoded tracks. For tracks at least 45 seconds long, they also compare loudness patterns at several points to spot repeated excerpts, even at slightly different speeds. A match stops the join and identifies the tracks. Review the originals before choosing another edition. A repeated track can mean part of the book is missing.
 

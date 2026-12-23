@@ -3,7 +3,6 @@ import asyncio
 import preferences
 from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import asdict
-import errno
 import fcntl
 import hashlib
 import json
@@ -361,10 +360,10 @@ def partial_path(book, directory):
 
 
 def download(book, target, progress, directory, *, shared=False):
+    import library
     # Terminal jobs can join an app-owned pool too. The pool always derives
     # its own staging path, including for CLI --output on a different volume.
     if not shared and (ENABLED.parent / "transfers.sock").is_socket():
-        import library
         directory = library.staging()
         library.prepare(directory)
         shared = True
@@ -394,13 +393,7 @@ def download(book, target, progress, directory, *, shared=False):
                 asyncio.run(fetch())
             if partial.is_symlink() or not partial.is_file() or partial.stat().st_size != book.size:
                 raise Stalled("Incomplete Soulseek file.")
-            try:
-                os.link(partial, target)
-            except OSError as exc:
-                if exc.errno != errno.EXDEV:
-                    raise
-                with partial.open("rb") as source, target.open("xb") as output:
-                    shutil.copyfileobj(source, output, length=1024 * 1024)
+            library.link_or_copy(partial, target)
             partial.unlink()
         finally:
             if partial.is_file() and not partial.is_symlink() and not partial.stat().st_size:
@@ -728,16 +721,18 @@ def file_identity(stat):
 def completed(root):
     """Allow regular, verified M4Bs only. Never let the client scan the folder."""
     import audio
+    import library
     from net import Client
+    custom = preferences.settings().get("originals")
     if (not root.is_dir() or root == Path.home() or root == Path.home() / "Desktop"
             or root.parent == root or any(d.is_symlink() or d.name.startswith(".")
-                or d.name.casefold() == "m4b originals" for d in (root, *root.parents))):
+                or library.is_originals(d, custom) for d in (root, *root.parents))):
         return []
     cache = preferences.CACHE / "verified.json"
     known, current, files = preferences.read(cache, {}), {}, []
     for folder, dirs, names in os.walk(root):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d.casefold() != "m4b originals"
-                   and not (Path(folder) / d).is_symlink() and not d.endswith((".partial", ".part"))]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and not d.endswith((".partial", ".part"))
+                   and not (Path(folder) / d).is_symlink() and not library.is_originals(Path(folder) / d, custom)]
         for name in names:
             path = Path(folder) / name
             if (name.startswith(".") or path.suffix.lower() != ".m4b" or path.is_symlink()

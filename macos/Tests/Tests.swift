@@ -41,11 +41,24 @@ final class Tests: XCTestCase {
 
     func testSharedPreferences() throws {
         let data = Data(#"{"download":"/a","share":"/b","sharing":false,"repair":true,"auto":true,"expanded":false,"names":true,"artwork":true,"hide":true}"#.utf8)
-        let options = try JSONDecoder().decode(Options.self, from: data)
+        var options = try JSONDecoder().decode(Options.self, from: data)
         XCTAssertNotEqual(options.download, options.share)
         XCTAssertEqual(options.limit, 3)
         XCTAssertFalse(options.keepSoulseekOpen)
+        XCTAssertTrue(options.cleanupEnabled)
+        options.cleanupEnabled = false
+        XCTAssertEqual(options.originalsFolder, "/M4B Originals")
+        options.originalsFolder = "/b/backups"
+        XCTAssertFalse(options.separateOriginals)
+        options.originalsFolder = "/a"
+        XCTAssertFalse(options.separateOriginals)
+        options.originalsFolder = "/archive"
+        XCTAssertTrue(options.separateOriginals)
         XCTAssertEqual(try JSONDecoder().decode(Options.self, from: JSONEncoder().encode(options)), options)
+        options.download = "/local/books"
+        XCTAssertEqual(options.originalsFolder, "/archive")
+        options.originals = nil
+        XCTAssertEqual(options.originalsFolder, "/local/M4B Originals")
     }
 }
 
@@ -58,6 +71,7 @@ final class Tests: XCTestCase {
         store.choose(join)
         XCTAssertEqual(store.confirm?.ticket, "folder")
         XCTAssertTrue(store.confirm?.message.contains("re-encodes") == true)
+        XCTAssertTrue(store.confirm?.message.contains("Trash") == true)
         XCTAssertTrue(store.downloads.isEmpty)
     }
 

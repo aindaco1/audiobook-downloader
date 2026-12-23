@@ -309,8 +309,10 @@ import AppKit
         switch book.route {
         case "Join":
             if let ticket = results?.ticket {
+                let notice = options?.cleanupEnabled == false ? "Original tracks are kept in M4B Originals." :
+                    "New source tracks go to Trash if the book passes verification with complete metadata."
                 confirm = Confirmation(edition: book, ticket: ticket,
-                    message: book.detail + "\n\nJoining re-encodes the audio once. Original tracks are kept in M4B Originals.")
+                    message: book.detail + "\n\nJoining re-encodes the audio once. " + notice)
             }
         case "Link": run("copy", "Getting link…", edition: book)
         case "Active": tab = .downloads
@@ -330,7 +332,7 @@ import AppKit
     func file(_ action: String) {
         let panel = NSOpenPanel()
         panel.directoryURL = folder
-        panel.message = action == "repair" ? "Repair an M4B and keep its original" : "Inspect an M4B"
+        panel.message = action == "repair" ? "Choose an M4B to repair" : "Inspect an M4B"
         guard panel.runModal() == .OK, let path = panel.url?.path else { return }
         run(action, "Reading the audiobook…", ["path":path])
     }

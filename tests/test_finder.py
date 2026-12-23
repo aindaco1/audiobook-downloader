@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import subprocess
@@ -575,6 +576,27 @@ class Transfer(unittest.TestCase):
         self.assertRaises(Problem, repair.run, p)
         self.assertEqual(p.read_bytes(), self.media)
         self.assertEqual(backup.read_bytes(), b"previous original")
+
+    def test_repair_verifies_cross_volume_original_before_install(self):
+        import preferences
+        archive = self.dest / "Archive"
+        archive.mkdir(parents=True)
+        p = self.dest / "Books/Jo/Orbit.m4b"
+        p.parent.mkdir(parents=True)
+        p.write_bytes(self.media)
+        backup = archive / "Jo" / p.name
+        prefs = dict(preferences.settings(), originals=str(archive), download=str(self.dest / "Books"))
+        with patch("preferences.settings", return_value=prefs), patch("os.link", side_effect=OSError(errno.EXDEV, "")):
+            with patch("library.shutil.copyfileobj", return_value=None):
+                self.assertRaisesRegex(Problem, "Backup verification failed", repair.run, p)
+            self.assertEqual(p.read_bytes(), self.media)
+            self.assertFalse(backup.exists())
+            result = repair.run(p)
+            self.assertEqual(Path(result["backup"]), backup)
+            self.assertEqual(backup.read_bytes(), self.media)
+            self.assertEqual(repair.packet_hash(backup), repair.packet_hash(p))
+            self.assertRaises(FileExistsError, audio.library.link_or_copy, p, backup)
+        self.assertRaisesRegex(Problem, "backup", repair.run, backup)
 
     def test_repair_after_download(self):
         from cli import save

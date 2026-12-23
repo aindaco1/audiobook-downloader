@@ -110,7 +110,7 @@ def synopsis(value):
                 and not line.endswith("..")
                 and not re.search(r"https?://|www\.|@|\[|\]|©|\b(?:download|audiobook|narrated|"
                                   r"unabridged|copyright|bestseller|praise for|read by|performed by|torrent|"
-                                  r"one of the most (?:important|acclaimed|celebrated)|"
+                                  r"one of the most (?:important|acclaimed|celebrated)|^the (?:novel|title) (?:is|was)|"
                                   r"first published|is an? (?:\d+ )?(?:\w+ )?novel|written by)\b", line, re.I)):
             return line
     return ""
@@ -151,15 +151,25 @@ def wikidata_year(title, author):
         return years.pop()
 
 
+def work_author(row, author):
+    names = row.get("author_name")
+    if not isinstance(names, list) or not names:
+        return False
+    # Open Library flattens all authors' aliases into a single list.
+    aliases = row.get("author_alternative_name")
+    if len(names) == 1 and isinstance(aliases, list):
+        names = names + aliases
+    return any(norm(text(name)) == norm(author) for name in names)
+
+
 def published_work(title, author):
     data = covers.lookup("https://openlibrary.org/search.json", title=title, author=author,
-                         fields="key,title,author_name,first_publish_year", limit=8)
+                         fields="key,title,author_name,author_alternative_name,first_publish_year", limit=8)
     rows = data.get("docs")
     if not isinstance(rows, list):
         rows = []
     matches = [r for r in rows if isinstance(r, dict) and norm(text(r.get("title"))) == norm(title)
-               and isinstance(r.get("author_name"), list)
-               and any(norm(text(a)) == norm(author) for a in r["author_name"])]
+               and work_author(r, author)]
     years = {year(r.get("first_publish_year")) for r in matches} - {None}
     published = next(iter(years)) if len(years) == 1 else wikidata_year(title, author)
     info = {"year": published if not years or published in years else None}

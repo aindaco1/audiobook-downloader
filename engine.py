@@ -72,6 +72,8 @@ def report(path, info=None, status="Checked", *, downloaded=None):
              "Publisher": m.get("publisher"), "Comments": m.get("comment"),
              "Published" if m.get("published") else "Released": m.get("date")}
     facts = {k: str(v) for k, v in facts.items() if v}
+    if r.get("originals"):
+        facts["Originals"] = r["originals"]
     removed = wishlist.fulfill(downloaded, r) if downloaded else []
     return dict(path=str(path), message=status + " · " + (m.get("title") or path.stem), facts=facts, removedWishIDs=removed,
                 detail=" · ".join(facts.values()), warnings=r["warnings"],
@@ -133,9 +135,12 @@ def run(request):
         if path.suffix.lower() != ".m4b" or path.is_symlink():
             raise Problem("Select a regular M4B file.")
         status = "Checked"
+        info = None
         if action == "repair":
-            status = "Repaired and verified" if book_actions.fix(path, progress)["status"] == "verified" else "Unchanged"
-        return report(path, status=status)
+            result = book_actions.fix(path, progress)
+            info = result.get("report")
+            status = "Repaired and verified" if result["status"] == "verified" else "Unchanged"
+        return report(path, info, status)
     # Each search keeps its own short-lived selection. A peer prompt for an
     # earlier book can outlive a search, including one with the same row index.
     pinned = {row.get("ticket") for row in preferences.read(preferences.HOME / "downloads.json", [])
@@ -198,8 +203,8 @@ def run(request):
     if route == "Saved":
         path = library.destination(b)
         if job and prefs["repair"] and not b.parts and (client.workspace / "repair").is_file():
-            book_actions.fix(path, progress)
-            return report(path, status="Saved and verified", downloaded=b)
+            fixed = book_actions.fix(path, progress)
+            return report(path, fixed.get("report"), "Saved and verified", downloaded=b)
         return report(path)
     if route in ("Link", "Active"):
         raise Problem("This edition is already active or only offers a link.")
@@ -230,8 +235,8 @@ def run(request):
             client.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
             (client.workspace / "repair").touch()
         try:
-            book_actions.fix(path, transfer_progress, source=client.transfer_book or b)
-            info = None
+            fixed = book_actions.fix(path, transfer_progress, source=client.transfer_book or b)
+            info = fixed.get("report") if fixed["status"] == "verified" else None
         except (Problem, OSError) as exc:
             result = report(path, info, "Saved")
             result["warnings"] = ["Repair skipped. " + str(exc), *result["warnings"]]

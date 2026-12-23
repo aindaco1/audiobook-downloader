@@ -32,6 +32,8 @@ class Integration(unittest.TestCase):
         settings = state["settings"]
         self.assertEqual(settings["download"], str(Path.home() / "Desktop/Audiobooks"))
         self.assertEqual(settings["download"], settings["share"])
+        self.assertFalse(settings["originals"])
+        self.assertTrue(settings["trashOriginals"])
         self.assertTrue(settings["sharing"] and settings["hide"] and settings["auto"])
         self.assertFalse(settings["expanded"])
         self.assertFalse(settings["stayConnected"])
@@ -96,6 +98,67 @@ class Integration(unittest.TestCase):
         (self.home / "settings.json").write_text("{")
         self.assertFalse(preferences.settings()["sharing"])
         self.assertFalse(preferences.settings()["stayConnected"])
+        self.assertFalse(preferences.settings()["trashOriginals"])
+
+    def test_cleanup_requires_every_field_and_unchanged_originals(self):
+        path = self.home / "input.m4b"
+        path.touch()
+        opts = self.home / "settings.json"
+        opts.write_text(json.dumps(dict(repair=True)))
+        self.assertTrue(preferences.settings()["trashOriginals"])
+        metadata = dict(title="Orbit", album="Orbit", author="Jo", publisher="Press", narrator="Lee",
+                        date="1981", published=True, comment="A description.", cover=True, language="eng")
+        report = dict(metadata=metadata, chapters=[dict(title="Arrival")], warnings=[])
+        with patch("send2trash.send2trash") as trash:
+            for key in metadata:
+                incomplete = dict(metadata)
+                del incomplete[key]
+                self.assertFalse(library.finish_originals(path, dict(report, metadata=incomplete), lambda: True))
+            for values in (dict(warnings=["Source damage"]), dict(chapters=[]),
+                           dict(metadata=dict(metadata, author="Unknown Author"))):
+                self.assertFalse(library.finish_originals(path, dict(report, **values), lambda: True))
+            self.assertFalse(library.finish_originals(path, report, lambda: False))
+            for value in (False, "false", 1):
+                opts.write_text(json.dumps(dict(trashOriginals=value)))
+                self.assertFalse(library.finish_originals(path, report, lambda: True))
+            trash.assert_not_called()
+            opts.unlink()
+            trash.side_effect = OSError
+            self.assertFalse(library.finish_originals(path, report, lambda: True))
+            self.assertTrue(path.exists())
+            self.assertIn("unavailable", report["originals"])
+
+    def test_custom_originals_stay_private_and_separate(self):
+        path = self.home / "settings.json"
+        books, shared, archive = (self.home / name for name in ("books", "shared", "archive"))
+        settings = dict(download=str(books), share=str(shared), sharing=True)
+        def choose(folder):
+            path.write_text(json.dumps(dict(settings, originals=str(folder))))
+        book = books / "Jo/Orbit.m4b"
+        for folder in (books, shared / "sub", self.home):
+            folder.mkdir(parents=True, exist_ok=True)
+            choose(folder)
+            self.assertRaises(Problem, library.originals, book)
+        choose(archive)
+        self.assertRaises(Problem, library.originals, book)
+        archive.symlink_to(books)
+        self.assertRaises(Problem, library.originals, book)
+        archive.unlink()
+        archive.mkdir()
+        self.assertEqual(library.originals(book), archive / "Jo")
+        self.assertEqual(library.originals(self.home / "standalone.m4b"), archive)
+        (archive / "existing.m4b").touch()
+        with patch("audio.inspect") as check:
+            self.assertFalse(soulseek.completed(archive))
+            check.assert_not_called()
+        library.prepare_originals(library.originals(book))
+        (archive / "Jo/Orbit.m4b").touch()
+        choose("relative")
+        self.assertEqual(library.originals(book), self.home / "M4B Originals/Jo")
+        with patch("audio.inspect") as check:
+            for root in (self.home, archive, archive / "Jo"):
+                self.assertFalse(soulseek.completed(root))
+            check.assert_not_called()
 
     def test_no_sharing_of_unverified_or_transient_files(self):
         root = self.home / "library"

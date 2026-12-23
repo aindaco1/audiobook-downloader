@@ -174,11 +174,15 @@ def check_peers(win, b, preview, result=None):
 
 
 def process(win, path, fix, joined=None, *, downloaded=None, source=None):
-    status = "Joined · originals in M4B Originals" if joined else "Checked"
+    status = "Joined" if joined else "Checked"
+    r = joined
     if fix:
         result = fix_copy(path, indicator(win, path.name), source=source)
-        status = "Repaired · original in M4B Originals" if result["status"] == "verified" else "Checked · unchanged"
-    r = joined or audio.inspect(path)
+        status = "Repaired" if result["status"] == "verified" else "Checked · unchanged"
+        r = result.get("report")
+    r = r or audio.inspect(path)
+    if r.get("originals"):
+        status += " · Originals · " + r["originals"]
     if downloaded:
         wishlist.fulfill(downloaded, r)
     m = r["metadata"]
@@ -368,7 +372,8 @@ def results(win, field, query, author=""):
                     if current == "Join":
                         rule = join_audio.listing(b)
                         lines = [f"Join {facts(b)['Files']} into one M4B at 128 kbps AAC.",
-                                 "AAC is lossy. The original tracks stay in M4B Originals.",
+                                 "AAC is lossy. New tracks go to Trash after complete verification."
+                                 if prefs["trashOriginals"] else "AAC is lossy. Original tracks stay in M4B Originals.",
                                  "Use the verified chapter map for this recording." if rule else
                                  "Use embedded chapters where available, otherwise mark each track."]
                         if rule and rule.get("damaged"):

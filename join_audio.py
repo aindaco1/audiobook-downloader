@@ -337,13 +337,18 @@ def original_folder(dest, book):
     return folder / name
 
 
-def keep_sources(folder, dest, book, key):
-    backup = original_folder(dest, book)
-    if backup.parent.is_symlink() or backup.is_symlink() or backup.exists():
-        raise Problem("Originals folder is occupied. No files replaced.")
-    library.prepare(backup.parent)
-    (folder / "source.sha256").write_text(key + "\n")
-    folder.rename(backup)
+def keep_sources(client, book, backup, progress, peer_tracks):
+    # Stage beside the originals so publishing the set never crosses volumes.
+    library.prepare_originals(backup.parent)
+    with tempfile.TemporaryDirectory(dir=backup.parent, prefix=".m4b-tracks-") as temp:
+        folder = Path(temp) / "sources"
+        downloaded = download_parts(client, book, folder, progress, peer_tracks)
+        key = fingerprint(downloaded)
+        (folder / "source.sha256").write_text(key + "\n")
+        if backup.is_symlink() or backup.exists():
+            raise Problem("Originals folder is occupied. No files replaced.")
+        folder.rename(backup)
+        return [backup / p.name for p in downloaded], key
 
 
 def publish(target, dest):
@@ -362,7 +367,8 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         raise Problem("Choose a regular originals folder.")
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".m4b-join-") as temp:
         root = Path(temp)
-        if backup.exists():
+        reused = backup.exists()
+        if reused:
             files = [backup / f"{i:03}.{book.track_format}" for i in range(1, book.parts+1)]
             if not (backup / "source.sha256").is_file() or any(p.is_symlink() or not p.is_file() for p in files):
                 raise Problem("Incomplete or unrelated originals folder. No files changed.")
@@ -370,10 +376,7 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
             if key != (backup / "source.sha256").read_text().strip():
                 raise Problem("Originals changed. No files joined.")
         else:
-            downloaded = download_parts(client, book, root / "sources", progress, peer_tracks)
-            key = fingerprint(downloaded)
-            keep_sources(root / "sources", dest, book, key)
-            files = [backup / p.name for p in downloaded]
+            files, key = keep_sources(client, book, backup, progress, peer_tracks)
         rule = rules().get(key, {})
         if (rule and not matches_source(rule, book)) or (listing(book) and not rule):
             raise Problem("The recording changed. Its verified chapter map cannot be applied.")
@@ -409,6 +412,17 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
                 tags["covr"] = [image]
         output_rate = encode(pcm, target, rate, channels, plan, code, progress)
         report = finalize(target, tags, plan, output_rate, channels, code, progress)
+        verified = library.media_stamp(target)
         publish(target, dest)
         library.hide_extension(dest)
+        if reused:
+            report["originals"] = "Kept existing source tracks"
+        else:
+            def unchanged():
+                marker = backup / "source.sha256"
+                return (set(backup.iterdir()) == {*files, marker}
+                        and all(not p.is_symlink() and p.is_file() for p in [*files, marker])
+                        and marker.read_text().strip() == key and fingerprint(files) == key
+                        and library.media_stamp(dest) == verified)
+            library.finish_originals(backup, report, unchanged)
         return dest, report

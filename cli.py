@@ -81,12 +81,12 @@ def render(groups, hidden, more, page, show_all):
             provider = "Golden Audiobooks" if b.golden else "I Am Going To Read"
             ident = b.release if b.golden or b.soul else b.shelf[:12]
             if b.soul:
-                suffix = " · joins once at 128 kb/s AAC and keeps originals" if b.parts else ""
+                suffix = " · joins once at 128 kb/s AAC" if b.parts else ""
                 print(f"   Soulseek · {soulseek.availability(b)} · ./m4b get {ident}{suffix}")
                 print("   " + safe(soulseek.link(b)))
             elif b.parts:
                 from join_audio import listing
-                print(f"   {provider} · ./m4b get {ident} · keeps original MP3s")
+                print(f"   {provider} · ./m4b get {ident} · joins once at 128 kb/s AAC")
                 if (listing(b) or {}).get("damaged"):
                     print("   Damaged source · some speech may be missing.")
             elif b.direct:
@@ -111,6 +111,8 @@ def render(groups, hidden, more, page, show_all):
 
 
 def print_report(report):
+    if report.get("originals"):
+        print("Originals · " + report["originals"])
     print(f"Audio checked · {report['codec']} · {report['channels']} ch · "
           f"{report['kbps'] or '?'} kb/s · {report['duration']:.1f}s")
     print(safe(" · ".join(f"{k}={v if v is not None else '?'}" for k, v in report["metadata"].items())))
@@ -142,6 +144,8 @@ def fix(path, dry_run=False, listen=False, names=False, artwork=True, source=Non
         print(f"   Front matter {len(ch['before'])} · Chapters {ch['count']} · Closing sections {len(ch['after'])}")
     if result.get("backup"):
         print("   Original  " + safe(result["backup"]))
+    elif result.get("report"):
+        print("   Original  " + result["report"]["originals"])
     return result
 
 
@@ -236,8 +240,8 @@ def main():
     get.add_argument("id")
     get.add_argument("--no-fallback", action="store_true", default=not prefs["auto"], help="Stay on the selected source after a stall")
     get.add_argument("--output", type=Path, help="Override the default Desktop/Audiobooks/Author directory")
-    get.add_argument("--repair", action=argparse.BooleanOptionalAction, default=prefs["repair"], help="Repair the selected file after download and keep a backup")
-    repair = commands.add_parser("repair", help="Verify and repair M4Bs, retaining originals")
+    get.add_argument("--repair", action=argparse.BooleanOptionalAction, default=prefs["repair"], help="Repair the selected file after download")
+    repair = commands.add_parser("repair", help="Verify and repair M4Bs using the shared originals settings")
     repair.add_argument("files", nargs="+", type=Path)
     repair.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
     for action in (get, repair):

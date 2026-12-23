@@ -248,7 +248,7 @@ def titles_for(query, author=""):
 NARRATION = re.compile(
     r"(?:(?:read|narrated|performed|voiced)\s+by|(?:le[ií]d[oa]|narrad[oa]|interpretad[oa])\s+por"
     r"|(?:narrators?|readers?|narrador(?:a|es)?)\s*:)\s*:?\s+\S.*", re.I)
-LABEL = re.compile(r"(?:.*\s)?#\s*\d+(?:\.\d+)?|booktrack edition|(?:un)?abridged|"
+LABEL = re.compile(r"(?:.*\s)?#\s*\d+(?:\.\d+)?|booktrack edition|(?:un)?abridged|(?:a )?novel|"
                    r"(?:19|20)\d\d|\d+\s*k(?:bps)?|m4b|soulseek|golden", re.I)
 
 MINOR_WORDS = set("a an the and but or nor for as at by in of on per to via from into onto upon with "

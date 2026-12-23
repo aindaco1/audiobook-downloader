@@ -2,6 +2,14 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.13.1 · 2026-12-23
+
+- Choose a separate M4B Originals folder in Settings for future backups and source tracks across the app, terminal menu and CLI. Existing originals stay in place.
+- Move new repair backups and newly downloaded source tracks to Trash after a verified result with complete metadata and no warnings. This is on by default. Turn off **Move verified originals to Trash** in Settings to keep every original.
+- Check all stored packets and decode the audio before accepting an M4B whose playback edits hide packets from the normal count.
+- Strip trailing (Novel) and (A Novel) labels from new filenames and book tags before matching metadata. Keep genuine subtitles and other parentheticals.
+- Match a single author's exact alternate names on Open Library when looking up the original publication year. Skip catalog commentary about titles and awards when choosing a description.
+
 ## 1.13.0 · 2026-12-23
 
 - Multipart joins check for identical tracks and repeated excerpts, including recordings with small speed differences. A match stops the join and identifies the tracks for review. All original files stay in M4B Originals.

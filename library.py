@@ -1,6 +1,9 @@
 """One local path for each author and title, independent of the provider."""
+import errno
+import os
 from pathlib import Path
 import re
+import shutil
 import preferences
 
 from net import Problem
@@ -43,9 +46,93 @@ def destination(book, directory=None, metadata=None):
 
 
 def originals(path):
-    if path.parent.parent == root():
-        return root().parent / "M4B Originals" / path.parent.name
-    return path.parent / "M4B Originals"
+    books = root()
+    managed = path.parent.parent == books
+    prefs = preferences.settings()
+    custom = prefs.get("originals")
+    if custom:
+        folder = Path(custom)
+        if folder.is_symlink() or not folder.is_dir():
+            raise Problem("Reconnect or choose an available M4B Originals folder.")
+        base = folder.resolve()
+        if any(base.is_relative_to(d) or d.is_relative_to(base)
+               for d in (books.resolve(), Path(prefs["share"]).resolve())):
+            raise Problem("Choose a separate M4B Originals folder outside the library and share.")
+    else:
+        folder = (books.parent if managed else path.parent) / "M4B Originals"
+    return folder / path.parent.name if managed else folder
+
+
+def is_originals(folder, custom):
+    # Mark custom folders so earlier locations stay private after a settings change.
+    return (folder.name.casefold() == "m4b originals" or str(folder) == custom
+            or (folder / ".m4b-originals").exists())
+
+
+def prepare_originals(folder):
+    custom = preferences.settings().get("originals")
+    if custom:
+        base = Path(custom)
+        if base not in (folder, folder.parent) or base.is_symlink() or not base.is_dir():
+            raise Problem("M4B Originals folder changed or unavailable. Try again.")
+        marker = base / ".m4b-originals"
+        if marker.is_symlink():
+            raise Problem("Choose a regular originals folder.")
+        if not marker.exists():
+            marker.touch(mode=0o600)
+    prepare(folder)
+
+
+def link_or_copy(source, target, verify=None):
+    """Keep exclusive creation across volumes and discard incomplete copies."""
+    try:
+        os.link(source, target)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    with source.open("rb") as src:
+        output = target.open("xb")
+        created = os.fstat(output.fileno())
+        try:
+            with output:
+                shutil.copyfileobj(src, output, length=1024 * 1024)
+            if verify and not verify(target):
+                raise Problem("Backup verification failed. Original retained.")
+        except BaseException:
+            if target.exists() and os.path.samestat(created, target.lstat()):
+                target.unlink()
+            raise
+
+
+def media_stamp(path):
+    # Publishing a verified file can change the link count and Finder flags.
+    stat = path.lstat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def finish_originals(original, report, unchanged):
+    """Only the newly created backup or track set can go to Trash, after publication."""
+    from chapters import missing
+    report["originals"] = "Kept in M4B Originals"
+    metadata = report["metadata"]
+    if (not preferences.settings().get("trashOriginals") or report["warnings"] or missing(report)
+            or not metadata.get("published") or not metadata.get("cover") or not metadata.get("comment")):
+        return False
+    for field in ("title", "author", "album", "narrator", "publisher", "language", "date"):
+        value = norm(metadata.get(field) or "")
+        if value in ("", "unknown", "unknown " + field, "untitled", "n a", "none", "tbd", "und"):
+            return False
+    try:
+        from send2trash import send2trash
+        if original.is_symlink() or original.parent.is_symlink() or not unchanged():
+            return False
+        send2trash(str(original))
+    except (ImportError, OSError, RuntimeError, ValueError):
+        report["originals"] = "Kept in M4B Originals · Trash unavailable"
+        return False
+    report["originals"] = "Moved to Trash"
+    return True
 
 
 def prepare(folder):
@@ -68,7 +155,6 @@ def staging():
 def hide_extension(path):
     """Set the per-file Finder flag. Preserve the real extension and other flags."""
     import ctypes as c
-    import os
     import sys
     if sys.platform != "darwin" or not preferences.settings()["hide"] or path.is_symlink():
         return False

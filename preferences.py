@@ -16,9 +16,9 @@ def read(path, default):
 
 
 def settings():
-    defaults = dict(download=str(DEFAULT), share=str(DEFAULT), sharing=True, auto=True,
+    defaults = dict(download=str(DEFAULT), share=str(DEFAULT), originals="", sharing=True, auto=True,
                     artwork=True, names=True, repair=True, expanded=False, hide=True, retryOnNetworkChange=True,
-                    stayConnected=False)
+                    stayConnected=False, trashOriginals=True)
     path = HOME / "settings.json"
     data = read(path, {})
     if not isinstance(data, dict):
@@ -32,6 +32,8 @@ def settings():
             defaults[key] = False
     if data.get("share") != defaults["share"] and path.exists():
         defaults["sharing"] = False
+    if path.exists() and (not data or type(data.get("trashOriginals", True)) is not bool):
+        defaults["trashOriginals"] = False
     limit = data.get("concurrentDownloads")
     defaults["concurrentDownloads"] = min(8, max(1, limit)) if type(limit) is int else 3
     return defaults

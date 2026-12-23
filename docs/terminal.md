@@ -2,6 +2,10 @@
 
 Follow [setup](../README.md#terminal) first. Run commands from the repository root. The launcher prefers `.venv`. Running `./m4b` opens the keyboard menu. The Mac app and terminal share preferences, the wishlist and the Soulseek login. Only the Mac app maintains the download queue.
 
+The [M4B Originals folder](user-guide.md#files-chapters-and-sound) applies to both joins and repairs, including explicit output directories. To configure it without the app, set `originals` to an existing dedicated folder’s absolute path in [settings.json](cli-app-contract.md). Remove that key to restore the default.
+
+By default, new repair backups and new source tracks go to Trash after verification with complete metadata. Set `"trashOriginals": false` in the same file to keep them all. Inspection, previews and previously saved originals are unaffected.
+
 ## Keyboard menu
 
 | Key | Home | Results |

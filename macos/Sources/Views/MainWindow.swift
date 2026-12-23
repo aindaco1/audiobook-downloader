@@ -256,7 +256,9 @@ struct MainWindow: View {
                 Button("Inspect M4B…") { store.file("check") }
                 Button("Repair M4B…") { store.file("repair") }.disabled(store.transferring)
             }.disabled(store.foregroundBusy)
-            Text("Repairs keep the original and verify the audio without re-encoding it.").font(.callout).foregroundStyle(.secondary)
+            Text(store.options?.cleanupEnabled == false ? "Repairs keep the original and verify the audio without re-encoding it." :
+                 "New repair backups go to Trash only after verification with complete metadata.")
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
 

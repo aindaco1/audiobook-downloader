@@ -10,8 +10,12 @@ struct PreferencesView: View {
             if let options = store.options {
                 let model = Binding(get: { store.options ?? options }, set: { store.save($0) })
                 Section("Folders") {
-                    folder("Download to", model.download, sharing: false)
-                    folder("Share on Soulseek", model.share, sharing: true)
+                    folder("Download to", model, \.download)
+                    folder("M4B Originals", model, \.originalsFolder)
+                    folder("Share on Soulseek", model, \.share)
+                    Toggle("Move verified originals to Trash", isOn: model.cleanupEnabled)
+                    Text("Applies to new repair backups and source tracks after a successful join. Warnings or missing metadata keep the originals in place.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 .disabled(store.busy)
                 Section("Downloads") {
@@ -76,31 +80,45 @@ struct PreferencesView: View {
         }
     }
 
-    private func folder(_ label: String, _ path: Binding<String>, sharing: Bool) -> some View {
-        HStack {
+    private func folder(_ label: String, _ model: Binding<Options>, _ key: WritableKeyPath<Options, String>) -> some View {
+        let path = model.wrappedValue[keyPath: key]
+        let sharing = key == \Options.share
+        let originals = key == \Options.originalsFolder
+        return HStack {
             VStack(alignment: .leading, spacing: 4) {
                 Text(label)
-                Text(path.wrappedValue).truncationMode(.middle).lineLimit(1).font(.callout)
-                    .foregroundStyle(.secondary).help(path.wrappedValue)
+                Text(path).truncationMode(.middle).lineLimit(1).font(.callout)
+                    .foregroundStyle(.secondary).help(path)
             }
             Spacer()
+            if originals && model.wrappedValue.originals?.isEmpty == false {
+                Button("Use Default") { model.wrappedValue.originals = nil }
+                    .help("Keep future originals beside the library. Existing files stay where they are.")
+            }
             Button("Choose…") {
                 let panel = NSOpenPanel()
                 panel.canChooseDirectories = true
                 panel.canChooseFiles = false
                 panel.canCreateDirectories = true
-                panel.directoryURL = URL(fileURLWithPath: path.wrappedValue)
-                panel.message = sharing ? "Completed M4Bs in this folder and its subfolders can be downloaded by other Soulseek users." :
-                    "Books will be saved in folders named for each author."
+                panel.directoryURL = URL(fileURLWithPath: path)
+                if originals {
+                    panel.message = "Choose a dedicated folder for future backups and source tracks. Existing files stay where they are."
+                } else {
+                    panel.message = sharing ? "Completed M4Bs in this folder and its subfolders can be downloaded by other Soulseek users." :
+                        "Books will be saved in folders named for each author."
+                }
                 panel.prompt = sharing ? "Choose share folder" : "Choose"
                 if panel.runModal() == .OK, let url = panel.url {
-                    if sharing && ["/", NSHomeDirectory(), NSHomeDirectory() + "/Desktop"].contains(url.path) {
+                    var updated = model.wrappedValue
+                    updated[keyPath: key] = url.path
+                    if !updated.separateOriginals || ((sharing || originals) && ["/", NSHomeDirectory(), NSHomeDirectory() + "/Desktop"].contains(url.path)) {
                         let alert = NSAlert()
-                        alert.messageText = "Choose a dedicated audiobook folder."
+                        alert.messageText = updated.separateOriginals ? "Choose a dedicated audiobook folder." :
+                            "Keep M4B Originals separate from the download and sharing folders."
                         alert.runModal()
                         return
                     }
-                    path.wrappedValue = url.path
+                    model.wrappedValue = updated
                 }
             }
         }

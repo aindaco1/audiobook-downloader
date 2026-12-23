@@ -15,6 +15,7 @@ from mutagen.mp4 import MP4, Atoms
 import audio
 import book_metadata
 import library
+import preferences
 import chapters as chapter_names
 from net import Problem
 
@@ -338,7 +339,7 @@ def verify(source, target, tags, chapters, language, before, remux):
     fingerprint = packet_hash(source)
     if fingerprint != packet_hash(target):
         raise Problem("Audio packet or timestamp mismatch. Original retained.")
-    return fingerprint
+    return fingerprint, after
 
 
 def normalize(tags, *, title="", author="", reader=""):
@@ -390,8 +391,8 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     path = Path(path).expanduser().absolute()
     if path.is_symlink() or not path.is_file() or path.suffix.casefold() != ".m4b":
         raise Problem("Choose a regular .m4b file.")
-    backup = library.originals(path) / path.name
-    if "M4B Originals" in path.parent.parts:
+    custom = preferences.settings().get("originals")
+    if any(library.is_originals(d, custom) for d in path.parents):
         raise Problem("This is a backup. Choose the working copy.")
     if not shutil.which("ffmpeg"):
         raise Problem("Install FFmpeg before repairing files.")
@@ -482,6 +483,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         return summary
     if dry_run:
         return dict(summary, status="preview")
+    backup = library.originals(path) / path.name
     if backup.is_file() and not backup.is_symlink() and (managed or "covr" in changes):
         backup = backup.with_name(f"{path.stem} (before repair {original[:12]}).m4b")
     if backup.parent.is_symlink() or backup.exists() or backup.is_symlink():
@@ -492,15 +494,19 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
             progress("Writing a temporary copy without re-encoding…")
             write_copy(path, target, tags, chapters, language, remux, codec=before["codec"])
             progress("Verifying audio packets, timestamps, artwork and labels…")
-            check = verify(path, target, tags, chapters, language, before, remux)
+            check, report = verify(path, target, tags, chapters, language, before, remux)
         except (MutagenError, IndexError, KeyError) as exc:
             raise Problem("M4B tag processing failed. Original retained.") from exc
         if file_hash(path) != original:
             raise Problem("Source changed during verification. Repair cancelled.")
         target.chmod(stat.S_IMODE(path.stat().st_mode))
-        library.prepare(backup.parent)
-        os.link(path, backup)  # exclusive, never replace an existing original
+        verified = library.media_stamp(target)
+        library.prepare_originals(backup.parent)
+        library.link_or_copy(path, backup, verify=lambda copy: file_hash(copy) == original)
         os.replace(target, path)
         library.hide_extension(path)
-        return dict(summary, status="verified", backup=str(backup), packet_sha256=check,
-                    repaired_sha256=file_hash(path))
+        repaired = file_hash(path)
+        trashed = library.finish_originals(backup, report, lambda: (
+            file_hash(backup) == original and library.media_stamp(path) == verified))
+        return dict(summary, status="verified", backup=None if trashed else str(backup),
+                    packet_sha256=check, repaired_sha256=repaired, report=report)

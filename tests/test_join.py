@@ -64,6 +64,10 @@ class Join(unittest.TestCase):
         self.assertEqual(repair.nero_titles(path, result["chapters"]), titles)
 
     def test_aac_join_and_reuse_originals(self):
+        import preferences
+        archive = self.root / "Separate archive"
+        archive.mkdir()
+        self.enterContext(patch("preferences.settings", return_value=dict(preferences.settings(), originals=str(archive))))
         events = []
         path, result = audio.download(self.client, self.book, self.root, events.append)
         self.assertEqual(path.name, "Orbit.m4b")
@@ -74,6 +78,7 @@ class Join(unittest.TestCase):
         self.assertTrue(any("Encoding 128 kbps AAC" in str(x) for x in events))
         self.assertTrue(any("Verifying audio" in str(x) for x in events))
         backup = join.original_folder(path, self.book)
+        self.assertEqual(backup.parent, archive)
         tracks = sorted(backup.glob("*.mp3"))
         self.assertEqual([t.read_bytes() for t in tracks], self.mp3)
         raw = b"".join(subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(t), "-f", "s24le", "-"])
@@ -86,6 +91,44 @@ class Join(unittest.TestCase):
         for field in ("chapters", "metadata", "duration", "channels", "codec"):
             self.assertEqual(again[field], result[field])
         self.client.request.assert_not_called()
+
+    def test_trash_only_new_verified_sources_and_repair_backup(self):
+        import repair
+        from mutagen.mp4 import MP4, MP4Cover
+        from test_covers import jpeg
+        line = "Two stranded pilots have one orbit to find their way home."
+        tags = {"©nam": ["Orbit"], "©alb": ["Orbit"], "©ART": ["Jo"], "©pub": ["Books"],
+                "©nrt": ["Lee"], "covr": [MP4Cover(jpeg((100, 100)))]}
+        self.enterContext(patch("join_audio.tags_for", side_effect=lambda *_: dict(tags)))
+        self.enterContext(patch("book_metadata.work", return_value=dict(year=1981, logline=line)))
+        destination = self.root / "Orbit.m4b"
+        def move(name):
+            self.assertTrue(destination.is_file())
+            self.assertFalse(audio.inspect(destination)["warnings"])
+            Path(name).rename(self.root / ("trashed-" + Path(name).name))
+        trash = self.enterContext(patch("send2trash.send2trash", side_effect=move))
+        path, report = audio.download(self.client, self.book, self.root, metadata=True)
+        folder = join.original_folder(path, self.book)
+        trash.assert_called_once_with(str(folder))
+        self.assertEqual(report["originals"], "Moved to Trash")
+        self.assertFalse(folder.exists())
+        (self.root / ("trashed-" + folder.name)).rename(folder)
+        path.unlink()
+        audio.download(self.client, self.book, self.root, metadata=True)
+        self.assertTrue(folder.is_dir())
+        trash.reset_mock()
+        saved = MP4(path)
+        saved["cprt"] = ["Remove me"]
+        saved.save()
+        before = path.read_bytes()
+        repair.run(path, dry_run=True)
+        trash.assert_not_called()
+        result = repair.run(path)
+        self.assertIsNone(result["backup"])
+        self.assertEqual(result["report"]["originals"], "Moved to Trash")
+        self.assertEqual((self.root / "trashed-Orbit.m4b").read_bytes(), before)
+        self.assertTrue(path.is_file())
+        trash.assert_called_once()
 
     def test_generic_mp3_recovery_restores_exact_pcm_and_keeps_sources(self):
         clean = [self.root / f"{i}.mp3" for i in (1, 2)]

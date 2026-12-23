@@ -17,6 +17,32 @@ from select_books import Book
 
 
 class PostProcessing(unittest.TestCase):
+    def test_edited_playback_requires_all_stored_packets_and_clean_audio(self):
+        from struct import pack_into
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Short.m4b"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=7",
+                            "-c:a", "aac", "-movie_timescale", "1000", "-f", "ipod", path], check=True)
+            data = bytearray(path.read_bytes())
+            # Play only the last four seconds, keeping the original sample table.
+            for field, offset in ((b"mvhd", 20), (b"tkhd", 24), (b"elst", 12)):
+                pack_into(">I", data, data.index(field) + offset, 4000)
+            pack_into(">I", data, data.index(b"elst") + 16, 1024 + 3 * 44100)
+            path.write_bytes(data)
+            with patch("audio.verify_stored_audio", wraps=audio.verify_stored_audio) as verify:
+                self.assertAlmostEqual(audio.inspect(path)["duration"], 4, places=2)
+                verify.assert_called_once()
+                _, expected, played = verify.call_args.args
+                self.assertGreater(expected, played + 1)
+            with self.assertRaisesRegex(audio.InvalidAudio, "Incomplete audio stream"):
+                audio.verify_stored_audio(path, expected + 2, played)
+            # Corrupt a packet hidden by the edit. A raw packet count alone is insufficient.
+            start = data.index(b"mdat") + 3004
+            data[start:start+1500] = b"\xff" * 1500
+            path.write_bytes(data)
+            with self.assertRaises(audio.InvalidAudio):
+                audio.inspect(path)
+
     def test_tags_are_consistent_and_idempotent(self):
         original = {"©nam": ["Orbit (read by Robin Day)"], "©alb": ["Orbit Vol. 1"],
                     "©ART": ["Ann Li, Robin Day"], "aART": ["Ann Li"], "©wrt": ["Robin Day"],

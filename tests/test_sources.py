@@ -106,6 +106,7 @@ class Providers(unittest.TestCase):
         expected = Book(title, author)
         for suffix in (" (read by Jay Snyder)", " [NARRATED BY: Jay Snyder] [128 kbps]",
                        " - Performed by Jay Snyder", " (narrator: Jay Snyder).m4b",
+                       " (Novel)", " [A NOVEL] (Unabridged)",
                        " (leído por Jay Snyder)", " [Narrada por Ana López]", " read by Jay Snyder"):
             book = Book(title + suffix, author)
             with self.subTest(suffix=suffix):
@@ -116,6 +117,8 @@ class Providers(unittest.TestCase):
         self.assertEqual(audio.destination(book).name, "A Novel – A Subtitle (A Memoir).m4b")
         self.assertEqual(audio.destination(Book("The Reader (A Memoir)", author)).name,
                          "The Reader (A Memoir).m4b")
+        for title in ("A Novel", "The Novel", "Orbit (A Graphic Novel)", "Novel (Part Two)"):
+            self.assertEqual(audio.destination(Book(title, author)).name, title + ".m4b")
 
     def test_unsafe_names_cannot_escape_or_follow_author_links(self):
         root = self.root / "Audiobooks"

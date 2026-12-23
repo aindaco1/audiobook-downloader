@@ -61,6 +61,30 @@ class Metadata(unittest.TestCase):
             other = meta.apply({**self.tags, "asin": ["B000000000"]}, 3600, online=True)
             self.assertNotIn("©pub", other)
 
+    def test_managed_filename_label_does_not_hide_work_or_recording(self):
+        import repair
+        tags = repair.normalize(self.tags, title="Orbit (Novel)", author="Ann Li")
+        work = dict(title="Orbit", author_name=["リ・アン"], author_alternative_name=["Ann Li"],
+                    first_publish_year=1981, key="/works/OL123W")
+        edition = dict(title="Orbit", authors=[dict(name="Ann Li")], runtime_length_min=60,
+                       narrators=[dict(name="Jo Day")], publisher_name="Press", merchandising_summary=LINE)
+        with patch("book_metadata.time.sleep"), patch("covers.lookup", side_effect=[
+                {"docs":[work]}, dict(work, description="The novel was longlisted for a literary prize."),
+                {"products":[edition]}]) as lookup:
+            result = meta.apply(tags, 3600, online=True)
+        query = lookup.call_args_list[0].kwargs
+        self.assertIn("author_alternative_name", query["fields"].split(","))
+        self.assertEqual(query["title"], "Orbit")
+        self.assertEqual(result["©nam"], result["©alb"])
+        self.assertEqual(result["©nam"], ["Orbit"])
+        self.assertEqual(result["©day"], ["1981"])
+        self.assertEqual(result["©nrt"], ["Jo Day"])
+        self.assertEqual(result["©pub"], ["Press"])
+        self.assertEqual(result["©cmt"], [LINE])
+        for bad in (dict(work, author_name=[]), dict(work, author_name=["X", "Y"]),
+                    dict(work, author_alternative_name="Ann Li"), dict(work, author_alternative_name=["Ann Lin"])):
+            self.assertFalse(meta.work_author(bad, "Ann Li"))
+
     def test_conflicts_unavailable_service_and_unsafe_descriptions(self):
         work = dict(title="Orbit", author_name=["Ann Li"], first_publish_year=1981)
         for value in ({}, {"docs": "bad data"}, {"docs": [dict(work, title="Orbit Two")]},

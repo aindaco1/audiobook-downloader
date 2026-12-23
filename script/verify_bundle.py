@@ -26,7 +26,11 @@ def verify(app, home):
                                          input=json.dumps(dict(action=action, **fields)) + "\n")
         return json.loads(output.splitlines()[-1])
 
-    (home/"settings.json").write_text(json.dumps(dict(download=str(home/"Books"), artwork=False, sharing=False, names=False)))
+    archive = home / "Backups"
+    archive.mkdir()
+    (home/"settings.json").write_text(json.dumps(dict(download=str(home/"Books"), originals=str(archive),
+                                                   artwork=False, sharing=False, names=False)))
+    assert run("settings")["settings"]["originals"] == str(archive)
     line = "Two stranded pilots have one orbit to find their way home."
     (home/"book-metadata.json").write_text(json.dumps([
         dict(title="Orbit", author="A. Writer", year=1981, logline=line)]))
@@ -35,6 +39,7 @@ def verify(app, home):
                 golden="https://example.invalid/orbit/")
     dest = library.destination(book)
     sources = join_audio.original_folder(dest, book)
+    assert sources.parent == archive / book.author
     sources.mkdir(parents=True)
     tracks = [sources/f"{n:03}.mp3" for n in (1, 2)]
     for n, path in enumerate(tracks, 1):
@@ -88,7 +93,7 @@ def verify(app, home):
     after = MP4(test)
     assert after["©nam"] == after["©alb"] == ["The Sky of a City"]
     assert "cprt" not in after and after["©wrt"] == after["©nrt"] == ["Jo Ward, Mia Lee"]
-    assert MP4(library.originals(test)/test.name)["cprt"] == ["Old notice"]
+    assert MP4(archive/test.name)["cprt"] == ["Old notice"]
     print("Verified packaged joins, language, credits, title case, copyright removal, backup and wishlist cleanup.")
 
 

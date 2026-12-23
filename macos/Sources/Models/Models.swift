@@ -6,6 +6,27 @@ struct Options: Codable, Equatable {
     var concurrentDownloads: Int?
     var retryOnNetworkChange: Bool?
     var stayConnected: Bool?
+    var originals: String?
+    var trashOriginals: Bool?
+    var cleanupEnabled: Bool {
+        get { trashOriginals ?? true }
+        set { trashOriginals = newValue }
+    }
+    var originalsFolder: String {
+        get {
+            if let originals, !originals.isEmpty { return originals }
+            return URL(fileURLWithPath: download).deletingLastPathComponent().appendingPathComponent("M4B Originals").path
+        }
+        set { originals = newValue }
+    }
+    var separateOriginals: Bool {
+        guard let originals, !originals.isEmpty else { return true }
+        let base = URL(fileURLWithPath: originals).resolvingSymlinksInPath().pathComponents
+        return [download, share].allSatisfy {
+            let path = URL(fileURLWithPath: $0).resolvingSymlinksInPath().pathComponents
+            return !path.starts(with: base) && !base.starts(with: path)
+        }
+    }
     var keepSoulseekOpen: Bool {
         get { stayConnected ?? false }
         set { stayConnected = newValue }
