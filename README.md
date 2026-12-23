@@ -4,6 +4,10 @@ Search for an author or title, compare recordings, and save a verified M4B in an
 
 [Download the Mac app](https://github.com/aindaco1/audiobook-downloader/releases/latest) · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [What changed](CHANGELOG.md)
 
+## Check a publication year
+
+A book can be much older than its recording. Use the [optional catalog command](docs/terminal.md#optional-library-records) to import selected records from Harvard or the Library of Congress. Open file details to see the matching edition alongside your existing metadata. No catalog search runs automatically.
+
 ## Start on a Mac
 
 On an Apple silicon Mac with macOS 15 or later, download the release ZIP, unzip it and move **Audiobook Downloader** to **Applications**. The app includes Python, FFmpeg and FFprobe. Use **Settings → Updates** to check the installed version or request an update.
