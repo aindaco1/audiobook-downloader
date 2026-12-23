@@ -113,3 +113,20 @@ The app, CLI and TUI share an optional `book-metadata.json` in the [state direct
 ~~~
 
 `repair` looks up missing metadata even during preview. `--no-names` disables online chapter matching. `--no-cover` skips artwork requests. Use `check` for a read-only local inspection.
+
+## Optional library records
+
+```sh
+./m4b catalog --harvard "Pride and Prejudice" "Jane Austen"
+./m4b catalog selected-records.json library-of-congress.xml
+./m4b check "/path/to/Book.m4b"
+./m4b repair --dry-run --no-cover --no-names "/path/to/Book.m4b"
+```
+
+The first command sends only the supplied search terms to Harvard LibraryCloud
+and checks up to 35 results. The second reads local Harvard LibraryCloud JSON
+or Library of Congress MARCXML exports (UTF-8, up to 16 MiB per file).
+Use selected extracts. No bulk download or automatic library upload occurs.
+The local library-records.sqlite3 index is stored under M4B_HOME and may be
+removed to clear the evidence. For offline review use check. Repair previews
+retain the app's existing online catalog behavior.

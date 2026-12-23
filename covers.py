@@ -17,7 +17,7 @@ from select_books import Book, norm, author_matches, without_novel_label
 
 KNOWN = json.loads(Path(__file__).with_name("covers.json").read_text(encoding="utf-8"))
 LIMIT = 8 * 1024 * 1024
-HOSTS = {"m.media-amazon.com", "upload.wikimedia.org", "covers.openlibrary.org", "www.wikidata.org",
+HOSTS = {"api.lib.harvard.edu", "m.media-amazon.com", "upload.wikimedia.org", "covers.openlibrary.org", "www.wikidata.org",
          "api.audnex.us", "openlibrary.org", "api.audible.com", "api.audible.co.uk"}
 HEADERS = {"User-Agent": "M4BFinder/1.0 (personal audiobook catalog)"}
 AUDIBLE_CATALOGS = {"US": "https://api.audible.com/1.0/catalog/products",

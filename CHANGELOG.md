@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.18.0 · 2026-12-23
+
+- Compare a book with selected Harvard LibraryCloud and Library of Congress records. The new [catalog command](https://github.com/aindaco1/audiobook-downloader/blob/v1.18.0/docs/terminal.md#optional-library-records) imports files or runs an explicit Harvard search.
+- See the matching title, source and edition year in file details and terminal checks. A matching earlier edition can flag an implausible original year. Library dates and contributor names stay separate from recording dates and narrator credits.
+
 ## 1.17.0 · 2026-12-23
 
 - Reconstruct a recognized four-byte shift in indexed MP3 tracks before joining. Require the seek table and two decoders to agree on recovery. Always keep original tracks after audio repairs.

@@ -22,3 +22,5 @@ book-metadata.json
 Transfers/
 Recovery/
 Cache/
+
+library-records.sqlite3*

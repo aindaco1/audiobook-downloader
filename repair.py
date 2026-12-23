@@ -16,6 +16,7 @@ from mutagen.mp4 import MP4, Atoms
 
 import audio
 import book_metadata
+import library_records
 import library
 import preferences
 import silence
@@ -561,6 +562,11 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         changes["additional copyright"] = None
     summary = {"file": path.name, "original_sha256": original, "tags": list(changes),
                "language": language, "chapters": rule.get("chapters"), "status": "unchanged"}
+    if dry_run:
+        evidence = library_records.review(book_metadata.first(tags, "©nam"), book_metadata.first(tags, "©ART"),
+                                          book_metadata.first(tags, book_metadata.YEAR))
+        if evidence:
+            summary["library_evidence"] = evidence
     trim = silence.plan(path, before, chapters, progress)
     if trim:
         summary["trimmed"] = trim.seconds

@@ -12,6 +12,7 @@ import audio
 import fallback
 from select_books import edition_title
 import preferences
+import library_records
 import recovery
 import network
 import soulseek
@@ -110,6 +111,8 @@ def render(groups, hidden, more, page, show_all):
 
 
 def print_report(report):
+    if report.get("library_evidence"):
+        print(safe("Library evidence · " + report["library_evidence"]))
     if report.get("originals"):
         print("Originals · " + report["originals"])
     print(f"Audio checked · {report['codec']} · {report['channels']} ch · "
@@ -129,6 +132,8 @@ def fix(path, dry_run=False, listen=False, names=False, artwork=True, source=Non
         raise Problem("Install the packages in requirements.txt to enable repair.") from None
     result = run(path, dry_run=dry_run, listen=listen, names=names, artwork=artwork, lookup=True, source=source)
     print(safe(f"{path.name} · {result['status']}"))
+    if result.get("library_evidence"):
+        print(safe("   Library evidence  " + result["library_evidence"]))
     if result.get("trimmed"):
         print(f"   Silence to trim  {result['trimmed']:.1f}s" if dry_run else f"   Trimmed  {result['trimmed']:.1f}s")
     if result["tags"]:
@@ -266,7 +271,21 @@ def main():
     check = commands.add_parser("check", help="Inspect the actual audio and chapters")
     check.add_argument("file", type=Path)
     check.add_argument("--json", action="store_true")
+    records = commands.add_parser("catalog", help="Index selected Harvard JSON or Library of Congress MARCXML records locally")
+    records.add_argument("files", nargs="*", type=Path)
+    records.add_argument("--harvard", nargs=2, metavar=("TITLE", "AUTHOR"),
+                         help="Send only this title and author to Harvard LibraryCloud")
     args = parser.parse_args()
+    if args.command == "catalog":
+        if not args.files and not args.harvard:
+            parser.error("Select a JSON or MARCXML file or specify --harvard TITLE AUTHOR.")
+        if args.harvard:
+            count = library_records.harvard_search(*args.harvard)
+            print(f"Indexed {count} matching records.")
+            print(safe(library_records.review(*args.harvard) or "No matching record."))
+        for path in args.files:
+            print(f"Indexed {library_records.import_records(path)} catalog records.")
+        return
     if args.command == "network":
         for row in network.check():
             print(network.describe(row))
@@ -297,6 +316,10 @@ def main():
             fix(path, args.dry_run, args.listen, args.names, artwork=not args.no_cover)
     elif args.command == "check":
         report = audio.inspect(args.file)
+        m = report["metadata"]
+        evidence = library_records.review(m.get("title"), m.get("author"), m.get("date") if m.get("published") else None)
+        if evidence:
+            report["library_evidence"] = evidence
         if args.json:
             print(json.dumps(report, ensure_ascii=False))
         else:

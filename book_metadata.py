@@ -7,6 +7,7 @@ import time
 import chapters
 import covers
 import preferences
+import library_records
 from select_books import LANGUAGES, has_subtitle, language, norm, title_case
 
 FREE = "----:com.apple.iTunes:"
@@ -252,6 +253,7 @@ def apply(tags, seconds, *, online=False, listed_title=""):
             del tags[key]
     known = norm(title) and norm(author) not in ("", "unknown author")
     info = dict(work(title, author) or {}) if known else {}
+    curated_year = year(info.get("year"))
     local = bool(text(info.get("logline")))
     edition = {}
     if known and online:
@@ -277,6 +279,12 @@ def apply(tags, seconds, *, online=False, listed_title=""):
                     time.sleep(1)
                     info["year"] = published_work(listed_title, author).get("year")
     published = year(info.get("year"))
+    if published and not curated_year:
+        # A printed edition can disprove a later proposed first publication.
+        # It cannot establish a replacement year, even for an exact title.
+        evidence = library_records.match(title, author)
+        if evidence and norm(evidence[2]) == norm(title) and evidence[4] and int(published) > evidence[4]:
+            published = None
     if published:
         previous = list(tags.get(PREVIOUS, []))
         for key in list(tags):
