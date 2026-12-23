@@ -21,6 +21,8 @@ NOT binds first, followed by AND, then OR. Parentheses change the order. Quote t
 
 Scroll through all matching works in one list. Individual works appear first. **Include collections and other editions** reveals additional recordings, languages and bundles. Broad searches can take longer while the app checks each listing. Search notices explain which providers returned partial results. Use the info button for more listing details.
 
+Under **Editions**, sort by **Completed size** or **Network** in either direction. Completed size uses the listed audio size or the estimated size after joining. Unknown sizes stay last. **Preferred** restores the original order. Check **M4B only** to show listings that identify a single M4B file. This hides split files, including split M4Bs. These controls update the list immediately and keep your choices until you quit.
+
 In the Mac app, **Search** and **Downloads** each remember where you scrolled while the window stays open. When new results arrive, only **Search** returns to the top.
 
 The globe shows the edition’s language when the provider supplies it or the listing has an explicit marker such as `[es-MX]`. Results without that information leave it blank.

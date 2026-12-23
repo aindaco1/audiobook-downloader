@@ -43,7 +43,7 @@ def candidates(book, offers):
     seen = {(source(book), book.release)}
     options = []
     for b in [book, *offers]:
-        if (not b.release or b.parts or len(b.files) != 1 or not b.files[0].lower().endswith(".m4b")
+        if (not b.release or not b.single_m4b
                 or b.chapters in ("none", "0", "1") or b.edition not in ("", "unabridged")
                 or b.lang not in ("", "English", "Spanish") or (b.collection and not book.published)
                 or not same_author(book, b.author) or not names.intersection(map(norm, titles(b)))):

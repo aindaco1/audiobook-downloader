@@ -24,7 +24,36 @@ import AppKit
     @Published var query = ""
     @Published var field = "title"
     @Published var expanded = false
-    @Published var results: Event?
+    enum ResultOrder: String, CaseIterable {
+        case preferred = "Preferred"
+        case smallest = "Completed size · Smallest first"
+        case largest = "Completed size · Largest first"
+        case network = "Network · A–Z"
+        case reverseNetwork = "Network · Z–A"
+    }
+    @Published var results: Event? { didSet { updateEditions() } }
+    @Published var resultOrder = ResultOrder.preferred { didSet { updateEditions() } }
+    @Published var m4bOnly = false { didSet { updateEditions() } }
+    private(set) var editions = [Edition]()
+
+    // Preserve ticket IDs and avoid sorting again on every transfer progress update.
+    private func updateEditions() {
+        var rows = results?.books ?? []
+        if m4bOnly { rows = rows.filter { $0.singleM4B == true } }
+        switch resultOrder {
+        case .preferred: break
+        case .network: rows.sort { $0.source < $1.source }
+        case .reverseNetwork: rows.sort { $0.source > $1.source }
+        case .smallest, .largest:
+            rows.sort { a, b in
+                guard let left = a.completedBytes else { return false }
+                guard let right = b.completedBytes else { return true }
+                return resultOrder == .smallest ? left < right : left > right
+            }
+        }
+        editions = rows
+    }
+
     @Published var endpoints = [Endpoint]()
     @Published var excludedSources = Set<String>()
     @Published var checked: Date?

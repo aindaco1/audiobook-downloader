@@ -8,14 +8,50 @@ import bay
 import chapters
 import cli
 import engine
+import finder
 import golden
 import shelf
 import soulseek
+import tui
 from net import Client, Problem
 from select_books import Book, merge
 
 
 class ListingFacts(unittest.TestCase):
+    def test_completed_size_and_single_file_filter(self):
+        joined = Book("Parts", parts=2, size=900_000_000, seconds=3600,
+                      soul="peer", files=["A.m4b", "B.m4b"], reported={"Sample rate": "48 kHz"})
+        bay_file = Book("Single", files=["A.M4B"], reported={"Size": "≈60 MiB", "Torrent total": "1 GB"})
+        unknown = Book("No duration", parts=3, size=100, golden="listing")
+        link = Book("Link", reported={"Torrent total": "5 MB"})
+        rows = [unknown, bay_file, joined, link]
+        self.assertEqual(engine.offer(joined, 2)["completedBytes"], 58_275_000)
+        self.assertEqual(cli.facts(joined)["Joined size"], "≈58 MB")
+        self.assertEqual(engine.offer(bay_file, 1)["completedBytes"], 60 * 1024**2)
+        self.assertFalse(bay_file.size)
+        direct = Book("Direct", golden="listing", reported={"Size": "60.0 MB"})
+        self.assertEqual(finder.completed_size(direct), 60_000_000)
+        self.assertIsNone(finder.completed_size(unknown))
+        self.assertIsNone(finder.completed_size(link))
+        self.assertEqual(finder.display_books(rows, "size", False), [joined, bay_file, unknown, link])
+        self.assertEqual(finder.display_books(rows, "size-desc", False), [bay_file, joined, unknown, link])
+        self.assertEqual(finder.display_books(rows, "network", False), [bay_file, link, unknown, joined])
+        self.assertEqual(finder.display_books(rows, "network-desc", False), [joined, unknown, bay_file, link])
+        self.assertEqual(finder.display_books(rows, "preferred", True), [bay_file])
+        self.assertEqual([engine.offer(b, i)["singleM4B"] for i, b in enumerate(rows)], [False, True, False, False])
+        self.assertEqual(rows, [unknown, bay_file, joined, link])
+
+    def test_menu_changes_display_without_searching_again(self):
+        files = [Book("Large", size=200, files=["Large.m4b"]), Book("Small", size=100, files=["Small.m4b"]),
+                 Book("Join", parts=3)]
+        with patch.object(tui, "find", return_value=([files], 0, False)) as search, \
+                patch.object(tui, "choose", side_effect=[("o", 0), ("m", 0), ("q", 0)]) as choose:
+            tui.results(None, "title", "test")
+        search.assert_called_once()
+        rows = choose.call_args.args[2]
+        self.assertEqual(len(rows), 2)
+        self.assertIn("Small", rows[0])
+
     def test_language_in_search_is_never_defaulted(self):
         for label, expected in [("en-GB", "English"), ("es", "Spanish"), ("und", None), ("", None)]:
             b = Book("The English Patient", lang=label)

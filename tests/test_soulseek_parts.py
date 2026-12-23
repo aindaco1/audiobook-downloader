@@ -41,6 +41,15 @@ class SoulseekParts(unittest.TestCase):
         self.enterContext(patch("library.staging", return_value=self.root))
         self.enterContext(patch("library.root", return_value=self.root / "library"))
 
+    def test_completed_size_requires_every_track_duration(self):
+        result = peer("01.mp3", "02.mp3")
+        result.shared_items[0].attributes = [Obj(key=1, value=300)]
+        self.assertIsNone(finder.completed_size(results(result)[0]))
+        result.shared_items[1].attributes = [Obj(key=1, value=360)]
+        book, = results(result)
+        self.assertEqual(book.seconds, 660)
+        self.assertEqual(engine.offer(book, 0)["facts"]["Joined size"], "≈11 MB")
+
     def test_combined_byline_in_folder_identifies_one_work(self):
         result = peer("01.mp3", "02.mp3", folder="Music\\Orbit by Ann Li\\")
         book, = soulseek.selections([result], "Ann Li", "")

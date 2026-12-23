@@ -36,14 +36,9 @@ def progress(item, provider=None):
         progress.last = now
 
 
-def provider_name(b):
-    source = "soulseek" if b.soul else "golden" if b.golden else "shelf" if b.shelf else "bay"
-    return network.SOURCES[source]
-
-
 def offer(b, index):
     route = book_actions.route(b)
-    source = provider_name(b)
+    source = finder.provider_name(b)
     facts = cli.facts(b)
     if b.soul:
         facts["Availability"] = soulseek.availability(b)
@@ -56,6 +51,7 @@ def offer(b, index):
         if rule and rule.get("edits"):
             facts["Source repair"] = "Automatic for matching tracks · originals kept"
     return dict(id=index, title=edition_title(b), author=b.author or "Unknown author",
+                completedBytes=finder.completed_size(b), singleM4B=b.single_m4b,
                 narrator=b.narrator, collection=b.collection, source=source, route=route, facts=facts, detail=" · ".join(facts.values()))
 
 
@@ -221,7 +217,7 @@ def run(request):
         raise Problem("This edition is already active or only offers a link.")
     result = None
     def transfer_progress(item):
-        progress(item, provider_name(client.transfer_book or b))
+        progress(item, finder.provider_name(client.transfer_book or b))
     force = request.get("force", False)
     # A saved file list lets libtorrent verify local pieces without any peers.
     if route == "P2P" and not force:
@@ -246,7 +242,7 @@ def run(request):
 
 
 def finish_download(client, b, path, info, transfer_progress, fix):
-    provider = provider_name(client.transfer_book) if client.transfer_book else None
+    provider = finder.provider_name(client.transfer_book) if client.transfer_book else None
     if not b.parts and fix:
         if client.workspace:
             client.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -122,7 +122,7 @@ def recommend(books, rows, title, author):
             return
         if (row["route"] in ("Direct", "Soulseek", "P2P", "Resume") and not b.collection
                 and (row["route"] != "Direct" or b.direct)
-                and len(b.files) == 1 and b.files[0].lower().endswith(".m4b")
+                and b.single_m4b
                 and b.lang in ("English", "Spanish") and b.edition in ("", "unabridged")
                 and b.chapters not in ("0", "1", "none")):
             candidates.append(b)

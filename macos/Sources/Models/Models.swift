@@ -59,6 +59,8 @@ struct Edition: Codable, Identifiable {
     let detail: String
     let collection: Bool
     var facts: [String: String]?
+    var completedBytes: Int?
+    var singleM4B: Bool?
     var action: String {
         switch route {
         case "Saved": return "Inspect"

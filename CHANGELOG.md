@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.16.0 · 2026-12-23
+
+- Sort search results by completed size or network. Estimated sizes for joins use the expected AAC output. Unknown sizes stay last in both directions.
+- Choose **M4B only** to show single M4B files and hide results that need joining. Change the view without searching again. The terminal menu and CLI support the same choices.
+
 ## 1.15.2 · 2026-12-23
 
 - Strip a trailing bitrate, date and file size together with a parenthesized reader surname before matching a book or naming a download.

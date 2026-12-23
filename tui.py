@@ -20,7 +20,7 @@ import library as storage
 import soulseek
 import wishlist
 from select_books import edition_title, language
-from finder import find
+from finder import ORDERS, display_books, find
 from net import Client, Problem
 from progress import QUEUE, bar, clock
 from book_actions import fix as fix_copy, link, route, shortlist
@@ -247,6 +247,7 @@ def wishes(win):
 def results(win, field, query, author=""):
     prefs = preferences.settings()
     page, all_editions, index = 1, prefs["expanded"], 0
+    order, m4b_only = "preferred", False
     client = Client()
     while True:
         hidden = 0
@@ -263,7 +264,7 @@ def results(win, field, query, author=""):
             source = "Golden · " if b.golden else "Soulseek · " if b.soul and action != "Soulseek" else ""
             lang = f"{b.lang} · " if b.lang else ""
             return f"{action:8}  " + source + lang + ("[Collection] " if b.collection else "") + edition_title(b)
-        rows = [label(b) for b in books]
+        original = books
         warnings = list(dict.fromkeys(client.warnings))
         empty = ["No matching individual M4Bs on this page." if not all_editions else "No matches on this page."]
         if hidden and not all_editions:
@@ -300,16 +301,31 @@ def results(win, field, query, author=""):
                 return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary, sizes or data["Output"], warning]
             return [f"{b.author}   ·   {b.narrator or 'Reader unknown'}", summary, note]
 
-        title = query + (f"   /   {page}" if page>1 else "")
-        footer = "Enter Save/view  + Wishlist  P Peers  L Copy  " if books else ""
-        if field != "saved":
-            footer += ("N Next  " if more else "") + ("B Prev  " if page>1 else "") + ("A Best  " if all_editions else "A All  ")
-        footer += "Esc Back"
-        index = min(index, max(0,len(rows)-1))
         while True:
-            key, index = choose(win, title, rows, footer, index, details, empty)
+            books = display_books(original, order, m4b_only)
+            rows = [label(b) for b in books]
+            title = query + (f"   /   {page}" if page>1 else "") + "   ·   " + ORDERS[order]
+            if m4b_only:
+                title += "   ·   M4B only"
+            footer = "O Sort  M M4B only  "
+            if books:
+                footer += "Enter Save/view  + Wish  P Peers  L Copy  "
+            if field != "saved":
+                footer += ("N Next  " if more else "") + ("B Prev  " if page>1 else "") + ("A Best  " if all_editions else "A All  ")
+            footer += "Esc Back"
+            index = min(index, max(0,len(rows)-1))
+            hint = ["No single M4B files on this page. Press M to show all formats."] if m4b_only and original else empty
+            key, index = choose(win, title, rows, footer, index, details, hint)
             if key in BACK:
                 return
+            if key == "m":
+                m4b_only, index = not m4b_only, 0
+                continue
+            if key == "o":
+                choices = list(ORDERS)
+                order = choices[(choices.index(order) + 1) % len(choices)]
+                index = 0
+                continue
             if key == "a" and field != "saved":
                 all_editions, page, index = not all_editions, 1, 0
                 break
@@ -391,8 +407,6 @@ def results(win, field, query, author=""):
                     message(win, "Stopped", ["Completed downloads remain in your library."])
                 except (Problem, OSError, RuntimeError) as exc:
                     message(win, "Could not finish", [str(exc)])
-                finally:
-                    rows[index] = label(b)
 
 
 def soulseek_screen(win):

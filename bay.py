@@ -68,6 +68,10 @@ def amount(text):
             return value, unit
 
 
+def size_bytes(value, unit, base=1024):
+    return round(value * base**("B", "KB", "MB", "GB", "TB").index(unit.replace("i", "")))
+
+
 def sizes(book, rows):
     """Prefer the selected audio. Keep ancillary files out of its size."""
     items = []
@@ -92,7 +96,7 @@ def sizes(book, rows):
         if len(units) == 1:
             book.reported["Size"] = f"{sum(v for v, _ in items)} {items[0][1]}"
         elif all(unit in ("B", "KB", "MB", "GB", "TB") for unit in units):
-            total = sum(float(v)*1024**("B","KB","MB","GB","TB").index(unit) for v, unit in items)
+            total = sum(size_bytes(v, unit) for v, unit in items)
             book.reported["Size"] = f"≈{total/1024**2:.2f} MB"
     if combined:
         total = f"{combined[0]} {combined[1]}"

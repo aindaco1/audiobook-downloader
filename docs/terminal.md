@@ -14,6 +14,7 @@ By default, new repair backups and new source tracks go to Trash after verificat
 | S | Wishlist | Open wishlist |
 | + | | Add the selected book to the wishlist |
 | N / B | N opens Network | Next or previous page |
+| O / M | | Cycle through sort orders or toggle single M4B files only |
 | D | View batch downloads | |
 | V | Choose a retained terminal download | |
 | K | Configure Soulseek | |
@@ -31,10 +32,13 @@ In the wishlist, **+** adds, **-** removes one selected entry, **C** asks before
 ./m4b find --author "Jane Austen"
 ./m4b find --title '("old man" OR fisherman) AND sea' --author Hemingway
 ./m4b find --title Persuasion --all --page 1
+./m4b find --title Persuasion --sort size --m4b-only
 ./m4b find --help
 ~~~
 
 The source options are `all`, `both`, `shelf`, `bay`, `golden`, `soulseek` and `saved`. The default `all` includes enabled providers. The older `both` option combines Shelf and Bay. `saved` reads saved Bay listings. `--json` can include temporary URLs and peer data. Keep it private.
+
+The menu and CLI sort and filter the current page. Use `--sort size` or `size-desc` for completed size, including estimated joined size. Unknown sizes come last. Use `network` or `network-desc` to order by provider. These sorts give each edition its own row. The default `preferred` order groups editions by work. Use `--m4b-only` to keep single M4B files.
 
 Replace `RESULT_ID` with the exact edition identifier from the results. A wish ID identifies a work in your list and cannot select a recording.
 

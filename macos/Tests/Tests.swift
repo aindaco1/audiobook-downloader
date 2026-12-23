@@ -2,6 +2,36 @@ import XCTest
 @testable import M4BFinder
 
 final class Tests: XCTestCase {
+    @MainActor func testResultControlsKeepOriginalIDsAndUnknownSizesLast() throws {
+        let store = Store { _, _ in XCTFail("Unexpected provider request"); return Process() }
+        let json = #"""
+        {"ticket":"original","books":[
+          {"id":0,"title":"Unknown","author":"","narrator":"","source":"Bay","route":"Link","detail":"","collection":false},
+          {"id":1,"title":"Large","author":"","narrator":"","source":"Soulseek","route":"Saved","detail":"","collection":false,"completedBytes":5000000000,"singleM4B":true},
+          {"id":2,"title":"Split","author":"","narrator":"","source":"Bay","route":"Join","detail":"","collection":false,"completedBytes":100,"singleM4B":false},
+          {"id":3,"title":"Small","author":"","narrator":"","source":"Shelf","route":"Direct","detail":"","collection":false,"completedBytes":100,"singleM4B":true}
+        ]}
+        """#
+        store.results = try JSONDecoder().decode(Event.self, from: Data(json.utf8))
+        func ids() -> [Int] { store.editions.map(\.id) }
+        store.resultOrder = .smallest
+        XCTAssertEqual(ids(), [2, 3, 1, 0])
+        store.resultOrder = .largest
+        XCTAssertEqual(ids(), [1, 2, 3, 0])
+        store.resultOrder = .reverseNetwork
+        XCTAssertEqual(ids(), [1, 3, 0, 2])
+        store.resultOrder = .network
+        XCTAssertEqual(ids(), [0, 2, 3, 1])
+        store.m4bOnly = true
+        XCTAssertEqual(ids(), [3, 1])
+        store.results?.books?[3].route = "Saved"
+        XCTAssertEqual(store.editions.first?.route, "Saved")
+        store.resultOrder = .preferred
+        store.m4bOnly = false
+        XCTAssertEqual(ids(), [0, 1, 2, 3])
+        XCTAssertEqual(store.results?.ticket, "original")
+    }
+
     @MainActor func testResultsKeepChapterWarningsAndUseOneSize() {
         var facts = ["Author": "Jo", "Language": "English", "Edition": "Abridged", "Files": "2 M4A tracks",
                      "Chapters": "0 chapters", "Source size": "30 MB", "Joined size": "≈52 MB", "Size": "120 MB"]

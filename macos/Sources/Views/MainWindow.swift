@@ -177,8 +177,21 @@ struct MainWindow: View {
                 }
             }
         }.disabled(store.foregroundBusy)
-        if let result = store.results, let books = result.books {
-            SectionCard(title: books.isEmpty ? "No matching editions" : "Editions (\(books.count))", systemImage: "list.bullet") {
+        if let result = store.results, let all = result.books {
+            let books = store.editions
+            let count = store.m4bOnly ? "\(books.count) of \(all.count)" : "\(books.count)"
+            SectionCard(title: all.isEmpty ? "No matching editions" : "Editions (\(count))", systemImage: "list.bullet") {
+                HStack {
+                    Picker("Sort by", selection: $store.resultOrder) {
+                        ForEach(Store.ResultOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.fixedSize()
+                    Spacer()
+                    Toggle("M4B only", isOn: $store.m4bOnly).toggleStyle(.checkbox)
+                        .help("Only listings with one M4B file. Excludes tracks that need joining.")
+                }
+                if !all.isEmpty && books.isEmpty {
+                    Text("No single M4B files. Uncheck M4B only to see all formats.").foregroundStyle(.secondary)
+                }
                 Notices(values: result.warnings ?? [])
                 if let hidden = result.hidden, hidden > 0 {
                     Text("\(hidden) hidden. Include collections and other editions to see more.").foregroundStyle(.secondary)

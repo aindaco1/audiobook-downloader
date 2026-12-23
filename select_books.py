@@ -184,6 +184,10 @@ class Book:
     def track_format(self):
         return Path(self.files[0]).suffix[1:].lower() if self.soul and self.parts else "mp3"
 
+    @property
+    def single_m4b(self):
+        return not self.parts and len(self.files) == 1 and self.files[0].lower().endswith(".m4b")
+
     def __post_init__(self):
         if self.soul or self.inferred:  # Older selections and offline recovery records.
             self.title = filename_text(self.title)

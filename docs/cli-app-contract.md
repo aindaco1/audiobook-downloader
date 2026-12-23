@@ -22,6 +22,8 @@
 
 The Mac app omits `page` to receive all matching works in one response. A positive `page` retains numbered results for older clients. The `expanded` flag controls which editions appear independently of pagination.
 
+Edition rows can include `completedBytes` (integer or null) and `singleM4B` (boolean). The size is for display and sorting only. It can be a rounded listing size or an estimated AAC join size. A true flag requires exactly one listed M4B with no join. Sort and filter locally, preserving the original ticket and edition ID for actions.
+
 With `searchOnly`, the engine checks only book providers and tests the enabled Soulseek server without signing in. Only book providers have a `source` ID. The app sends the checked, reachable IDs in `sources`, for example `["shelf", "bay"]`. Valid IDs are `shelf`, `bay`, `golden` and `soulseek`. Omitting the field searches all enabled providers. An invalid or empty selection fails. The engine rechecks Soulseek enablement before searching.
 
 If a provider fails during a search, the optional `unavailable` map gives the reason by source ID. The app disables those sources until a successful check. An empty result alone leaves a source available.

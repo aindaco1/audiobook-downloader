@@ -444,6 +444,10 @@ def identify(remote, stem, author, title):
         return name, by
 
 
+def attributes(item):
+    return {a.key: a.value for a in item.attributes if type(a.value) is int}
+
+
 def parse(result, item, author, title):
     """A single-file candidate must be a complete M4B."""
     path = item.filename
@@ -461,7 +465,7 @@ def parse(result, item, author, title):
                 files=[remote.name], free_slot=result.has_free_slots, queue=result.queue_size,
                 release=selection_id(result.username, path, item.filesize))
     book.annotate(f"{stem} {remote.parent.name}")
-    attrs = {a.key: a.value for a in item.attributes if type(a.value) is int}
+    attrs = attributes(item)
     bitrate = attrs.get(0, 0)
     if 1 <= attrs.get(1, 0) <= 7 * 86400:
         book.seconds = attrs[1]
@@ -605,6 +609,9 @@ def selections(peers, author, title):
             entries = [(PureWindowsPath(path).name, size) for path, size in items]
             group = folder_book(peer, folder, entries, author, title)
             if group:
+                durations = [attributes(item).get(1, 0) for item in items.values()]
+                if min(durations) > 0 and sum(durations) <= 7 * 86400:
+                    group.seconds = sum(durations)
                 yield group
                 continue
         if suffix == ".m4b":

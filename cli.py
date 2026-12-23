@@ -16,7 +16,7 @@ import recovery
 import network
 import soulseek
 import wishlist
-from finder import find, lookup, remember
+from finder import ORDERS, completed_size, display_books, find, lookup, provider_name, remember
 from net import Client, Problem
 
 
@@ -59,9 +59,7 @@ def facts(b):
         length = f"{hours}h {minutes:02d}m" if hours else f"{minutes}m"
         details["Duration"] = length if b.seconds and not b.parts else "≈" + length
         if b.parts:
-            # 128 kb/s AAC plus four bytes per frame in the MP4 sample table.
-            rate = 48000 if "48 kHz" in details.get("Sample rate", "") else 44100
-            details["Joined size"] = f"≈{seconds * (16_000 + rate * 4 / 1024) / 1e6:.0f} MB"
+            details["Joined size"] = f"≈{completed_size(b) / 1e6:.0f} MB"
     return {k: v for k, v in details.items() if v}
 
 
@@ -79,7 +77,7 @@ def render(groups, hidden, more, page, show_all):
             author = (b.author or "unknown author") + (" (inferred)" if b.inferred and b.author else "")
             print("\n" + safe(f"{number}. {label}  {edition_title(b)} — {author}{kind}"))
             print(safe(f"   Read by {b.narrator or 'unknown'} · {describe(b)}"))
-            provider = "Golden Audiobooks" if b.golden else "I Am Going To Read"
+            provider = provider_name(b)
             ident = b.release if b.golden or b.soul else b.shelf[:12]
             if b.soul:
                 suffix = " · joins once at 128 kb/s AAC" if b.parts else ""
@@ -181,6 +179,10 @@ def search(client, args):
     if sys.stderr.isatty():
         print("Searching…", file=sys.stderr, flush=True)
     groups, hidden, more = find(client, **terms, page=args.page, source=args.source)
+    if args.sort != "preferred":
+        groups = [[b] for b in display_books([b for group in groups for b in group], args.sort, args.m4b_only)]
+    elif args.m4b_only:
+        groups = [rows for group in groups if (rows := display_books(group, args.sort, True))]
     for group in groups:
         for book in group:
             try:
@@ -235,6 +237,8 @@ def main():
     lookup.add_argument("--author", default="")
     lookup.add_argument("--title", default="")
     lookup.add_argument("--page", type=int, default=1)
+    lookup.add_argument("--sort", choices=ORDERS, default="preferred", help="Order this page by completed size or network")
+    lookup.add_argument("--m4b-only", action="store_true", help="Only editions listed as a single M4B file")
     lookup.add_argument("--all", action="store_true", default=prefs["expanded"], help="Include alternate editions, collections and other languages")
     lookup.add_argument("--source", choices=("all", "both", "shelf", "bay", "golden", "soulseek", "saved"),
                         default="all", help="Default includes all enabled providers")

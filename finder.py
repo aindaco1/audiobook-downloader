@@ -17,6 +17,44 @@ from select_books import (Book, SAVED, author_spelling, grouped,
                           merge, norm, rank, work_key)
 
 PAGE_SIZE = 5
+ORDERS = {"preferred": "Preferred", "size": "Completed size ↑", "size-desc": "Completed size ↓",
+          "network": "Network A–Z", "network-desc": "Network Z–A"}
+
+
+def provider_name(b):
+    source = "soulseek" if b.soul else "golden" if b.golden else "shelf" if b.shelf else "bay"
+    return SOURCES[source]
+
+
+def completed_size(b):
+    """Display only. Never use a rounded listing or join estimate for verification."""
+    if b.parts:
+        if 60 <= b.seconds <= 7 * 86400:
+            # 128 kb/s AAC plus four bytes per frame in the MP4 sample table.
+            rate = 48000 if "48 kHz" in b.reported.get("Sample rate", "") else 44100
+            return round(b.seconds * (16_000 + rate * 4 / 1024))
+    elif 0 < b.size < 2**63:
+        return b.size
+    elif size := bay.amount(b.reported.get("Size", "").lstrip("≈")):
+        # Golden formats Content-Length in decimal MB. Bay uses powers of 1024.
+        total = bay.size_bytes(*size, base=1000 if b.golden else 1024)
+        if 0 < total < 2**63:
+            return total
+
+
+def display_books(books, order, m4b_only):
+    if m4b_only:
+        books = [b for b in books if b.single_m4b]
+    if order == "preferred":
+        return books
+    if order.startswith("network"):
+        return sorted(books, key=provider_name, reverse=order == "network-desc")
+
+    def by_size(b):
+        size = completed_size(b)
+        return (size is None, (size or 0) * (-1 if order == "size-desc" else 1))
+
+    return sorted(books, key=by_size)
 
 
 def remember(client, book):
