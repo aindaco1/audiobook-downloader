@@ -31,9 +31,9 @@ def author_name(value):
     return component(AUTHORS.get(norm(value), value), "Unknown Author")
 
 
-def title_name(book):
-    title = edition_title(book)
-    return component(title, "Untitled")
+def title_name(book, *, legacy=False):
+    title = component(edition_title(book), "Untitled")
+    return title if legacy else title.replace(" – ", " - ")
 
 
 def destination(book, directory=None, metadata=None):
@@ -46,7 +46,14 @@ def destination(book, directory=None, metadata=None):
             book = replace(book, author=author)
     folder = (Path(directory).expanduser() if directory is not None else
               root() / author_name(author))
-    return folder / (title_name(book) + ".m4b")
+    title = title_name(book)
+    dest = folder / (title + ".m4b")
+    if " - " in title and not dest.exists():
+        # Existing downloads used an en dash for colons.
+        legacy = folder / (title_name(book, legacy=True) + ".m4b")
+        if legacy != dest and legacy.is_file() and not legacy.is_symlink():
+            return legacy
+    return dest
 
 
 def originals(path):

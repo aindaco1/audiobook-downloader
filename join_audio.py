@@ -29,7 +29,7 @@ import silence
 import soulseek
 from net import API, FILES, Problem
 from progress import Stage, Transfer
-from select_books import Book, HASH, language, norm
+from select_books import Book, HASH, edition_title, language, norm
 
 
 def tracks(client, book):
@@ -259,7 +259,7 @@ def tags_for(book, tracks, rule, cover=None):
         readers = [v for track in tracks for v in track.get("©nrt", [])]
         if readers:
             tags["©nrt"] = readers
-        return repair.normalize(tags, title=library.title_name(book), author=book.author, reader=book.narrator)
+        return repair.normalize(tags, title=edition_title(book), author=book.author, reader=book.narrator)
     title = rule.get("title") or str(first.get("TALB") or book.title)
     author = rule.get("author") or str(first.get("TPE1") or book.author)
     readers = [name for track in tracks if track.tags for frame in track.tags.getall("TXXX")
@@ -280,7 +280,7 @@ def tags_for(book, tracks, rule, cover=None):
                 fmt = MP4Cover.FORMAT_PNG if pic.mime == "image/png" else MP4Cover.FORMAT_JPEG
                 tags["covr"] = [MP4Cover(pic.data, imageformat=fmt)]
                 break
-    return repair.normalize(tags, title=library.title_name(book), author=book.author or author)
+    return repair.normalize(tags, title=edition_title(book), author=book.author or author)
 
 
 def finalize(target, tags, chapters, rate, channels, language, progress):

@@ -167,9 +167,9 @@ class TagPolicy(unittest.TestCase):
                 track = MP4(p)
                 track["©nrt"] = [reader]
                 tracks.append(track)
-            tags = tags_for(Book("A Walk In The Woods", "Ann Li"), tracks, {})
+            tags = tags_for(Book("A Walk In The Woods: The Way Of The Pines", "Ann Li"), tracks, {})
             self.assertNotIn("cprt", tags)
-            self.assertEqual(tags["©nam"], ["A Walk in the Woods"])
+            self.assertEqual(tags["©nam"], ["A Walk in the Woods: The Way of the Pines"])
             self.assertEqual(tags["©nrt"], ["Sam Lee, Jo Day"])
             self.assertEqual(tags["©nrt"], tags["©wrt"])
 

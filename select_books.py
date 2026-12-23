@@ -110,8 +110,15 @@ def separate_byline(title, author, query=""):
     return title, author
 
 
+# Some rips append a reader's surname, bitrate, date and file size. Require
+# the complete technical suffix before removing an otherwise ambiguous name.
+RIP_SUFFIX = re.compile(
+    r"(?:\s+\([A-Z][a-zA-Z'’-]+\))?\s+\d{2,3}\s*(?i:k(?:bps)?)"
+    r"\s+\d{1,2}[.-]\d{1,2}[.-](?:\d{2}|\d{4})\s+\{\d+(?:\.\d+)?\s*(?i:[mg]b)\}$")
+
+
 def clean_title(title, author):
-    title = without_sequence(title)
+    title = RIP_SUFFIX.sub("", without_sequence(title))
     parts = re.split(r"\s+[-–—]\s+|\s+by\s+", title, flags=re.I)
     if len(parts) > 1 and author:
         for part in (parts[0], parts[-1]):
@@ -270,7 +277,7 @@ def title_case(title):
             return token
         left = title[:m.start()].rstrip(' \t"“‘')
         right = title[m.end():].lstrip(' \t"”’.,!?')
-        if not left or left[-1] in ":–—([{|" or not right or right[0] in ":–—)]}|":
+        if not left or left[-1] in ":-–—([{|" or not right or right[0] in ":-–—)]}|":
             return token.capitalize()
         if len(left) == 4 and left.isdecimal() and token.lower() in ("a", "an", "the"):
             return token.capitalize()  # A missing colon after a year, as in 2001 A Space Odyssey.

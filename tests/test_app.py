@@ -93,13 +93,25 @@ class Integration(unittest.TestCase):
         settings.update(download=str(self.home / "books"), share=str(self.home / "audio"))
         (self.home / "settings.json").write_text(json.dumps(settings))
         book = Book("Long Title: Part One", "A. Writer")
-        self.assertEqual(library.destination(book), self.home / "books/A. Writer/Long Title – Part One.m4b")
+        self.assertEqual(library.destination(book), self.home / "books/A. Writer/Long Title - Part One.m4b")
         self.assertEqual(library.staging(), self.home / "books")
         self.assertEqual(preferences.settings()["share"], str(self.home / "audio"))
         (self.home / "settings.json").write_text("{")
         self.assertFalse(preferences.settings()["sharing"])
         self.assertFalse(preferences.settings()["stayConnected"])
         self.assertFalse(preferences.settings()["trashOriginals"])
+
+    def test_subtitle_filename_keeps_display_title_and_recognizes_legacy_copy(self):
+        self.enterContext(patch.object(library, "root", return_value=self.home / "books"))
+        book = Book("Orbit: The Return Of The Moon", "Ann Li")
+        path = library.destination(book)
+        self.assertEqual(path.name, "Orbit - The Return of the Moon.m4b")
+        self.assertEqual(engine.offer(book, 0)["title"], "Orbit: The Return of the Moon")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        legacy = path.with_name("Orbit – The Return of the Moon.m4b")
+        legacy.touch()
+        self.assertEqual(library.destination(book), legacy)
+        self.assertEqual(engine.offer(book, 0)["route"], "Saved")
 
     def test_cleanup_requires_every_field_and_unchanged_originals(self):
         path = self.home / "input.m4b"

@@ -21,7 +21,7 @@ import soulseek
 import book_actions
 import wishlist
 from net import Client, Problem, Stalled
-from select_books import Book, language
+from select_books import Book, edition_title, language
 
 
 def send(**fields):
@@ -55,7 +55,7 @@ def offer(b, index):
             facts["Warning"] = "Damaged tracks, some speech may be missing"
         if rule and rule.get("edits"):
             facts["Source repair"] = "Automatic for matching tracks · originals kept"
-    return dict(id=index, title=library.title_name(b), author=b.author or "Unknown author",
+    return dict(id=index, title=edition_title(b), author=b.author or "Unknown author",
                 narrator=b.narrator, collection=b.collection, source=source, route=route, facts=facts, detail=" · ".join(facts.values()))
 
 

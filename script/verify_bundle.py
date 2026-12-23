@@ -109,7 +109,10 @@ def verify(app, home):
     raw = bytearray(tone.read_bytes())
     pos = raw.index(b"mdat")
     raw[pos-4:pos] = bytes(4)
-    transfer = Book("A._Writer__-_8_-_The_Sky_of_a_City", book.author, narrator="Jo Ward", soul="fixture",
+    title = "The Sky of a City: A View from the Moon"
+    catalog.write_text(json.dumps([dict(title=title, author=book.author, year=1981, logline=line)]))
+    transfer = Book("A._Writer__-_8_-_The_Sky_of_a_City:_A_View_From_The_Moon (Ward) 96k 01.02.10 {125mb}",
+                    book.author, narrator="Jo Ward", soul="fixture",
                     path="fixture.m4b", size=len(raw))
     soulseek.partial_path(transfer, library.staging()).write_bytes(raw)
     page = home / "Cache" / f"window-{ticket}.json"
@@ -121,12 +124,13 @@ def verify(app, home):
     assert not library.destination(transfer).exists()
     result = run("recover", mode="repair", **job)
     assert result.get("path") == str(library.destination(transfer)), result.get("error")
-    assert Path(result["path"]).stem == result["facts"]["Title"] == "The Sky of a City"
-    assert MP4(result["path"])["©alb"] == ["The Sky of a City"]
+    stem = "The Sky of a City - A View from the Moon"
+    assert Path(result["path"]).stem == stem
+    assert result["facts"]["Title"] == title and MP4(result["path"])["©alb"] == [title]
     assert result["facts"]["Comments"] == line
     assert "Trimmed" in result["facts"]["Originals"] and 8 < MP4(result["path"]).info.length < 10
-    assert (archive/book.author/"The Sky of a City.m4b").read_bytes() == tone.read_bytes()
-    assert (archive/book.author/"The Sky of a City (before recovery).m4b").read_bytes() == raw
+    assert (archive/book.author/f"{stem}.m4b").read_bytes() == tone.read_bytes()
+    assert (archive/book.author/f"{stem} (before recovery).m4b").read_bytes() == raw
     print("Verified local recovery, index repair, silence trimming and preservation of both originals.")
 
 

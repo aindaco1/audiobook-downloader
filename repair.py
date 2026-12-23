@@ -21,6 +21,7 @@ import preferences
 import silence
 import chapters as chapter_names
 from net import Problem
+from select_books import Book, edition_title, filename_text, has_subtitle, norm, separate_byline
 
 RECIPES = json.loads(Path(__file__).with_name("repairs.json").read_text(encoding="utf-8"))
 TRIM_SKIPPED = "Could not verify the silence trim. Kept the full audio."
@@ -414,7 +415,6 @@ def trimmed_copy(source, target, tags, markers, language, before, trim, progress
 
 def normalize(tags, *, title="", author="", reader=""):
     """Return a consistent set of MP4 library fields, preserving edition details."""
-    from select_books import Book, edition_title, filename_text, has_subtitle, norm, separate_byline
     def first(key):
         return str((tags.get(key) or [""])[0]).strip()
 
@@ -507,6 +507,8 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     tags.update(changes)
     managed = path.parent.parent == library.root()
     title = path.stem if managed or not (tags.get("©nam") or tags.get("©alb")) else ""
+    if source and title == library.title_name(source):
+        title = edition_title(source)  # Restore the listing's punctuation when the file lacks tags.
     author = path.parent.name if managed else ""
     tags = normalize(tags, title=title, author=author,
                      reader=(source and source.narrator) or before["metadata"].get("narrator"))

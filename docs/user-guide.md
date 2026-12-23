@@ -93,7 +93,9 @@ Turn off **Stay connected** and finish Soulseek activity before testing, changin
 
 ## Files, chapters and sound
 
-The app reads underscores as spaces in Soulseek filenames and folders. For example, `Ann_Li__-_On_the_Road.m4b` saves as `Ann Li/On the Road.m4b`. If the embedded author and main title agree, the book tags keep the subtitle for recording lookups. When the recording matches, the app can also check the shorter filename for the original publication year.
+The app reads underscores as spaces in Soulseek filenames and folders. For example, `Ann_Li__-_On_the_Road.m4b` saves as `Ann Li/On the Road.m4b`. It also strips release details such as `(Baker) 64k 06.20.10 {175mb}` before matching the title. A surname in parentheses alone stays in the title unless it matches a known narrator.
+
+New filenames use a plain hyphen between title and subtitle. **Orbit: The Return of the Moon** saves as `Orbit - The Return of the Moon.m4b` with the colon in the title and album tags. The app recognizes existing files with an en dash. If the embedded author and main title agree, the book tags keep the subtitle for recording lookups. When the recording matches, the app can also check the shorter filename for the original publication year.
 
 The **Library** button opens the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. The app strips padded series positions, one- or two-digit positions followed by a spaced dash, and trailing narrator credits. A listing called **8 - Orbit** becomes **Orbit.m4b**. Titles such as **12 Angry Men** keep their numbers. Finder's global extension setting takes precedence.
 

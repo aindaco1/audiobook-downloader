@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.15.2 · 2026-12-23
+
+- Strip a trailing bitrate, date and file size together with a parenthesized reader surname before matching a book or naming a download.
+- Use a plain hyphen in new filenames and keep subtitle colons in search results and M4B tags. Recognize older files saved with an en dash.
+
 ## 1.15.1 · 2026-12-23
 
 - Separate author and title in Soulseek filenames and folders that use underscores for spaces. Use the clean title for new filenames, book tags and metadata searches.

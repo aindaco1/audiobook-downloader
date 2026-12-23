@@ -77,8 +77,9 @@ class Providers(unittest.TestCase):
             book = Book(title, "Iain M Banks", narrator="Peter Kenny")
             self.assertEqual(audio.destination(book), root / "Iain M. Banks" / "The Algebraist.m4b")
         book = Book("A Title – Full Subtitle (A Memoir)", "Vonnegut, Kurt")
-        self.assertEqual(audio.destination(book), root / "Kurt Vonnegut" / (book.title + ".m4b"))
-        self.assertEqual(audio.destination(book, self.root), self.root / (book.title + ".m4b"))
+        name = "A Title - Full Subtitle (A Memoir).m4b"
+        self.assertEqual(audio.destination(book), root / "Kurt Vonnegut" / name)
+        self.assertEqual(audio.destination(book, self.root), self.root / name)
 
     def test_series_positions_are_not_part_of_the_title(self):
         from select_books import edition_title, work_key
@@ -125,6 +126,22 @@ class Providers(unittest.TestCase):
         book = soulseek.parse(peer, file(r"Ann_Li\8-Bit_Stories.m4b"), "Ann Li", "")
         self.assertEqual((book.author, book.title), ("Ann Li", "8-Bit Stories"))
 
+    def test_release_suffix_is_removed_before_matching_and_naming(self):
+        from select_books import edition_title, work_key
+        title = "The Edge of the World"
+        plain = Book(title, "Ann Li")
+        for suffix in (" (Baker) 64k 06.20.10 {175mb}", " 128 kbps 01-02-2020 {1.5 GB}"):
+            path = "Ann Li\\" + title + suffix + ".m4b"
+            parsed = soulseek.parse(public_peer(), file(path), "Ann Li", title)
+            self.assertEqual((parsed.title, parsed.path, parsed.narrator), (title, path, ""))
+            saved = Book(title + suffix, "Ann Li")
+            self.assertEqual(work_key(saved), work_key(plain))
+            self.assertEqual(audio.destination(saved), audio.destination(plain))
+            memoir = Book(title + " (A Memoir)" + suffix)
+            self.assertEqual(edition_title(memoir), title + " (A Memoir)")
+        for suffix in (" (Baker)", " 64k", " 06.20.10", " {175mb}", " (Baker) 64k 06.20.10"):
+            self.assertEqual(edition_title(Book(title + suffix)), title + suffix)
+
     def test_narration_credits_are_not_part_of_the_title(self):
         from select_books import work_key
         title, author = "The Sirens of Titan", "Kurt Vonnegut"
@@ -139,7 +156,7 @@ class Providers(unittest.TestCase):
                 self.assertEqual(work_key(book), work_key(expected))
                 self.assertEqual(audio.destination(book, self.root).name, title + ".m4b")
         book = Book("A Novel – A Subtitle (A Memoir) – Read by Two Voices", author)
-        self.assertEqual(audio.destination(book).name, "A Novel – A Subtitle (A Memoir).m4b")
+        self.assertEqual(audio.destination(book).name, "A Novel - A Subtitle (A Memoir).m4b")
         self.assertEqual(audio.destination(Book("The Reader (A Memoir)", author)).name,
                          "The Reader (A Memoir).m4b")
         for title in ("A Novel", "The Novel", "Orbit (A Graphic Novel)", "Novel (Part Two)"):
