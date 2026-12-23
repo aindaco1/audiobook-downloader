@@ -29,7 +29,7 @@ Compare these with the [changelog](../CHANGELOG.md). If asked about distribution
 | A wish disappears too early or stays after a transfer | [Verified completion](architecture.md#verified-completion) | `test_wishlist.py`, `WishlistTests.swift` |
 | A stalled peer blocks new books | [Queue and network](architecture.md#queue-and-network) | `Tests.swift`, `WishlistTests.swift`, `test_sources.py` |
 | Soulseek appears offline or has the wrong login | [Session and account](cli-app-contract.md#soulseek-account) | `test_account.py`, `test_soulseek_session.py`, `test_app.py` |
-| A join, cover, tag or chapter is wrong | [Media processing](architecture.md#media-processing) | `test_join.py`, `test_postprocessing.py`, `test_book_metadata.py`, `test_covers.py` |
+| A join, cover, tag or chapter is wrong | [Media processing](architecture.md#media-processing) | `test_join.py`, `test_duplicates.py`, `test_postprocessing.py`, `test_book_metadata.py`, `test_covers.py` |
 | The app and CLI disagree | [App–engine contract](cli-app-contract.md) | `test_app.py`, `Tests.swift` |
 | A build works locally but fails to update | [Release runbook](release-runbook.md) | Signed helper, feed and previous-version test |
 

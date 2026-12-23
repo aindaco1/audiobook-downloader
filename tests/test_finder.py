@@ -432,6 +432,27 @@ class Transfer(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(repair.packet_hash(p), repair.packet_hash(Path(result["backup"])))
 
+    def test_opus_chapter_repair_preserves_packets_and_both_indexes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Orbit.m4b"
+            marks = repair.timed_chapters([(0, "01"), (1, "02")], 2)
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=2",
+                            "-f", "ffmetadata", "-i", "pipe:0", "-map", "0:a", "-map_chapters", "1",
+                            "-c:a", "libopus", "-f", "mp4", str(path)],
+                           input=repair.chapter_metadata(marks), check=True)
+            original = path.read_bytes()
+            result = repair.run(path)
+            self.assertEqual(result["status"], "verified")
+            self.assertEqual(Path(result["backup"]).read_bytes(), original)
+            self.assertEqual(repair.packet_hash(path), result["packet_sha256"])
+            after = audio.inspect(path)
+            self.assertEqual(after["codec"], "opus")
+            self.assertEqual(after["stream_language"], "eng")
+            expected = [dict(c, title=f"Chapter {i}") for i, c in enumerate(marks, 1)]
+            self.assertEqual(after["chapters"], expected)
+            self.assertEqual(repair.nero_titles(path, expected), ["Chapter 1", "Chapter 2"])
+            self.assertEqual(repair.run(path, dry_run=True)["status"], "unchanged")
+
     def test_numbered_nero_index_uses_the_playable_clock(self):
         p, valid = self.gapless_nero_book()
         # A Nero-only index with the first marker at the AAC encoder delay.

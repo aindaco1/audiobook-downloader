@@ -36,7 +36,7 @@ The [app–engine contract](cli-app-contract.md) documents requests, events, set
 | Stage | Owner | Invariant |
 | --- | --- | --- |
 | Download and inspect | [audio.py](../audio.py) | Check container, audio packets, duration, chapters and tags. Keep incomplete bytes separate. |
-| Join | [join_audio.py](../join_audio.py), [mp3_repair.py](../mp3_repair.py) | Preserve and fingerprint ordered sources. Accept only recognized repairs. Convert mixed rates and channel layouts for one AAC encode and verify the result. |
+| Join | [join_audio.py](../join_audio.py), [mp3_repair.py](../mp3_repair.py), [duplicate_tracks.py](../duplicate_tracks.py) | Preserve and fingerprint ordered sources. Stop on repeated audio and accept only recognized repairs. Convert mixed rates and channel layouts for one AAC encode and verify the result. |
 | Repair | [repair.py](../repair.py) | Edit a copy, retain the original, verify audio packet identity and planned changes before replacement. |
 | Tag a book | [book_metadata.py](../book_metadata.py) | Match first publication and descriptions by work. Require recording evidence for missing narrator and publisher credits. |
 | Match chapters and covers | [chapters.py](../chapters.py), [covers.py](../covers.py), [speech_check.py](../speech_check.py) | Preserve names and timing when a recording match is uncertain. When fingerprints and catalog timing are unavailable, the optional local Whisper worker can return a sequence of spoken headings. |

@@ -87,7 +87,7 @@ class Join(unittest.TestCase):
             self.assertEqual(again[field], result[field])
         self.client.request.assert_not_called()
 
-    def test_generic_golden_recovery_restores_exact_pcm_and_keeps_sources(self):
+    def test_generic_mp3_recovery_restores_exact_pcm_and_keeps_sources(self):
         clean = [self.root / f"{i}.mp3" for i in (1, 2)]
         for path, data in zip(clean, self.mp3):
             path.write_bytes(data)
@@ -102,13 +102,47 @@ class Join(unittest.TestCase):
         for path, data in zip(clean, damaged):
             path.write_bytes(data)
         with self.assertRaises(Problem):
-            join.decode(clean, self.root / "strict.pcm", str)
+            join.decode(clean, self.root / "strict.pcm", str, recover=False)
         actual = self.root / "actual.pcm"
         events = []
-        self.assertEqual(join.decode(clean, actual, events.append, golden_source=True)[:3], expected)
+        self.assertEqual(join.decode(clean, actual, events.append)[:3], expected)
         self.assertEqual(actual.read_bytes(), original.read_bytes())
         self.assertEqual([path.read_bytes() for path in clean], damaged)
         self.assertEqual(sum("Repairing track" in str(event) for event in events), 2)
+
+    def test_restore_broken_sync_without_changing_a_sample(self):
+        files = [self.root / f"{i}.mp3" for i in (1, 2)]
+        for path, data in zip(files, self.mp3):
+            path.write_bytes(data)
+        reference = self.root / "reference.pcm"
+        join.decode(files, reference, str)
+        damaged = bytearray(self.mp3[1])
+        with files[1].open("rb") as stream:
+            stream.seek(join.MP3(files[1]).info.frame_offset)
+            for _ in range(20):
+                join.mp3_repair.MPEGFrame(stream)
+            damaged[stream.tell()] = 0
+        files[1].write_bytes(damaged)
+        with self.assertRaises(Problem):
+            join.decode(files, self.root / "strict.pcm", str, recover=False)
+        actual = self.root / "actual.pcm"
+        join.decode(files, actual, str)
+        self.assertEqual(actual.read_bytes(), reference.read_bytes())
+        self.assertEqual(files[1].read_bytes(), damaged)
+        self.assertEqual((self.root / "restored-2.mp3").read_bytes(), self.mp3[1])
+
+    def test_identical_audio_with_different_tags_blocks_publication(self):
+        other = self.root / "other.mp3"
+        other.write_bytes(self.mp3[0])
+        tagged = join.MP3(other)
+        tagged["TRCK"].text = ["2"]
+        tagged.save()
+        with patch.object(self, "mp3", [self.mp3[0], other.read_bytes()]):
+            self.book.size = sum(map(len, self.mp3))
+            with self.assertRaisesRegex(Problem, "Tracks 1 and 2 contain identical audio"):
+                audio.download(self.client, self.book, self.root)
+            self.assertFalse(list(self.root.rglob("*.m4b")))
+            self.assertEqual([p.read_bytes() for p in sorted(self.root.rglob("00*.mp3"))], self.mp3)
 
     def test_unknown_corruption_is_not_cut(self):
         data = self.mp3[0]

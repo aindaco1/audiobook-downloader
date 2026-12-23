@@ -20,6 +20,7 @@ import audio
 import book_metadata
 import chapters as chapter_names
 import covers
+import duplicate_tracks
 import library
 import golden
 import mp3_repair
@@ -110,7 +111,7 @@ def fingerprint(files):
     return hashlib.sha256(b"".join(bytes.fromhex(repair.file_hash(path)) for path in files)).hexdigest()
 
 
-def decode(files, pcm, progress, damaged=(), *, golden_source=False):
+def decode(files, pcm, progress, damaged=(), *, recover=True):
     """Preserve track padding behavior by decoding each file independently."""
     if not 2 <= len(files) <= 255 or not shutil.which("ffmpeg"):
         raise Problem("Joining requires FFmpeg and 2–255 ordered tracks.")
@@ -141,6 +142,10 @@ def decode(files, pcm, progress, damaged=(), *, golden_source=False):
     required = sum(t.info.length for t in tracks) * (channels * rate * 3 + 16_000)
     if shutil.disk_usage(pcm.parent).free < required * 1.1 + 512_000_000:
         raise Problem("Insufficient space for the temporary audio and AAC M4B.")
+    repeats = dict(duplicate_tracks.repeated(files, tracks, demuxer, progress))
+    if repeats:
+        pairs = ", ".join(f"{i} matches {j}" for i, j in sorted(repeats.items())[:10])
+        raise Problem(f"Possible repeated audio between tracks ({pairs}). No files joined. Originals retained.")
     offsets = [0]
     with pcm.open("xb", buffering=0) as stream:
         for i, f in enumerate(files, 1):
@@ -160,19 +165,21 @@ def decode(files, pcm, progress, damaged=(), *, golden_source=False):
                     return end
 
             end = attempt(f)
-            if end is None and golden_source and strict:
-                progress(f"Checking track {i} for repeated data or an incomplete final header…")
-                _, cut = mp3_repair.scan(f, info)
+            if end is None and reader is MP3 and recover and strict:
+                progress(f"Checking track {i} for recoverable frame damage…")
+                fixed = pcm.parent / f"restored-{i}.mp3"
+                _, cut = mp3_repair.scan(f, info, restored=fixed)
                 if cut:
                     fixed = corrected_tracks(files, pcm.parent, [(i, *cut)])[i-1]
-                    if mp3_repair.scan(fixed, info)[0]:
-                        progress(f"Repairing track {i} on a temporary copy · checking audio…")
-                        stream.seek(offsets[-1] * 3 * channels)
-                        stream.truncate()
-                        end = attempt(fixed)
+                if fixed.is_file() and mp3_repair.scan(fixed, info)[0]:
+                    progress(f"Repairing track {i} on a temporary copy · checking audio…")
+                    stream.seek(offsets[-1] * 3 * channels)
+                    stream.truncate()
+                    end = attempt(fixed)
             if end is None:
                 raise Problem(f"Could not decode track {i} cleanly. Originals retained.")
             offsets.append(end)
+    duplicate_tracks.check_pcm(pcm, offsets, channels)
     return rate, channels, offsets, tracks
 
 
@@ -375,7 +382,7 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
             progress("Repairing verified source defects on temporary copies…")
         inputs = corrected_tracks(files, root, rule.get("edits", ()))
         rate, channels, offsets, source_tags = decode(inputs, pcm, progress, rule.get("damaged", ()),
-                                                      golden_source=bool(book.golden and not rule))
+                                                      recover=not rule)
         if fingerprint(files) != key:
             raise Problem("Tracks changed during processing. No files joined.")
         if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:

@@ -1,4 +1,4 @@
-"""Repair an M4B on a temporary copy. Install only after verifying tags, chapters and AAC packets."""
+"""Repair an M4B on a temporary copy. Install only after verifying tags, chapters and audio packets."""
 import hashlib
 import json
 import os
@@ -178,7 +178,7 @@ def write_audio_language(target, code):
     raise Problem("Unsupported audio language header. Original retained.")
 
 
-def write_copy(source, target, tags, chapters, language, remux):
+def write_copy(source, target, tags, chapters, language, remux, *, codec="aac"):
     if remux:
         timescale, original = movie_clock(source)
         # Write both QuickTime text and Nero chapters. No audio encoder runs.
@@ -187,7 +187,9 @@ def write_copy(source, target, tags, chapters, language, remux):
                "-map_chapters", "1", "-movie_timescale", str(timescale), "-c:a", "copy"]
         if language:
             cmd += ["-metadata:s:a:0", "language=" + language]
-        result = subprocess.run(cmd + ["-f", "ipod", str(target)],
+        # FFmpeg's iPod muxer refuses Opus even when copying an existing MP4 stream.
+        muxer = "mp4" if codec == "opus" else "ipod"
+        result = subprocess.run(cmd + ["-f", muxer, str(target)],
                                 input=chapter_metadata(chapters), capture_output=True)
         if result.returncode:
             raise Problem("Chapter stream copy failed. Original retained.")
@@ -488,7 +490,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         target = Path(directory) / path.name
         try:
             progress("Writing a temporary copy without re-encoding…")
-            write_copy(path, target, tags, chapters, language, remux)
+            write_copy(path, target, tags, chapters, language, remux, codec=before["codec"])
             progress("Verifying audio packets, timestamps, artwork and labels…")
             check = verify(path, target, tags, chapters, language, before, remux)
         except (MutagenError, IndexError, KeyError) as exc:

@@ -53,6 +53,14 @@ def verify(app, home):
     assert len(wishes) == 3
     assert "error" in run("get", id=0, ticket=ticket) and not dest.exists()
     assert run("wishlist")["wishes"] == wishes
+    # A valid source checksum alone cannot establish a complete recording.
+    second = tracks[1].read_bytes()
+    tracks[1].write_bytes(tracks[0].read_bytes())
+    marker.write_text(join_audio.fingerprint(tracks))
+    assert "identical audio" in run("get", id=0, ticket=ticket)["error"] and not dest.exists()
+    assert run("wishlist")["wishes"] == wishes
+    tracks[1].write_bytes(second)
+    assert join_audio.fingerprint(tracks) == digest
     marker.write_text(digest)
     result = run("get", id=0, ticket=ticket)
     assert result.get("path") == str(dest), result.get("error")

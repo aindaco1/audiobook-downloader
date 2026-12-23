@@ -115,7 +115,11 @@ If the app hears headings but cannot confirm their order, it retries with shorte
 
 This check runs locally with `openai-whisper` installed for `/opt/homebrew/bin/python3.11` and the multilingual model at `~/.cache/whisper/base.pt`. The app never downloads a model, uploads audio or saves transcripts. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 
-**Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine keeps original tracks in **M4B Originals**, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter. For Golden downloads, a failed decode can trigger a narrowly checked repair of a repeated byte block or a short incomplete final header. The original files stay untouched.
+**Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine keeps original tracks in **M4B Originals**, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter.
+
+The app, CLI and TUI check every join for identical decoded tracks. For tracks at least 45 seconds long, they also compare loudness patterns at several points to spot repeated excerpts, even at slightly different speeds. A match stops the join and identifies the tracks. Review the originals before choosing another edition. A repeated track can mean part of the book is missing.
+
+If an MP3 fails to decode, the engine checks for a repeated byte block, an incomplete trailing header or damaged frame sync bits that agree with both neighboring frames once restored. It repairs a temporary copy and requires a complete frame scan and strict decode before continuing. It leaves uncertain damage and missing speech alone.
 
 Soulseek can show one **Join** result for 2–255 public files numbered consecutively from 1 in the same peer’s folder. Each set must use a single format from MP3, M4B, M4A or raw ADTS AAC. Review the title and track count before confirming. The app checks the folder listing again before downloading and stops if the filenames or sizes differ. A peer that limits search results or refuses folder requests can prevent a join. Search again or choose another edition. **Find & queue** never picks a join automatically.
 

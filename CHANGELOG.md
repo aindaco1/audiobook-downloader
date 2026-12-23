@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.13.0 · 2026-12-23
+
+- Multipart joins check for identical tracks and repeated excerpts, including recordings with small speed differences. A match stops the join and identifies the tracks for review. All original files stay in M4B Originals.
+- MP3 joins from every provider can repair isolated frame sync damage, repeated byte blocks and a short trailing header on a temporary copy. The repaired track must pass a full frame scan and strict decode.
+- Chapter repairs on Opus M4Bs now use the MP4 writer and verify unchanged audio packets and timestamps.
+
 ## 1.12.5 · 2026-12-23
 
 - Downloads, joins and repairs look up missing fields even when a private catalog entry is incomplete. The engine checks embedded recording IDs, matches subtitles supplied separately and consults Wikidata for missing or conflicting publication years.
