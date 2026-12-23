@@ -85,7 +85,8 @@ class Providers(unittest.TestCase):
         from fallback import titles
         author, title = "Frank Herbert", "Heretics of Dune"
         plain = Book(title, author)
-        for prefix in ("05 ", "05 - ", "05. ", "[05] ", "Frank Herbert - 05 "):
+        for prefix in ("05 ", "05 - ", "05. ", "[05] ", "Frank Herbert - 05 ",
+                       "8 - ", "12 – ", "Frank Herbert - 8 — "):
             book = Book(prefix + title + " (read by Someone)", author)
             with self.subTest(prefix=prefix):
                 self.assertEqual(audio.destination(book), audio.destination(plain))
@@ -95,7 +96,11 @@ class Providers(unittest.TestCase):
         self.assertEqual(parsed.title, title)
         self.assertEqual(parsed.path, r"Books\05 Heretics of Dune.m4b")
         self.assertEqual(audio.destination(parsed, metadata={"author":author}), audio.destination(plain))
-        for name in ("1984", "2001: A Space Odyssey", "12 Angry Men", "007 James Bond",
+        remote = r"Books\Frank Herbert - 8 - Heretics of Dune.m4b"
+        book = soulseek.parse(public_peer(), file(remote), author, title)
+        self.assertEqual((book.author, book.title, book.path), (author, title, remote))
+        for name in ("1984", "2001: A Space Odyssey", "12 Angry Men", "007 James Bond", "1Q84",
+                     "8½ Weeks", "8-Bit Stories", "007 - James Bond", "11-22-63",
                      "20,000 Leagues Under the Sea", "05", "05:30", "2001 A Space Odyssey"):
             self.assertEqual(edition_title(Book(name)), name)
             self.assertEqual(soulseek.parse(public_peer(), file(name+".m4b"), "", name).title, name)

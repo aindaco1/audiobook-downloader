@@ -86,9 +86,9 @@ def credit(s):
 
 
 def without_sequence(title):
-    # Padded two-digit positions are common in audiobook series. Preserve
-    # ordinary number words, years and identifiers such as 007.
-    return re.sub(r"^(?:0[1-9]|\[0[1-9]\])(?:\s*[-–—_]\s*|[.)]\s+|\s+)(?=\S)", "", title.strip())
+    # Unpadded positions need a spaced dash. Keep numeric titles, dates and IDs.
+    return re.sub(r"^(?:[1-9]\d?\s+[-–—]\s+|(?:0[1-9]|\[0[1-9]\])(?:\s*[-–—_]\s*|[.)]\s+|\s+))(?=\S)",
+                  "", title.strip())
 
 
 def separate_byline(title, author, query=""):
@@ -273,6 +273,10 @@ def title_case(title):
     return re.sub(r"(?<![\w'’.-])[A-Za-z]+(?![\w'’-])", word, title)
 
 
+def without_novel_label(title):
+    return re.sub(r":\s*a novel$", "", title, flags=re.I)
+
+
 def edition_title(book):
     """Keep genuine subtitles and parentheticals. Strip only recognized trailing credits or labels."""
     title = re.sub(r"\.m4b$", "", book.title, flags=re.I).strip()
@@ -290,12 +294,11 @@ def edition_title(book):
         if not match or not match.start():
             break
         title = title[:match.start()].rstrip(" -–—|")
-    return title_case(title or book.title)
+    return title_case(without_novel_label(title) or book.title)
 
 
 def work_title(book):
     title = edition_title(book)
-    title = re.sub(r":\s*a novel$", "", title, flags=re.I)
     return norm(titles_for(title, book.author.split(",")[0])[0]) if title else norm(book.title)
 
 

@@ -102,6 +102,12 @@ class Metadata(unittest.TestCase):
         self.assertEqual(meta.synopsis("One of the most celebrated books of the century. "+LINE), LINE)
         self.assertEqual(meta.apply({**self.tags, "desc": [LINE]}, 3600)["©cmt"], [LINE])
 
+    def test_description_ending_in_a_quote_keeps_the_complete_plot_sentence(self):
+        for left, right in [('"', '"'), ("“", "”")]:
+            line = f"The pilot learns the last message from the station was {left}turn back.{right}"
+            self.assertEqual(meta.synopsis(line + " Another sentence follows."), line)
+            self.assertFalse(meta.synopsis(left + "The most exciting story of the year." + right + " A review"))
+
     def test_year_conflict_does_not_block_synopsis_and_requires_corroboration(self):
         row = dict(title="Orbit", author_name=["Ann Li"], key="/works/OL123W")
         search = {"docs": [dict(row, first_publish_year=y) for y in (1981, 2019)]}
@@ -146,6 +152,8 @@ class Metadata(unittest.TestCase):
             self.assertEqual(covers.catalog_product("Orbit: The Return", "Ann Li", 3600), edition)
             self.assertIsNone(covers.catalog_product("Orbit: Another Story", "Ann Li", 3600))
             self.assertIsNone(covers.catalog_product("Orbit: The Return", "Ann Li", 7200))
+        self.assertTrue(covers.matches(dict(edition, title="Orbit: A Novel"), "Orbit", "Ann Li"))
+        self.assertFalse(covers.matches(dict(edition, title="Orbit: A Novel of Mars"), "Orbit", "Ann Li"))
 
     def test_verified_subtitle_can_link_to_the_original_work(self):
         edition = dict(title="Orbit", subtitle="The Return", authors=[dict(name="Ann Li")],

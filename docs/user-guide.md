@@ -93,7 +93,7 @@ Turn off **Stay connected** and finish Soulseek activity before testing, changin
 
 ## Files, chapters and sound
 
-The **Library** button opens the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. Filenames retain the complete title and subtitle. The app strips padded series positions and trailing narrator credits. Finder's global extension setting takes precedence.
+The **Library** button opens the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. The app strips padded series positions, one- or two-digit positions followed by a spaced dash, and trailing narrator credits. A listing called **8 - Orbit** becomes **Orbit.m4b**. Titles such as **12 Angry Men** keep their numbers. Finder's global extension setting takes precedence.
 
 In **Settings → Folders → M4B Originals**, choose a dedicated folder for repair backups and source tracks. Keep it separate from downloads and sharing. The app uses that folder directly, with a subfolder for each author in the library. **Use Default** puts future originals beside the library (`~/Desktop/M4B Originals` by default). Existing files stay in place. To retry a join with previously saved tracks, select the folder that holds them.
 
@@ -123,7 +123,9 @@ Missing fields are looked up even if the private catalog already supplies some d
 
 When a downloaded M4B has no markers or just one placeholder, the app can also listen for spoken headings. It samples short clips around pauses in English or Spanish recordings at least five minutes long. It requires at least four consecutive headings starting at Chapter 1. A separate opening gets its own marker. Book divisions appear alongside the chapter number. Pauses alone never create chapters.
 
-If the app hears headings but cannot confirm their order, it retries with shorter clips. This can separate a disc announcement from the chapter that follows. The shorter clips must confirm every heading heard on the first pass and form a complete sequence.
+If the app hears headings but cannot confirm their order, it retries with shorter clips. This can separate a disc announcement from the chapter that follows. A shorter pass must confirm all earlier headings and form a complete sequence. Overlapping clips can identify the same heading twice. An epilogue needs confirmation from two clip lengths.
+
+During that check, an unchaptered English recording from Recorded Books can also supply missing credits. Both the opening and closing announcements must identify the same book and narrator. A confirmed closing announcement can get an End Credits marker.
 
 This check runs locally with `openai-whisper` installed for `/opt/homebrew/bin/python3.11` and the multilingual model at `~/.cache/whisper/base.pt`. The app never downloads a model, uploads audio or saves transcripts. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 

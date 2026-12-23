@@ -91,9 +91,14 @@ def spoken_plan(clips, duration, language):
         # Overlapping clips can hear "Book III. Chapter 19." and then just "Chapter 19."
         if lang != language:
             return
-        if (starts and n == len(starts) and division is None and " · " in titles[-1]
-                and 0 < start - starts[-1] < 6):
-            continue
+        if starts and n == len(starts) and division is None:
+            gap = start - starts[-1]
+            if " · " in titles[-1] and 0 < gap < 6:
+                continue
+            if " · " not in titles[-1] and 0 < gap < 4:
+                # Both clips include the same announcement. Use the closer pause.
+                starts[-1] = start
+                continue
         if n != len(starts) + 1:
             return
         if starts and start - starts[-1] < 15:
@@ -118,23 +123,42 @@ def spoken_plan(clips, duration, language):
 def discover_plan(starts, duration, language, cue):
     clips = [(start, cue(start, 14)) for start in starts]
     plan = spoken_plan(clips, duration, language)
-    if plan:
-        return plan
-    # A long clip starting at a disc announcement may also hear the next
-    # chapter. Retry shorter clips independently, keeping all earlier evidence.
     heard = list(headings(clips))
     if not heard:
         return
-    short = [(start, cue(start, 7)) for start in starts]
-    plan = spoken_plan(short, duration, language)
-    if plan:
+    # A short heading can disappear into the following sentence. Each retry
+    # must stand on its own and agree with every previously heard number.
+    for length in (4, 7):
+        if plan:
+            break
+        short = [(start, cue(start, length)) for start in starts]
         confirmed = list(headings(short))
         if all(any(label == other and start <= t < start + 14 for t, other in confirmed)
                for start, label in heard):
-            return plan
+            plan = spoken_plan(short, duration, language)
+        heard.extend(confirmed)
+    if plan and len(plan["starts"]) < 255:
+        label = "Epílogo" if language == "es" else "Epilogue"
+        epilogue = re.compile(r"^" + label + r"\b", re.I)
+        ends = [t for t, text in clips if t > plan["starts"][-1] + 15 and epilogue.match(text)]
+        if len(ends) == 1 and epilogue.match(cue(ends[0], 4)):
+            plan["starts"].append(ends[0])
+            plan["titles"].append(label)
+    return plan
 
 
-def analyze(path, duration, labels, discover):
+def spoken_credits(title, opening, closing):
+    """Require the same title and named reader in two explicit production credits."""
+    if not title:
+        return
+    credit = re.escape(title) + r" by [^.!?]{2,80}?[, ]+narrated by ([\w’'-]+(?: [\w’'-]+){1,3})[.!?]"
+    first = re.match(r"Recorded Books presents an unabridged recording of " + credit, opening, re.I)
+    last = re.match(r"The end[.! ,]+you(?:['’]ve| have) been listening to " + credit, closing, re.I)
+    if first and last and first[1] == last[1]:
+        return {"narrator": first[1], "publisher": "Recorded Books"}
+
+
+def analyze(path, duration, labels, discover, title=""):
     import numpy as np
     import torch
     import whisper
@@ -162,13 +186,28 @@ def analyze(path, duration, labels, discover):
     changes = {"language": {"en":"eng", "es":"spa"}[lang]}
     options = whisper.DecodingOptions(language=lang, without_timestamps=True, fp16=False, sample_len=15)
 
-    def cue(start, length=14):
-        result = model.decode(mel(start, length), options)
+    def cue(start, length=14, settings=options):
+        result = model.decode(mel(start, length), settings)
         return result.text if result.avg_logprob >= -.8 and result.no_speech_prob < .5 else ""
 
     plan = None
     if discover:
-        plan = discover_plan(candidates(path, duration), duration, lang, cue)
+        starts = candidates(path, duration)
+        plan = discover_plan(starts, duration, lang, cue)
+        if title and lang == "en" and starts:
+            from dataclasses import replace
+            credits = replace(options, sample_len=50)
+            opening = cue(0, 14, credits)
+            for t in starts[-5:]:
+                if t < duration - 180:
+                    continue
+                match = spoken_credits(title, opening, cue(t, 22, credits))
+                if match:
+                    changes["credits"] = match
+                    if plan and len(plan["starts"]) < 255 and t > plan["starts"][-1] + 15:
+                        plan["starts"].append(t)
+                        plan["titles"].append("End Credits")
+                    break
     elif 5 <= len(labels) <= 255 and all(re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I)
                                        for c in labels):
         plan = infer_chapters([c["title"] for c in labels], [cue(c["start"]) for c in labels])
@@ -188,7 +227,7 @@ def suggest(path, report, *, check_numbers=True, discover=False):
     if not getattr(sys, "frozen", False) and importlib.util.find_spec("whisper"):
         python = sys.executable
     request = dict(path=str(path), duration=report["duration"], discover=discover,
-                   labels=report["chapters"] if check_numbers else [])
+                   title=report["metadata"].get("title"), labels=report["chapters"] if check_numbers else [])
     try:
         result = subprocess.run([python, "-I", str(Path(__file__).with_suffix(".py"))],
             input=json.dumps(request), text=True, capture_output=True, check=True, timeout=900)

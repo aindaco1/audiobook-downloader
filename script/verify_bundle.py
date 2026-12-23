@@ -108,7 +108,7 @@ def verify(app, home):
     raw = bytearray(tone.read_bytes())
     pos = raw.index(b"mdat")
     raw[pos-4:pos] = bytes(4)
-    transfer = Book("The Sky of a City", book.author, narrator="Jo Ward", soul="fixture",
+    transfer = Book("8 - The Sky of a City", book.author, narrator="Jo Ward", soul="fixture",
                     path="fixture.m4b", size=len(raw))
     soulseek.partial_path(transfer, library.staging()).write_bytes(raw)
     page = home / "Cache" / f"window-{ticket}.json"
@@ -120,6 +120,8 @@ def verify(app, home):
     assert not library.destination(transfer).exists()
     result = run("recover", mode="repair", **job)
     assert result.get("path") == str(library.destination(transfer)), result.get("error")
+    assert Path(result["path"]).stem == result["facts"]["Title"] == "The Sky of a City"
+    assert MP4(result["path"])["©alb"] == ["The Sky of a City"]
     assert result["facts"]["Comments"] == line
     assert (archive/book.author/"The Sky of a City (before recovery).m4b").read_bytes() == raw
     print("Verified retained audio, offline retry, index repair and preservation of the damaged original.")

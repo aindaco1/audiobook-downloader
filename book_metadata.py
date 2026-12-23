@@ -105,10 +105,12 @@ def synopsis(value):
         return ""
     blocks = re.sub(r"<(?:br\b[^>]*|/p)>", "\n", html.unescape(value[:8192]), flags=re.I)
     clean = re.sub(r"<[^>]*>", " ", blocks)
-    for sentence in re.split(r"(?<!\bMr\.)(?<!Mrs\.)(?<!\bDr\.)(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|[\r\n]+", clean):
+    boundary = r'(?<!\bMr\.)(?<!Mrs\.)(?<!\bDr\.)(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|[\r\n]+'
+    for sentence in re.split(boundary, clean):
         line = re.sub(r" +([,.!?])", r"\1", text(sentence))
-        if (35 <= len(line) <= 240 and line.isprintable() and line.endswith((".", "!", "?"))
-                and not line.endswith("..")
+        ending = line.rstrip('"”')
+        if (35 <= len(line) <= 240 and line.isprintable() and ending.endswith((".", "!", "?"))
+                and not ending.endswith("..") and not line.startswith(('"', '“'))
                 and not re.search(r"https?://|www\.|@|\[|\]|©|\b(?:download|audiobook|narrated|"
                                   r"unabridged|copyright|bestseller|praise for|read by|performed by|torrent|"
                                   r"one of the most (?:important|acclaimed|celebrated)|^the (?:novel|title) (?:is|was)|"

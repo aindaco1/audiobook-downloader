@@ -124,6 +124,14 @@ class TagPolicy(unittest.TestCase):
         self.assertEqual(tags["aART"], tags["©ART"])
         self.assertEqual(repair.normalize(tags, title=combined, author=combined), tags)
 
+    def test_numbered_filename_cannot_reintroduce_a_series_position(self):
+        source = {"©nam": ["Orbit: A Novel (Unabridged)"], "©alb": ["Orbit"], "sonm": ["8 - Orbit"]}
+        self.assertEqual(repair.normalize(source)["©nam"], ["Orbit"])
+        tags = repair.normalize(source, title="8 - Orbit", author="Ann Li")
+        for key in ("©nam", "©alb", "sonm"):
+            self.assertEqual(tags[key], ["Orbit"])
+        self.assertEqual(repair.normalize(tags, title="8 - Orbit", author="Ann Li"), tags)
+
     def test_titles_and_sort_fields(self):
         punctuated = repair.normalize({"©nam": ["Orbit: The Return"]}, title="Orbit the Return")
         self.assertEqual(punctuated["©nam"], ["Orbit: The Return"])

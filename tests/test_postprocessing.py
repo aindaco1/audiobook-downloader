@@ -12,7 +12,7 @@ import covers
 import engine
 import repair
 from net import Problem
-from speech_check import discover_plan, spoken_plan
+from speech_check import discover_plan, spoken_credits, spoken_plan
 from select_books import Book
 
 
@@ -146,6 +146,27 @@ class PostProcessing(unittest.TestCase):
         long[110] = "Chapter 2"
         short[220] = ""
         self.assertIsNone(discover())
+
+    def test_short_isolated_heading_and_overlapping_cues_need_an_ordered_sequence(self):
+        clips = {30: "Chapter one", 110: "Chapter two", 220: "Chapter three",
+                 308: "Chapter four", 310: "Chapter four", 375: "Epilogue."}
+        def discover():
+            return discover_plan(sorted(clips), 400, "en",
+                                 lambda t, length: "" if t == 220 and length != 4 else clips[t])
+        self.assertEqual(discover()["starts"], [0, 30, 110, 220, 310, 375])
+        self.assertEqual(discover()["titles"][-1], "Epilogue")
+        clips[308] = "Chapter five"
+        self.assertIsNone(discover())
+        clips[300] = clips.pop(308).replace("five", "four")
+        self.assertIsNone(discover())
+
+    def test_spoken_credits_need_both_announcements_and_the_right_book(self):
+        opening = "Recorded Books presents an unabridged recording of Orbit by Ann Li, narrated by Jo Day."
+        end = "The end. You've been listening to Orbit by Ann Li, narrated by Jo Day."
+        self.assertEqual(spoken_credits("Orbit", opening, end), dict(narrator="Jo Day", publisher="Recorded Books"))
+        for bad in ("", end.replace("Orbit", "Other"), end.replace("Jo Day", "Joe Day"), "Try " + end):
+            self.assertIsNone(spoken_credits("Orbit", opening, bad))
+        self.assertIsNone(spoken_credits("Other", opening, end))
 
     def test_no_second_pass_for_an_accepted_plan_or_no_spoken_headings(self):
         for cues in (["Chapter one", "Chapter 2", "Chapter III", "Chapter four"], ["Music"] * 4):

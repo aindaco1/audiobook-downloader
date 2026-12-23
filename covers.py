@@ -13,7 +13,7 @@ import requests
 
 import chapters
 import library
-from select_books import Book, norm, author_matches
+from select_books import Book, norm, author_matches, without_novel_label
 
 KNOWN = json.loads(Path(__file__).with_name("covers.json").read_text(encoding="utf-8"))
 LIMIT = 8 * 1024 * 1024
@@ -138,7 +138,7 @@ def lookup(url, **params):
 def matches(row, title, author):
     name = row.get("title") or ""
     subtitle = row.get("subtitle") or ""
-    return (norm(name) and norm(title) in (norm(name), norm(f"{name} {subtitle}")) and
+    return (norm(name) and norm(title) in (norm(name), norm(without_novel_label(name)), norm(f"{name} {subtitle}")) and
             any(author_matches(a["name"], author) for a in row.get("authors", [])))
 
 

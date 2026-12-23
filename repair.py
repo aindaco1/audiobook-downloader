@@ -482,6 +482,10 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         progress("Checking spoken language and chapter headings locally…")
         try:
             speech = suggest(path, before, check_numbers=not rule.get("chapters"), discover=discover)
+            credits = speech.pop("credits", None)
+            if credits and book_metadata.first(tags, "©nrt") in ("", credits["narrator"]):
+                book_metadata.standardize(tags, [credits["narrator"]])
+                tags.setdefault("©pub", [credits["publisher"]])
             if not listen:
                 speech.pop("language", None)
             rule = {**speech, **rule}

@@ -427,7 +427,7 @@ def identify(remote, stem, author, title):
         if any(author_matches(field, name) for name in names) and len(norm(field).split()) <= 6:
             by = field.strip()
             break
-    if len(fields) >= 2 and not by:
+    if len(fields) >= 2 and not by and norm(stem) != norm(title):
         by = fields[-1] if title and search_match(fields[0], title) else fields[0]
     if author and not by and search_match(str(remote), author):
         by = author

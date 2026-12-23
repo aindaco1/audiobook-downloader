@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.14.1 · 2026-12-23
+
+- Strip series positions such as “8 - ” from new filenames and book tags. Preserve titles that start with a number and no separator.
+- Match generic “A Novel” labels during catalog lookup and recognize plot sentences ending in quoted dialogue.
+- Check shorter clips when speech recognition misses chapter numbers. Recognize repeated detections of one announcement, confirmed epilogues and matching opening and closing credits on Recorded Books editions.
+
 ## 1.14.0 · 2026-12-23
 
 - Keep selected single-file downloads that fail verification. Choose **Verify Again** or **Repair & Verify** in Downloads, even after a restart. The terminal menu and CLI also support local recovery.
