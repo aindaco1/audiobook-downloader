@@ -1,8 +1,12 @@
 import subprocess
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
+from struct import pack
 from unittest.mock import Mock, patch
+
+from mutagen.mp3 import MPEGFrame
 
 import audio
 import join_audio as join
@@ -13,6 +17,23 @@ from net import Client, FILES, Problem
 from select_books import Book, rank
 
 ID = "b"*40
+
+
+def indexed_track():
+    """Generated CBR frames with a separate, silent VBRI index frame."""
+    payload = subprocess.check_output(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=4",
+                                       "-b:a", "128k", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", "-"])
+    stream = BytesIO(payload)
+    sizes = []
+    while stream.tell() < len(payload):
+        start = stream.tell()
+        MPEGFrame(stream)
+        sizes.append(stream.tell() - start)
+    sizes.insert(0, sizes[0])
+    entries = [sum(sizes[i:i+8]) for i in range(0, len(sizes)-7, 8)]
+    index = pack(">4s3H2I4H", b"VBRI", 1, 0, 100, sum(sizes), len(sizes), len(entries), 1, 2, 8)
+    header = payload[:4] + bytes(32) + index + pack(f">{len(entries)}H", *entries)
+    return header.ljust(sizes[0], b"\x00") + payload
 
 
 class Join(unittest.TestCase):
@@ -59,6 +80,7 @@ class Join(unittest.TestCase):
             path, result = audio.download(self.client, self.book, self.root, metadata=True, names=True)
         self.assertEqual(result["metadata"]["comment"], line)
         self.assertEqual(MP4(path)["©day"], ["1981"])
+        self.assertEqual(MP4(path)["----:com.apple.iTunes:ASIN"], [b"B123456789"])
         titles = ["Chapter 1: Liftoff", "Chapter 2: Landing"]
         self.assertEqual([c["title"] for c in result["chapters"]], titles)
         self.assertEqual(repair.nero_titles(path, result["chapters"]), titles)
@@ -189,6 +211,53 @@ class Join(unittest.TestCase):
         self.assertEqual(actual.read_bytes(), reference.read_bytes())
         self.assertEqual(files[1].read_bytes(), damaged)
         self.assertEqual((self.root / "restored-2.mp3").read_bytes(), self.mp3[1])
+
+    def test_reconstruct_indexed_displacement_and_protect_originals(self):
+        from mutagen.mp4 import MP4Cover
+        from test_covers import jpeg
+        from repair import file_hash
+        clean = indexed_track()
+        a, b = 8191, 16383
+        broken = clean[:a] + clean[b-4:b] + clean[a:b-4] + clean[b:]
+        path, other = self.root/"a.mp3", self.root/"b.mp3"
+        other.write_bytes(self.mp3[1])
+        path.write_bytes(clean)
+        expected = file_hash(path)
+        reference = self.root/"clean.pcm"
+        join.decode([path, other], reference, str)
+        path.write_bytes(broken)
+        with self.assertRaisesRegex(Problem, "differs from the verified repair"):
+            join.decode([path, other], self.root/"wrong.pcm", str, reconstructed={"1": "wrong"})
+        (self.root/"restored-1.mp3").unlink()
+        actual = self.root/"repaired.pcm"
+        *_, repaired = join.decode([path, other], actual, str, recover=False, reconstructed={"1": expected})
+        self.assertEqual(repaired, [1])
+        self.assertEqual(actual.read_bytes(), reference.read_bytes())
+        self.assertEqual(path.read_bytes(), broken)
+        self.assertEqual((self.root/"restored-1.mp3").read_bytes(), clean)
+        # The same damage on a new download must opt out of an otherwise eligible cleanup.
+        self.mp3 = [broken, self.mp3[1]]
+        self.book.size = sum(map(len, self.mp3))
+        tags = {"©nam": ["Orbit"], "©alb": ["Orbit"], "©ART": ["Jo"], "©pub": ["Books"],
+                "©nrt": ["Lee"], "covr": [MP4Cover(jpeg((100, 100)))]}
+        with patch("join_audio.tags_for", return_value=tags), patch("send2trash.send2trash") as trash, \
+                patch("book_metadata.work", return_value=dict(year=1981, logline="A new home awaits.")):
+            dest, report = audio.download(self.client, self.book, self.root, metadata=True)
+        self.assertFalse(report["warnings"])
+        self.assertIn("Repaired MP3", report["originals"])
+        self.assertEqual((join.original_folder(dest, self.book)/"001.mp3").read_bytes(), broken)
+        trash.assert_not_called()
+
+    def test_displacement_refuses_inconsistent_index_or_unpaired_shifts(self):
+        clean = indexed_track()
+        a, b = 8191, 16383
+        bad = clean[:a] + clean[b-4:b] + clean[a:b-4] + clean[b:]
+        path, target = self.root/"broken.mp3", self.root/"fixed.mp3"
+        for data in [bad[:63] + bytes([bad[63] ^ 1]) + bad[64:], bad[:-1],
+                     bad[:36] + b"none" + bad[40:], clean[:a] + b"abcd" + clean[a:-4]]:
+            path.write_bytes(data)
+            self.assertEqual(join.mp3_repair.scan(path, join.MP3(path).info, restored=target), (0, None))
+            self.assertFalse(target.exists())
 
     def test_identical_audio_with_different_tags_blocks_publication(self):
         other = self.root / "other.mp3"

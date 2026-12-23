@@ -12,7 +12,7 @@ def verify(app, home):
     os.environ.update(M4B_HOME=str(home), M4B_CACHE=str(home/"Cache"))
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from mutagen.mp4 import MP4
-    from book_metadata import LANGUAGE
+    from book_metadata import FREE, LANGUAGE
     import join_audio
     import library
     from select_books import Book
@@ -33,7 +33,7 @@ def verify(app, home):
     assert run("settings")["settings"]["originals"] == str(archive)
     line = "Two stranded pilots have one orbit to find their way home."
     (home/"book-metadata.json").write_text(json.dumps([
-        dict(title="Orbit", author="A. Writer", year=1981, logline=line)]))
+        dict(title="Orbit", author="A. Writer", year=1981, logline=line, series="Flight", position=1.5)]))
     assert run("diagnostics")["message"] == "Ready"
     book = Book("Orbit", "A. Writer", narrator="Jo Ward & Mia Lee", parts=2, release="ga-" + "b"*16,
                 golden="https://example.invalid/orbit/")
@@ -45,7 +45,7 @@ def verify(app, home):
     for n, path in enumerate(tracks, 1):
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
                         f"sine=frequency={n*350}:duration=2", "-metadata", "publisher=Orbit Press",
-                        "-f", "mp3", str(path)], check=True)
+                        "-metadata", "genre=Science Fiction", "-f", "mp3", str(path)], check=True)
     digest = join_audio.fingerprint(tracks)
     marker = sources/"source.sha256"
     marker.write_text("wrong")
@@ -74,6 +74,14 @@ def verify(app, home):
     joined = MP4(dest)
     assert joined[LANGUAGE] == [b"English"] and result["facts"]["Language"] == "English"
     assert joined["©wrt"] == joined["©nrt"] == ["Jo Ward, Mia Lee"]
+    probe = subprocess.check_output([resources/"Media/bin/ffprobe", "-v", "error", "-show_entries",
+                                     "format_tags", "-of", "json", dest], env=env)
+    fields = {k.lower(): v for k, v in json.loads(probe)["format"]["tags"].items()}
+    assert fields["publisher"] == "Orbit Press" and fields["description"] == line
+    assert fields["date"] == fields["year"] == "1981" and fields["genre"] == "Science Fiction"
+    assert fields["series"] == "Flight" and fields["series-part"] == "1.5"
+    assert fields["composer"] == "Jo Ward, Mia Lee" and fields["language"] == "English"
+    print("Verified Audiobookshelf fields with the bundled FFprobe.")
     assert len(result["chapters"]) == 2 and join_audio.fingerprint(tracks) == digest
     assert set(result["removedWishIDs"]) == {w["id"] for w in wishes if w["author"] != "Other Author"}
     assert [w["author"] for w in run("wishlist")["wishes"]] == ["Other Author"]
@@ -126,7 +134,9 @@ def verify(app, home):
     assert result.get("path") == str(library.destination(transfer)), result.get("error")
     stem = "The Sky of a City - A View from the Moon"
     assert Path(result["path"]).stem == stem
-    assert result["facts"]["Title"] == title and MP4(result["path"])["©alb"] == [title]
+    recovered = MP4(result["path"])
+    assert result["facts"]["Title"] == title and recovered["©alb"] == ["The Sky of a City"]
+    assert recovered[FREE+"SUBTITLE"] == [b"A View from the Moon"]
     assert result["facts"]["Comments"] == line
     assert "Trimmed" in result["facts"]["Originals"] and 8 < MP4(result["path"]).info.length < 10
     assert (archive/book.author/f"{stem}.m4b").read_bytes() == tone.read_bytes()

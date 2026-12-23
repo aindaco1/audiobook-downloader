@@ -1,7 +1,7 @@
 """Recover narrowly identifiable MP3 defects only after a strict decode fails."""
 from io import BytesIO
 
-from mutagen.mp3 import HeaderNotFoundError, MPEGFrame
+from mutagen.mp3 import HeaderNotFoundError, MPEGFrame, VBRIHeader, VBRIHeaderError
 
 
 def _restore_sync(data, previous, start, end):
@@ -65,6 +65,59 @@ def _duplicate(data, first, pos, end):
         return left, size
 
 
+def _displaced(raw, info, end):
+    """Recognize a four-byte displacement between two 4 KiB block ends.
+
+    The unscaled VBRI index must independently confirm the displaced region
+    and every recovered seek point. The payload placement is a reconstruction.
+    """
+    start = info.frame_offset
+    if info.version != 1 or info.encoder_info != "FhG" or raw[start+36:start+40] != b"VBRI":
+        return
+    data = BytesIO(raw)
+    data.seek(start + 36)
+    try:
+        index = VBRIHeader(data)
+    except VBRIHeaderError:
+        return
+    step = index.toc_frames
+    if (not step or index.toc_scale_factor != 1 or index.bytes != end - start
+            or len(index.toc) != index.frames // step or index.frames > index.bytes // 24):
+        return
+    data.seek(start)
+    cuts = []
+    previous = checkpoint = start
+    shifted = False
+    for i in range(index.frames):
+        pos = data.tell()
+        if raw[pos:pos+2] != b"\xff\xfb":
+            if len(cuts) == 2 or i < 8:
+                return
+            # One extra word, then one missing word. Both changes must be
+            # inside frame payloads, clear of the header and side information.
+            cut = pos // 4096 * 4096 - 1
+            pos += -4 if cuts else 4
+            if not previous + 36 <= cut <= pos - 8 or raw[pos:pos+2] != b"\xff\xfb":
+                return
+            cuts.append(cut)
+            data.seek(pos)
+        try:
+            frame = MPEGFrame(data)
+        except HeaderNotFoundError:
+            return
+        if (frame.layer, frame.sample_rate, frame.channels) != (3, info.sample_rate, info.channels):
+            return
+        previous = pos
+        if (i+1) % step == 0:
+            checkpoint += index.toc[i // step]
+            if data.tell() != checkpoint + (4 if len(cuts) == 1 else 0):
+                return
+            shifted |= len(cuts) == 1
+    if len(cuts) == 2 and shifted and data.tell() == end:
+        a, b = cuts
+        return raw[:a] + raw[a+4:b] + raw[a:a+4] + raw[b:], index.frames
+
+
 def scan(path, info, *, restored=None):
     """Return (complete frame count, optional single cut). Refuse ambiguous damage."""
     if info.layer != 3 or not 0 < path.stat().st_size <= 128 * 1024**2:
@@ -83,4 +136,9 @@ def scan(path, info, *, restored=None):
             return frames, None
         if tagged and fragment and raw[pos:pos+2] == b"\xff\xfb":
             return 0, (pos, end - pos)
+        if restored is not None and (result := _displaced(raw, info, end)):
+            fixed, count = result
+            with restored.open("xb") as output:
+                output.write(fixed)
+            return count, None
         return 0, _duplicate(raw, info.frame_offset, pos, end)

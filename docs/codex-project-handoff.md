@@ -7,7 +7,7 @@ Read [AGENTS.md](../AGENTS.md) first. This guide gives a new session enough cont
 - Keep one M4B per work, under the author's name. Keep the full title and subtitle. Strip source numbering, narrator credits and release labels from filenames. Default to hiding the extension in Finder.
 - Prefer individual novels and novellas. Keep collections and alternate editions discoverable. Favor English, then Spanish, and chaptered single files. Prefer direct transfers when otherwise comparable. A multi-track join needs an explicit choice.
 - Keep Search usable while downloads wait. Downloads owns progress, source, pause, resume and removal. Network checks availability separately. Wishlist stores reading intent independently of a provider or peer.
-- Standardize metadata and chapters without re-encoding existing M4Bs. Use a single 128 kb/s AAC encode for joins. Preserve originals through verification. [Silence trimming](../silence.py) always retains the uncut source. Only other new backups and newly downloaded track sets are eligible for [recoverable cleanup](user-guide.md#files-chapters-and-sound). Avoid invented chapter times or names.
+- Standardize metadata and chapters without re-encoding existing M4Bs. Use a single 128 kb/s AAC encode for joins. Keep source tracks after audio repairs and the uncut source after [silence trimming](../silence.py). Other new backups and track sets can qualify for [recoverable cleanup](user-guide.md#files-chapters-and-sound) after verification. Avoid invented chapter times or names.
 - Keep the app personal and standalone. It uses native SwiftUI controls, dark surfaces and a cyan accent. The pinned media runtime has an external origin documented in [third-party notices](../THIRD_PARTY_NOTICES.md).
 
 ## Find the current baseline

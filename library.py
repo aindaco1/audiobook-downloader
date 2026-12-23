@@ -122,12 +122,13 @@ def media_stamp(path):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
-def finish_originals(original, report, unchanged):
+def finish_originals(original, report, unchanged, *, keep=""):
     """Only the newly created backup or track set can go to Trash, after publication."""
     from chapters import missing
-    report["originals"] = "Kept in M4B Originals"
+    report["originals"] = keep or "Kept in M4B Originals"
     if report.get("trimmed"):
         report["originals"] += f" · Trimmed {report['trimmed']:.1f}s of silence"
+    if keep or report.get("trimmed"):
         return False
     metadata = report["metadata"]
     if (not preferences.settings().get("trashOriginals") or report["warnings"] or missing(report)

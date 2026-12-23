@@ -451,13 +451,14 @@ def normalize(tags, *, title="", author="", reader=""):
             updated[key] = [value]
     # Keep subject classifications available without allowing duplicate
     # freeform GENRE tags to override the standard iTunes musical genre.
-    old = updated.pop("----:com.apple.iTunes:GENRE", [])
-    if first("©gen") and norm(first("©gen")) not in ("audiobook", "audiobooks", "audio book"):
+    book_metadata.standardize(updated, [reader])
+    old = updated.pop(book_metadata.FREE+"GENRE", [])
+    key = book_metadata.ORIGINAL_GENRE
+    if not tags.get(key) and first("©gen") and norm(first("©gen")) not in ("audiobook", "audiobooks", "audio book"):
         old = [*old, *(str(g).encode() for g in tags["©gen"])]
     if old:
-        key = "----:com.apple.iTunes:ORIGINAL GENRE"
         updated[key] = list(dict.fromkeys([*tags.get(key, []), *old]))
-    return book_metadata.standardize(updated, [reader])
+    return updated
 
 
 def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup=False,
@@ -552,6 +553,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
             rule = dict(rule, chapters={**rule.get("chapters", {}), **matched})
     code = book_metadata.tag_language(tags, before["stream_language"], book_metadata.embedded_language(tags),
                                       before["metadata"]["language"], rule.get("language"), source and source.lang)
+    book_metadata.audiobookshelf(tags, rule.get("chapters"))
     language = None if before["stream_language"] else code
     changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
     remux = bool(rebuild or chapters != before["chapters"])

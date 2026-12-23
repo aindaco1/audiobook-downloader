@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -23,6 +24,56 @@ def audible(values):
 
 
 class TagPolicy(unittest.TestCase):
+    def test_audiobookshelf_fields_visible_to_ffprobe_and_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"Orbit.m4b"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                            "-metadata", "title=Orbit: A Journey Of Discovery", "-metadata", "artist=Jo Day",
+                            "-metadata", "genre=Fantasy/Fiction; Fantasy", "-metadata", "comment=Old notes",
+                            "-f", "ipod", path], check=True)
+            book = MP4(path)
+            book["©nrt"] = ["Sam Lee", "Robin Day"]
+            book["©pub"] = ["Music Press"]
+            book[meta.FREE+"audible_asin"] = [b"B123456789"]
+            book[meta.FREE+"isbn"] = [b"9780306406157"]
+            book.save()
+            original = repair.packet_hash(path)
+            line = "An astronaut must navigate a new galaxy to find her way home."
+            with patch("book_metadata.work", return_value=dict(year=1981, logline=line,
+                                                               series="Up In The Air", position=1.5)):
+                self.assertEqual(repair.run(path)["status"], "verified")
+                self.assertEqual(repair.run(path)["status"], "unchanged")
+            self.assertEqual(repair.packet_hash(path), original)
+            report = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format_tags",
+                                              "-of", "json", path])
+            tags = {k.lower(): v for k, v in json.loads(report)["format"]["tags"].items()}
+            expected = dict(title="Orbit: A Journey of Discovery", album="Orbit", subtitle="A Journey of Discovery",
+                            artist="Jo Day", album_artist="Jo Day", composer="Sam Lee, Robin Day",
+                            publisher="Music Press", date="1981", year="1981", genre="Fantasy; Fiction",
+                            comment=line, description=line, series="Up in the Air", language="English",
+                            asin="B123456789", isbn="9780306406157")
+            expected["series-part"] = "1.5"
+            self.assertEqual({key: tags.get(key) for key in expected}, expected)
+
+    def test_join_maps_id3_book_fields_without_copying_track_comments(self):
+        from mutagen.id3 import ID3, TCON, TIT3, TXXX, COMM
+        from join_audio import tags_for
+        class Track(dict):
+            tags = ID3()
+        track = Track(TCON=TCON(text=["Adventure", "Fiction"]), TIT3=TIT3(text=["Into The Night"]))
+        for name, value in {"MVNM": "Out Of Time", "MVIN": "2.5", "ISBN": "9780306406157",
+                            "AUDIBLE_ASIN": "B123456789", "DESCRIPTION": "A longer publisher synopsis."}.items():
+            track.tags.add(TXXX(desc=name, text=[value]))
+        track.tags.add(COMM(text=["Track comment"]))
+        tags = tags_for(Book("Orbit", "Ann Li"), [track], {})
+        meta.audiobookshelf(tags)
+        self.assertEqual(tags["desc"], ["A longer publisher synopsis."])
+        self.assertEqual(tags["©gen"], ["Adventure; Fiction"])
+        self.assertNotIn("©cmt", tags)
+        for k, v in {"SUBTITLE":"Into the Night", "SERIES":"Out of Time", "SERIES-PART":"2.5",
+                     "ISBN":"9780306406157", "ASIN":"B123456789"}.items():
+            self.assertEqual(meta.first(tags, meta.FREE+k), v)
+
     def test_generated_book_and_secondary_copyright(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"Book.m4b"

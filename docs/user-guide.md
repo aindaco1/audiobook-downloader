@@ -109,7 +109,9 @@ Existing backups and reused track sets stay in place. If the originals change, a
 
 If the folder is unavailable, reconnect the drive or choose another folder. Joins require a usable location. A downloaded M4B stays unchanged if its backup fails.
 
-**Standardize metadata** sets title and album to the book title, artist and album artist to the author, and genre and media kind to Audiobook. It retains the previous descriptive genre in Original Genre. The narrator and publisher stay separate. Cover lookup can upgrade artwork when it finds a suitable match.
+**Standardize metadata** writes the full book title, sets Artist and Album Artist to the author, and keeps the Audiobook media kind. For a title such as *Orbit: The Return*, Album contains *Orbit* and Subtitle contains *The Return*. This lets [Audiobookshelf](https://audiobookshelf.org/docs/documentation/libraries/book-library/directory-structure/#file-metadata) display both once. Genre uses the book’s subject tags when available and falls back to Audiobook. Cover lookup can upgrade artwork when it finds a suitable match.
+
+The engine reads ID3 book fields from MP3 tracks and writes native M4B tags. It exposes the publisher, publication year, language, description, series, sequence, ISBN and Audible ASIN when available. It keeps a supplied synopsis or uses the logline for Description. In Audiobookshelf, give file metadata priority to use these fields. Each book below the library root needs its own folder or Audiobookshelf can group several books together. Tagging leaves the download layout unchanged.
 
 The app, CLI and TUI share these settings. Standardization writes the same reader credit to **Narrator** and **Composer**, replacing previous composer credits when a narrator is known. It separates names with commas and uses **Various** for an unnamed cast. An unknown reader alone doesn’t imply a cast. A composer credit alone doesn’t identify a reader.
 
@@ -139,7 +141,9 @@ This check runs locally with `openai-whisper` installed for `/opt/homebrew/bin/p
 
 The app, CLI and TUI check every join for identical decoded tracks. For tracks at least 45 seconds long, they also compare loudness patterns at several points to spot repeated excerpts, even at slightly different speeds. A match stops the join and identifies the tracks. Review the originals before choosing another edition. A repeated track can mean part of the book is missing.
 
-If an MP3 fails to decode, the engine checks for a repeated byte block, an incomplete trailing header or damaged frame sync bits that agree with both neighboring frames once restored. It repairs a temporary copy and requires a complete frame scan and strict decode before continuing. It leaves uncertain damage and missing speech alone.
+If an MP3 fails to decode, the engine checks for a repeated byte block, an incomplete trailing header or damaged frame sync bits that agree with both neighboring frames once restored. It also recognizes a four-byte shift between block boundaries when an embedded VBRI seek table confirms the affected span. Two decoders must recover the expected sample count for this reconstruction. A clean decode cannot guarantee every original syllable survived.
+
+Repairs run on temporary copies before the join. The engine scans all frames and requires a clean decode. If it cannot verify a repair, it stops the join. After any audio repair the original tracks stay in **M4B Originals** even when automatic cleanup is on. Routine tagging still follows your cleanup setting.
 
 Soulseek can show one **Join** result for 2–255 public files numbered consecutively from 1 in the same peer’s folder. Each set must use a single format from MP3, M4B, M4A or raw ADTS AAC. Review the title and track count before confirming. The app checks the folder listing again before downloading and stops if the filenames or sizes differ. A peer that limits search results or refuses folder requests can prevent a join. Search again or choose another edition. **Find & queue** never picks a join automatically.
 

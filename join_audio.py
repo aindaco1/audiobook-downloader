@@ -112,7 +112,7 @@ def fingerprint(files):
     return hashlib.sha256(b"".join(bytes.fromhex(repair.file_hash(path)) for path in files)).hexdigest()
 
 
-def decode(files, pcm, progress, damaged=(), *, recover=True):
+def decode(files, pcm, progress, damaged=(), *, recover=True, reconstructed=None):
     """Preserve track padding behavior by decoding each file independently."""
     if not 2 <= len(files) <= 255 or not shutil.which("ffmpeg"):
         raise Problem("Joining requires FFmpeg and 2–255 ordered tracks.")
@@ -148,6 +148,7 @@ def decode(files, pcm, progress, damaged=(), *, recover=True):
         pairs = ", ".join(f"{i} matches {j}" for i, j in sorted(repeats.items())[:10])
         raise Problem(f"Possible repeated audio between tracks ({pairs}). No files joined. Originals retained.")
     offsets = [0]
+    repaired = []
     with pcm.open("xb", buffering=0) as stream:
         for i, f in enumerate(files, 1):
             info = tracks[i-1].info
@@ -157,31 +158,45 @@ def decode(files, pcm, progress, damaged=(), *, recover=True):
             action = "Converting" if convert else "Decoding"
             progress(Stage(f"{action} track {i} of {len(files)}", (i-1)/len(files)))
             strict = [] if i in damaged else ["-xerror"]
-            def attempt(path):
+            def attempt(path, decoder=()):
+                stream.seek(offsets[-1] * 3 * channels)
+                stream.truncate()
                 proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *strict, "-protocol_whitelist", "file",
-                                       "-f", demuxer, "-i", str(path), "-map", "0:a:0", *convert, "-f", "s24le", "-"],
+                                       *decoder, "-f", demuxer, "-i", str(path), "-map", "0:a:0", *convert, "-f", "s24le", "-"],
                                       stdout=stream, stderr=subprocess.PIPE)
                 end, extra = divmod(stream.tell(), 3 * channels)
                 if not (proc.returncode or (proc.stderr and strict) or extra or end <= offsets[-1]):
                     return end
 
-            end = attempt(f)
-            if end is None and reader is MP3 and recover and strict:
+            expected = (reconstructed or {}).get(str(i))
+            end = None if expected else attempt(f)
+            if end is None and reader is MP3 and (recover or expected) and strict:
                 progress(f"Checking track {i} for recoverable frame damage…")
                 fixed = pcm.parent / f"restored-{i}.mp3"
-                _, cut = mp3_repair.scan(f, info, restored=fixed)
+                frames, cut = mp3_repair.scan(f, info, restored=fixed)
                 if cut:
                     fixed = corrected_tracks(files, pcm.parent, [(i, *cut)])[i-1]
-                if fixed.is_file() and mp3_repair.scan(fixed, info)[0]:
+                if expected and (not fixed.is_file() or repair.file_hash(fixed) != expected):
+                    raise Problem("Reconstructed track differs from the verified repair. Originals retained.")
+                count = mp3_repair.scan(fixed, info)[0] if fixed.is_file() else 0
+                if count and (not frames or frames == count):
                     progress(f"Repairing track {i} on a temporary copy · checking audio…")
-                    stream.seek(offsets[-1] * 3 * channels)
-                    stream.truncate()
-                    end = attempt(fixed)
+                    if info.encoder_info == "FhG" and info.version == 1:
+                        # Both decoders must recover the indexed sample count. The
+                        # first VBRI frame is an index and carries no audio.
+                        samples = round((count - 1) * 1152 * rate / info.sample_rate)
+                        for decoder in ("mp3", "mp3float"):
+                            end = attempt(fixed, ("-c:a", decoder))
+                            if end is None or abs(end - offsets[-1] - samples) > 1:
+                                raise Problem("Repaired track failed sample verification. Originals retained.")
+                    else:
+                        end = attempt(fixed)
+                    repaired.append(i)
             if end is None:
                 raise Problem(f"Could not decode track {i} cleanly. Originals retained.")
             offsets.append(end)
     duplicate_tracks.check_pcm(pcm, offsets, channels)
-    return rate, channels, offsets, tracks
+    return rate, channels, offsets, tracks, repaired
 
 
 def chapter_plan(rate, offsets, rule, reports=()):
@@ -255,20 +270,31 @@ def rules():
 def tags_for(book, tracks, rule, cover=None):
     first = tracks[0]
     if isinstance(first, MP4):
-        tags = {k: first[k] for k in ("©ART", "©pub", "©day", "covr", "desc", "ldes") if first.get(k)}
+        fields = ("©ART", "aART", "©pub", "©day", "©gen", "covr", "desc", "ldes",
+                  book_metadata.ORIGINAL_GENRE, *chapter_names.ID_FIELDS)
+        tags = {k: first[k] for k in first if k in fields or
+                (k.startswith("----:") and norm(k.rsplit(":", 1)[1]) in book_metadata.BOOK_FIELDS)}
         readers = [v for track in tracks for v in track.get("©nrt", [])]
         if readers:
             tags["©nrt"] = readers
         return repair.normalize(tags, title=edition_title(book), author=book.author, reader=book.narrator)
     title = rule.get("title") or str(first.get("TALB") or book.title)
-    author = rule.get("author") or str(first.get("TPE1") or book.author)
+    author = rule.get("author") or str(first.get("TPE1") or first.get("TPE2") or book.author)
     readers = [name for track in tracks if track.tags for frame in track.tags.getall("TXXX")
                if norm(frame.desc) in ("narrator", "narrators", "read by") for name in frame.text]
     values = {"©nam": title, "©alb": title, "©ART": author, "aART": author,
-              "©day": rule.get("year") or first.get("TDRC"), "©gen": rule.get("genre") or first.get("TCON"),
+              "©day": rule.get("year") or first.get("TDOR") or first.get("TDRC"),
               "©pub": rule.get("publisher") or first.get("TPUB"),
               "©nrt": rule.get("narrator") or book.narrator or book_metadata.narrators(readers)}
     tags = {key: [str(value)] for key, value in values.items() if value}
+    if rule.get("genre") or first.get("TCON"):
+        tags["©gen"] = [rule["genre"]] if rule.get("genre") else first["TCON"].genres
+    if first.tags:
+        for frame in first.tags.getall("TXXX"):
+            if key := book_metadata.BOOK_FIELDS.get(norm(frame.desc)):
+                tags.setdefault(book_metadata.FREE+key, [str(v).encode() for v in frame.text])
+    if first.get("TIT3"):
+        tags.setdefault(book_metadata.FREE+"SUBTITLE", [str(first["TIT3"]).encode()])
     if rule.get("damaged"):
         warning = "Source MP3s contain damaged frames. " + rule.get("damage_note", "Some speech may be missing.")
         tags[book_metadata.WARNING] = [warning.encode()]
@@ -385,8 +411,9 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         if rule.get("edits"):
             progress("Repairing verified source defects on temporary copies…")
         inputs = corrected_tracks(files, root, rule.get("edits", ()))
-        rate, channels, offsets, source_tags = decode(inputs, pcm, progress, rule.get("damaged", ()),
-                                                      recover=not rule)
+        rate, channels, offsets, source_tags, repaired = decode(
+            inputs, pcm, progress, rule.get("damaged", ()), recover=not rule,
+            reconstructed=rule.get("reconstructed"))
         if fingerprint(files) != key:
             raise Problem("Tracks changed during processing. No files joined.")
         if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:
@@ -405,8 +432,8 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         if metadata:
             progress("Checking publication and recording details…")
             tags = book_metadata.apply(tags, plan[-1]["end"], online=True)
-            if names:
-                chapter_names.enrich(tags, plan, plan[-1]["end"])
+            matched = chapter_names.enrich(tags, plan, plan[-1]["end"]) if names else None
+            book_metadata.audiobookshelf(tags, matched)
         if artwork:
             image = covers.upgrade(tags, plan[-1]["end"], progress)
             if image:
@@ -423,14 +450,18 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         verified = library.media_stamp(target)
         publish(target, dest)
         library.hide_extension(dest)
-        if reused and not report.get("trimmed"):
-            report["originals"] = "Kept existing source tracks"
-        else:
-            def unchanged():
-                marker = backup / "source.sha256"
-                return (set(backup.iterdir()) == {*files, marker}
-                        and all(not p.is_symlink() and p.is_file() for p in [*files, marker])
-                        and marker.read_text().strip() == key and fingerprint(files) == key
-                        and library.media_stamp(dest) == verified)
-            library.finish_originals(backup, report, unchanged)
+        def unchanged():
+            marker = backup / "source.sha256"
+            return (set(backup.iterdir()) == {*files, marker}
+                    and all(not p.is_symlink() and p.is_file() for p in [*files, marker])
+                    and marker.read_text().strip() == key and fingerprint(files) == key
+                    and library.media_stamp(dest) == verified)
+
+        keep = "Kept existing source tracks" if reused else ""
+        if repaired:
+            label = "track" if len(repaired) == 1 else "tracks"
+            keep = f"Kept source tracks · Repaired MP3 {label} " + ", ".join(map(str, repaired))
+        elif rule.get("edits") or rule.get("damaged"):
+            keep = "Kept source tracks after audio repair"
+        library.finish_originals(backup, report, unchanged, keep=keep)
         return dest, report

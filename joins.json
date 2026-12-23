@@ -385,12 +385,10 @@
     "year": "1978",
     "genre": "Audiobook",
     "language": "eng",
-    "damage_note": "Chapter 34 has two brief decoding errors around 2m52s and 2m56s into the chapter. Brief glitches are possible.",
     "shelf": "8034ea252e45c031c3f08b14f378690f4e379f95",
-    "damaged": [
-      34
-    ],
-    "pcm_sha256": "ef23b1716fd17d12de712a70fd288d11dc30234dda44f5dc05ea61cdf424f951",
+    "reconstructed": {
+      "34": "c9540f089c0baadb080cfdd1a3f6ac2986701febf7014338327f68405a28f80e"
+    },
     "markers": [
       [
         1,

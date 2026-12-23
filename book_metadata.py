@@ -15,6 +15,13 @@ YEAR = FREE + "ORIGINAL YEAR"
 PREVIOUS = FREE + "PREVIOUS DATE"
 LOGLINE = FREE + "LOGLINE"
 LANGUAGE = FREE + "LANGUAGE"
+ORIGINAL_GENRE = FREE + "ORIGINAL GENRE"
+# Accept the same book-level aliases from MP3 TXXX and MP4 freeform tags.
+BOOK_FIELDS = {
+    "series": "SERIES", "mvnm": "SERIES", "series part": "SERIES-PART", "mvin": "SERIES-PART",
+    "subtitle": "SUBTITLE", "isbn": "ISBN", "asin": "ASIN", "audible asin": "ASIN",
+    "publisher": "PUBLISHER", "description": "DESCRIPTION", "genre": "GENRE", "year": "YEAR",
+}
 COPYRIGHT = {"cprt", "©cpy", "©phg", "copyright", "audiocopyright", "recordingcopyright",
              "copyrightnotice", "copyrightyear", "copyrightowner", "phonographiccopyright"}
 
@@ -77,8 +84,15 @@ def standardize(tags, readers=()):
             del tags[key]
         elif field in ("narrator", "narrators", "read by"):
             values.extend(tags.pop(key))
-        elif field in ("series", "subtitle"):
-            tags[key] = [title_case(text(v)).encode() for v in tags[key]]
+        elif field in BOOK_FIELDS:
+            canonical = FREE + BOOK_FIELDS[field]
+            if key != canonical and canonical not in tags:
+                tags[canonical] = tags.pop(key)
+            if field in ("series", "mvnm", "subtitle"):
+                tags[canonical] = [title_case(text(v)).encode() for v in tags[canonical]]
+    for key, alias in (("©pub", "PUBLISHER"), ("desc", "DESCRIPTION"), ("©day", "YEAR")):
+        if not first(tags, key) and (value := first(tags, FREE + alias)):
+            tags[key] = [value]
     name = narrators(values)
     if name in ("", "Various"):
         name = narrators(readers) or name
@@ -89,6 +103,44 @@ def standardize(tags, readers=()):
             if key in tags:
                 tags[key] = [name]
     return tags
+
+
+def audiobookshelf(tags, chapter_match=None):
+    """Expose book fields to FFprobe while retaining the native M4B credits."""
+    title = first(tags, "©nam")
+    main, _, subtitle = title.partition(": ")
+    if main and subtitle:
+        # Audiobookshelf displays album and subtitle together. Keep the full player title.
+        tags["©alb"] = [main]
+        tags[FREE+"SUBTITLE"] = [subtitle.encode()]
+    if publisher := first(tags, "©pub"):
+        tags[FREE+"PUBLISHER"] = [publisher.encode()]
+    if date_tag := year(first(tags, "©day")[:4]):
+        tags[FREE+"YEAR"] = [date_tag.encode()]
+    if not first(tags, "desc"):
+        description = first(tags, "ldes") or first(tags, "©des") or first(tags, "©cmt")
+        if description:
+            tags["desc"] = [description]
+    if asin := chapters.identifier(tags):
+        tags[FREE+"ASIN"] = [asin.encode()]
+    elif chapter_match:
+        recording_id(tags, chapter_match.get("asin"))
+
+    # Audiobookshelf splits a single genre string on semicolons. Keep the
+    # original values and the audiobook media kind for other players.
+    genres = {}
+    for value in tags.get(ORIGINAL_GENRE, []):
+        for genre in re.split(r"[/;]", text(value)):
+            if norm(genre) not in ("", "audiobook", "audiobooks", "audio book", "unknown"):
+                genres.setdefault(genre.strip().casefold(), genre.strip())
+    if genres:
+        tags["©gen"] = ["; ".join(genres.values())]
+
+
+def recording_id(tags, value):
+    """Only use a verified recording match, and never displace a conflicting ID."""
+    if not any(tags.get(key) for key in chapters.ID_FIELDS) and re.fullmatch(r"[A-Z0-9]{10}", text(value)):
+        tags[FREE+"ASIN"] = [text(value).encode()]
 
 
 def year(value):
@@ -238,8 +290,9 @@ def apply(tags, seconds, *, online=False, listed_title=""):
         tags[YEAR] = [published.encode()]
     if text(info.get("series")):
         tags[FREE+"SERIES"] = [text(info["series"]).encode()]
-        if str(info.get("position")).isdecimal():
+        if re.fullmatch(r"\d+(?:\.\d+)?", str(info.get("position"))):
             tags[FREE+"SERIES-PART"] = [str(info["position"]).encode()]
+    recording_id(tags, edition.get("asin"))
     readers = edition.get("narrators")
     names = [r.get("name") if isinstance(r, dict) else r for r in readers] if isinstance(readers, list) else []
     if not first(tags, "©pub") and text(edition.get("publisher_name")):

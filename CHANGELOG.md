@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.17.0 · 2026-12-23
+
+- Reconstruct a recognized four-byte shift in indexed MP3 tracks before joining. Require the seek table and two decoders to agree on recovery. Always keep original tracks after audio repairs.
+- Write Audiobookshelf-compatible M4B metadata from the app, CLI and terminal menu. Preserve the full player title, separate subtitles for Audiobookshelf, and expose publisher, description, genres, series and identifiers when available.
+
 ## 1.16.0 · 2026-12-23
 
 - Sort search results by completed size or network. Estimated sizes for joins use the expected AAC output. Unknown sizes stay last in both directions.

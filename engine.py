@@ -48,7 +48,7 @@ def offer(b, index):
                              "Embedded or track boundaries" if b.track_format in ("m4b", "m4a") else "Track boundaries")
         if rule and rule.get("damaged"):
             facts["Warning"] = "Damaged tracks, some speech may be missing"
-        if rule and rule.get("edits"):
+        if rule and (rule.get("edits") or rule.get("reconstructed")):
             facts["Source repair"] = "Automatic for matching tracks · originals kept"
     return dict(id=index, title=edition_title(b), author=b.author or "Unknown author",
                 completedBytes=finder.completed_size(b), singleM4B=b.single_m4b,
