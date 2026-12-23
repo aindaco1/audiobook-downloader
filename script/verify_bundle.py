@@ -109,7 +109,7 @@ def verify(app, home):
     raw = bytearray(tone.read_bytes())
     pos = raw.index(b"mdat")
     raw[pos-4:pos] = bytes(4)
-    transfer = Book("8 - The Sky of a City", book.author, narrator="Jo Ward", soul="fixture",
+    transfer = Book("A._Writer__-_8_-_The_Sky_of_a_City", book.author, narrator="Jo Ward", soul="fixture",
                     path="fixture.m4b", size=len(raw))
     soulseek.partial_path(transfer, library.staging()).write_bytes(raw)
     page = home / "Cache" / f"window-{ticket}.json"

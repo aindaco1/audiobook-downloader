@@ -414,7 +414,7 @@ def trimmed_copy(source, target, tags, markers, language, before, trim, progress
 
 def normalize(tags, *, title="", author="", reader=""):
     """Return a consistent set of MP4 library fields, preserving edition details."""
-    from select_books import Book, edition_title, norm, separate_byline
+    from select_books import Book, edition_title, filename_text, has_subtitle, norm, separate_byline
     def first(key):
         return str((tags.get(key) or [""])[0]).strip()
 
@@ -429,6 +429,7 @@ def normalize(tags, *, title="", author="", reader=""):
         if norm(rest) in (norm(narrator), norm(first("©wrt"))):
             author, narrator = album_artist, narrator or rest
     raw = first("©nam")
+    title = filename_text(title)
     if not title:
         use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
         title = first("©alb") if use_album and first("©alb") else raw
@@ -437,6 +438,9 @@ def normalize(tags, *, title="", author="", reader=""):
         title = raw  # retain punctuation that cannot appear in a filename
     title, author = separate_byline(title, author)
     title = edition_title(Book(title, author, narrator)) if title else ""
+    # A short filename can omit the subtitle needed to identify the recording.
+    if has_subtitle(raw, title) and norm(author) and norm(author) in (norm(artist), norm(album_artist)):
+        title = edition_title(Book(raw, author, narrator))
     updated = dict(tags)
     updated.update({"stik": [2], "©gen": ["Audiobook"]})
     for key, value in (("©nam", title), ("©alb", title), ("©ART", author), ("aART", author), ("©nrt", narrator)):
@@ -506,7 +510,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     author = path.parent.name if managed else ""
     tags = normalize(tags, title=title, author=author,
                      reader=(source and source.narrator) or before["metadata"].get("narrator"))
-    tags = book_metadata.apply(tags, before["duration"], online=lookup)
+    tags = book_metadata.apply(tags, before["duration"], online=lookup, listed_title=title)
     missing = chapter_names.missing(before)
     if names and (tracks or missing) and not rule.get("chapters"):
         import covers

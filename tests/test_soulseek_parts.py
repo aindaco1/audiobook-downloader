@@ -46,6 +46,13 @@ class SoulseekParts(unittest.TestCase):
         book, = soulseek.selections([result], "Ann Li", "")
         self.assertEqual((book.title, book.author, book.parts), ("Orbit", "Ann Li", 2))
 
+    def test_folder_separators_do_not_change_the_ordered_source_paths(self):
+        folder = "Music\\Ann_Li__-_Near_the_Moon\\"
+        result = peer("Part_02.mp3", "Part_01.mp3", folder=folder)
+        book, = soulseek.selections([result], "Ann Li", "")
+        self.assertEqual((book.title, book.author), ("Near the Moon", "Ann Li"))
+        self.assertEqual((book.path, book.files), (folder, ["Part_01.mp3", "Part_02.mp3"]))
+
     def test_search_merges_repeated_replies_but_not_peers_or_directories(self):
         a = peer("Orbit part 02.mp3", "Orbit part 01.mp3")
         a.locked_items = peer("Orbit part 03.mp3").shared_items

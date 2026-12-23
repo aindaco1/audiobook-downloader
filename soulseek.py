@@ -19,7 +19,7 @@ import sys
 
 from net import Problem, Stalled
 from progress import PeerWait, Transfer
-from select_books import (Book, CATALOG, author_matches, clean_title, matches, norm, search_match,
+from select_books import (Book, CATALOG, author_matches, clean_title, filename_text, matches, norm, search_match,
                           separate_byline, without_sequence)
 
 LEGACY_SERVICE = "M4B Finder - Soulseek"
@@ -420,10 +420,11 @@ def identify(remote, stem, author, title):
     names = set(CATALOG["authors"]) | {"Carl Hiaasen"}
     if author:
         names.add(author)
+    stem = without_sequence(stem)
     fields = re.split(r"\s+[-–—]\s+", stem)
     by = ""
     for field in fields[:1] + fields[-1:] + list(reversed(remote.parts[-3:-1])):
-        field = re.sub(r"\s+audio\s*books?$", "", field.strip(" +"), flags=re.I)
+        field = re.sub(r"\s+audio\s*books?$", "", filename_text(field).strip(" +"), flags=re.I)
         if any(author_matches(field, name) for name in names) and len(norm(field).split()) <= 6:
             by = field.strip()
             break
@@ -449,7 +450,7 @@ def parse(result, item, author, title):
     if not path.lower().endswith(".m4b") or not allowed(result.username, path, item.filesize):
         return
     remote = PureWindowsPath(path)
-    stem = without_sequence(remote.stem)
+    stem = filename_text(remote.stem)
     if re.search(r"\b(?:disc|cd|part|pt|track|chapter)\s*\d+\b|\b\d+\s+of\s+\d+\b", stem, re.I):
         return
     identity = identify(remote, stem, author, title)
@@ -568,13 +569,13 @@ def folder_book(peer, folder, entries, author, title):
     except Problem:
         return
     remote = PureWindowsPath(folder)
-    identity = identify(remote, without_sequence(remote.name), author, title)
+    identity = identify(remote, filename_text(remote.name), author, title)
     if not identity:
         # Some peers put the title on each part inside a generic audio folder.
         stem = re.sub(r"(?i)[\s._–—-]+(?:(?:part|pt|track|chapter|disc|cd)[\s._-]*)?0*1(?:\s+of\s+\d+)?$",
                       "", PureWindowsPath(tracks[0][0]).stem)
         if stem and all(norm(PureWindowsPath(name).stem).startswith(norm(stem) + " ") for name, _ in tracks):
-            identity = identify(remote / tracks[0][0], stem, author, title)
+            identity = identify(remote / tracks[0][0], filename_text(stem), author, title)
     if not identity:
         return
     names, sizes = zip(*tracks)

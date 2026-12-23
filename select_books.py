@@ -85,6 +85,11 @@ def credit(s):
     return re.sub(r"\s*(?:,?\s+(?:jr|sr)\.?|\(?(?:editor|translator)\)?)$", "", s, flags=re.I).strip()
 
 
+def filename_text(value):
+    """Decode filename separators for display and matching, never for transfer."""
+    return re.sub(r"[\s_]+", " ", value).strip()
+
+
 def without_sequence(title):
     # Unpadded positions need a spaced dash. Keep numeric titles, dates and IDs.
     return re.sub(r"^(?:[1-9]\d?\s+[-–—]\s+|(?:0[1-9]|\[0[1-9]\])(?:\s*[-–—_]\s*|[.)]\s+|\s+))(?=\S)",
@@ -173,6 +178,8 @@ class Book:
         return Path(self.files[0]).suffix[1:].lower() if self.soul and self.parts else "mp3"
 
     def __post_init__(self):
+        if self.soul or self.inferred:  # Older selections and offline recovery records.
+            self.title = filename_text(self.title)
         if "Audio copyright" in self.reported:  # Older saved listings.
             self.reported = {k: v for k, v in self.reported.items() if k != "Audio copyright"}
         # An exact release can have better credits than the public search listing.
@@ -275,6 +282,11 @@ def title_case(title):
 
 def without_novel_label(title):
     return re.sub(r":\s*a novel$", "", title, flags=re.I)
+
+
+def has_subtitle(title, short):
+    main, _, subtitle = title.partition(": ")
+    return bool(subtitle.strip() and norm(short) and norm(main) == norm(short))
 
 
 def edition_title(book):

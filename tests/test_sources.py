@@ -105,6 +105,26 @@ class Providers(unittest.TestCase):
             self.assertEqual(edition_title(Book(name)), name)
             self.assertEqual(soulseek.parse(public_peer(), file(name+".m4b"), "", name).title, name)
 
+    def test_underscored_soulseek_paths_keep_transfer_identity(self):
+        peer = public_peer()
+        for stem in ("Ann_Li__-_On_the_Road", "Ann_Li_-_8_-_On_the_Road",
+                     "On_the_Road_-_Ann_Li", "On_the_Road_by_Ann_Li"):
+            path = "Books\\" + stem + ".m4b"
+            for author, title in (("Li", ""), ("", "On the Road")):
+                with self.subTest(stem=stem, author=author):
+                    book = soulseek.parse(peer, file(path), author, title)
+                    self.assertEqual((book.author, book.title), ("Ann Li", "On the Road"))
+                    self.assertEqual((book.path, book.files), (path, [stem + ".m4b"]))
+                    self.assertEqual(book.release, soulseek.selection_id(peer.username, path, book.size))
+                    self.assertEqual(audio.destination(book).parts[-2:], ("Ann Li", "On the Road.m4b"))
+        bad = "Ann_Li__-_On_the_Road"
+        for saved in (Book(bad, bad, inferred=True, soul="peer"), Book(bad, bad, inferred=True)):
+            dest = audio.destination(saved, metadata={"author": "Ann Li"})
+            self.assertEqual(dest.parts[-2:], ("Ann Li", "On the Road.m4b"))
+        self.assertIsNone(soulseek.parse(peer, file(bad+"_Part_1.m4b"), "Ann Li", ""))
+        book = soulseek.parse(peer, file(r"Ann_Li\8-Bit_Stories.m4b"), "Ann Li", "")
+        self.assertEqual((book.author, book.title), ("Ann Li", "8-Bit Stories"))
+
     def test_narration_credits_are_not_part_of_the_title(self):
         from select_books import work_key
         title, author = "The Sirens of Titan", "Kurt Vonnegut"

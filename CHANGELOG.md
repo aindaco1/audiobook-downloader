@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.15.1 · 2026-12-23
+
+- Separate author and title in Soulseek filenames and folders that use underscores for spaces. Use the clean title for new filenames, book tags and metadata searches.
+- Keep a matching embedded subtitle when identifying the recording. Check the shorter print title for the publication year when the filename and verified recording agree.
+
 ## 1.15.0 · 2026-12-23
 
 - Shorten long silences in compatible AAC audiobooks during repairs and joins. Leave about three seconds of quiet, shift chapter times and keep the uncut original. Turn this off in Settings under After downloading.

@@ -124,6 +124,15 @@ class TagPolicy(unittest.TestCase):
         self.assertEqual(tags["aART"], tags["©ART"])
         self.assertEqual(repair.normalize(tags, title=combined, author=combined), tags)
 
+    def test_managed_filename_preserves_a_matching_embedded_subtitle(self):
+        source = {"©nam": ["Orbit: The Return"], "©ART": ["Ann Li"], "sonm": ["Old"]}
+        tags = repair.normalize(source, title="Ann_Li__-_Orbit", author="Ann Li")
+        for key in ("©nam", "©alb", "sonm"):
+            self.assertEqual(tags[key], source["©nam"])
+        self.assertEqual(repair.normalize(tags, title="Orbit", author="Ann Li"), tags)
+        for title, author in [("Orbit", "Jo Day"), ("Orbit Two", "Ann Li")]:
+            self.assertEqual(repair.normalize(source, title=title, author=author)["©nam"], [title])
+
     def test_numbered_filename_cannot_reintroduce_a_series_position(self):
         source = {"©nam": ["Orbit: A Novel (Unabridged)"], "©alb": ["Orbit"], "sonm": ["8 - Orbit"]}
         self.assertEqual(repair.normalize(source)["©nam"], ["Orbit"])

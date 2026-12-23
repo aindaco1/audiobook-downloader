@@ -7,7 +7,7 @@ import time
 import chapters
 import covers
 import preferences
-from select_books import LANGUAGES, language, norm, title_case
+from select_books import LANGUAGES, has_subtitle, language, norm, title_case
 
 FREE = "----:com.apple.iTunes:"
 WARNING = FREE + "SOURCE WARNING"
@@ -188,7 +188,7 @@ def published_work(title, author):
     return info
 
 
-def apply(tags, seconds, *, online=False):
+def apply(tags, seconds, *, online=False, listed_title=""):
     """Enrich a normalized copy. Never derive a first publication from an audio release."""
     tags = dict(tags)
     title, author = first(tags, "©nam"), first(tags, "©ART")
@@ -217,8 +217,13 @@ def apply(tags, seconds, *, online=False):
             if asin or not any(tags.get(key) for key in chapters.ID_FIELDS):
                 edition = covers.catalog_product(title, author, seconds, narrator, asin=asin) or {}
             main = text(edition.get("title"))
-            if main and norm(main) != norm(title) and not year(info.get("year")):
-                info["year"] = wikidata_year(main, author)
+            if main and not year(info.get("year")):
+                if norm(main) != norm(title):
+                    info["year"] = wikidata_year(main, author)
+                elif has_subtitle(main, listed_title):
+                    # The verified recording and filename agree on the shorter print title.
+                    time.sleep(1)
+                    info["year"] = published_work(listed_title, author).get("year")
     published = year(info.get("year"))
     if published:
         previous = list(tags.get(PREVIOUS, []))

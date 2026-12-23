@@ -1,4 +1,5 @@
 """One local path for each author and title, independent of the provider."""
+from dataclasses import replace
 import errno
 import os
 from pathlib import Path
@@ -40,6 +41,9 @@ def destination(book, directory=None, metadata=None):
     author = book.author
     if metadata and (not author or book.inferred):
         author = metadata.get("author") or author
+        if norm(book.author) == norm(book.title):
+            # Older selections could have the entire filename in both fields.
+            book = replace(book, author=author)
     folder = (Path(directory).expanduser() if directory is not None else
               root() / author_name(author))
     return folder / (title_name(book) + ".m4b")

@@ -165,6 +165,21 @@ class Metadata(unittest.TestCase):
             self.assertEqual(tags["©day"], ["1981"])
             self.assertEqual(tags["©nam"], ["Orbit: The Return"])
 
+    def test_short_print_title_requires_matching_filename_and_recording(self):
+        title = "Orbit: The Return"
+        edition = dict(title=title, authors=[dict(name="Ann Li")], runtime_length_min=60,
+                       narrators=[dict(name="Jo Day")], publisher_name="Orbit Press")
+        def publication(name, author):
+            return {"year": "1981"} if (name, author) == ("Orbit", "Ann Li") else {}
+        with patch("book_metadata.time.sleep"), patch("book_metadata.published_work", side_effect=publication), \
+                patch("covers.lookup", return_value={"products": [edition]}):
+            source = {**self.tags, "©nam": [title]}
+            tags = meta.apply(source, 3600, online=True, listed_title="Orbit")
+            self.assertEqual((tags["©nam"], tags["©day"]), ([title], ["1981"]))
+            self.assertEqual((tags["©nrt"], tags["©wrt"], tags["©pub"]), (["Jo Day"], ["Jo Day"], ["Orbit Press"]))
+            self.assertNotIn(meta.YEAR, meta.apply(source, 3600, online=True, listed_title="Other"))
+            self.assertNotIn(meta.YEAR, meta.apply(source, 7200, online=True, listed_title="Orbit"))
+
     def test_matched_names_need_whole_recording_and_preserve_existing_labels(self):
         local = [dict(start=i, end=i+1, title=s) for i,s in enumerate(
             ["Opening Credits", "Chapter 1", "Chapter 2", "Chapter 3: Home"])]
