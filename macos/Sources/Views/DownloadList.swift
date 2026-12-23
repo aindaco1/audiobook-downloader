@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DownloadList: View {
     @ObservedObject var store: Store
+    @State private var removing: Download?
 
     var body: some View {
         let jobs = store.downloads.filter { $0.stage != .completed }
@@ -28,14 +29,22 @@ struct DownloadList: View {
                             Button("Retry Now") { store.retry(job.id) }
                         }
                         Button("Pause") { store.pause(job.id) }
-                    case .paused: Button("Resume") { store.resume(job.id) }
                     case .waiting: Button("Try anyway") { store.resume(job.id) }
-                    case .failed:
+                    case .paused, .failed:
                         if retry { Button("Pause") { store.pause(job.id) } }
-                        Button("Retry") { store.resume(job.id) }
+                        if job.recovery != nil {
+                            Button("Verify Again") { store.resume(job.id, recovery: .verify) }
+                                .help("Check the retained audio and save it if it passes. No download.")
+                            Button("Repair & Verify") { store.resume(job.id, recovery: .repair) }
+                                .help("Try to restore the index, verify the audio and run normal book repairs.")
+                        } else {
+                            Button(job.stage == .paused ? "Resume" : "Retry") { store.resume(job.id) }
+                        }
                     default: EmptyView()
                     }
-                    Button("Remove") { store.remove(job.id) }.disabled(changing)
+                    Button("Remove") {
+                        if job.recovery != nil { removing = job } else { store.remove(job.id) }
+                    }.disabled(changing)
                         .help("Stop this download and remove it from the queue. Saved books are kept.")
                 }
             }
@@ -67,6 +76,13 @@ struct DownloadList: View {
                 }
             }
         }
+        .alert("Remove the retained file?", isPresented: Binding(get: { removing != nil },
+               set: { if !$0 { removing = nil } }), presenting: removing) { job in
+            Button("Remove", role: .destructive) { store.remove(job.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: { job in
+            Text("This deletes the local copy of \(job.edition.title) that failed verification. Saved books are kept.")
+        }
         if !finished.isEmpty || !saved.isEmpty {
             SectionCard(title: "Completed", systemImage: "checkmark.circle") {
                 HStack {
@@ -94,6 +110,10 @@ struct DownloadList: View {
             }
             Spacer()
             if let path {
+                if !warnings.isEmpty {
+                    Button("Retry Repair") { store.run("repair", "Repairing…", ["path": path]) }
+                        .disabled(store.foregroundBusy || store.transferring)
+                }
                 Button("Inspect") { store.run("check", "Inspecting…", ["path": path]) }.disabled(store.foregroundBusy)
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
             }

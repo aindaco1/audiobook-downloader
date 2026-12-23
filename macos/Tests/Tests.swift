@@ -356,6 +356,33 @@ final class Tests: XCTestCase {
         Options(download: "/books", share: "/share", sharing: false, auto: true, artwork: true,
                 names: true, repair: true, expanded: false, hide: true, concurrentDownloads: limit)
     }
+    func testRetainedDownloadSurvivesRestartAndOnlyRunsLocalActions() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = makeStore(root)
+        first.enqueue(book("Orbit"), ticket: "first")
+        let id = try XCTUnwrap(first.running.first)
+        let saved = root.appendingPathComponent("Transfers/\(id.uuidString)/unverified.part")
+        try FileManager.default.createDirectory(at: saved.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: saved)
+        replies[0](try JSONDecoder().decode(Event.self, from: Data(#"{"error":"Bad index","retained":true}"#.utf8)))
+        let store = makeStore(root)
+        XCTAssertEqual(store.downloads.first?.recovery, .verify)
+        store.resume(id)
+        XCTAssertEqual(requests[1]["action"] as? String, "recover")
+        XCTAssertEqual(requests[1]["mode"] as? String, "verify")
+        replies[1](Event(error: "Still invalid"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saved.path))
+        store.resume(id, recovery: .repair)
+        XCTAssertEqual(requests[2]["action"] as? String, "recover")
+        XCTAssertEqual(requests[2]["mode"] as? String, "repair")
+        XCTAssertEqual(requests[2]["job"] as? String, id.uuidString)
+        replies[2](Event(path: "/Orbit.m4b"))
+        XCTAssertEqual(store.downloads.first?.stage, .completed)
+        XCTAssertNil(store.downloads.first?.recovery)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.path))
+    }
+
     func testPauseResumeAndRemoveWithOtherBookQueued() async throws {
         let store = makeStore()
         store.options = settings(1)

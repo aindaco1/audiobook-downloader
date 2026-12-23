@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.14.0 · 2026-12-23
+
+- Keep selected single-file downloads that fail verification. Choose **Verify Again** or **Repair & Verify** in Downloads, even after a restart. The terminal menu and CLI also support local recovery.
+- Recover a hidden, intact M4B index when a damaged media header obscures it. Keep the original and require a complete packet count and clean decode before saving.
+- Retry repairs directly from Completed rows with warnings. Compare audio timestamps exactly across equivalent clock rates and look for a plot sentence in the matched publisher description.
+
 ## 1.13.1 · 2026-12-23
 
 - Choose a separate M4B Originals folder in Settings for future backups and source tracks across the app, terminal menu and CLI. Existing originals stay in place.

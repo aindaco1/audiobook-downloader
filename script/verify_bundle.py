@@ -96,6 +96,34 @@ def verify(app, home):
     assert MP4(archive/test.name)["cprt"] == ["Old notice"]
     print("Verified packaged joins, language, credits, title case, copyright removal, backup and wishlist cleanup.")
 
+    # Seed a completed checkpoint, then discard the search ticket before recovery.
+    import soulseek
+    import uuid
+    tone = home / "tone.m4b"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=2",
+                    "-c:a", "aac", "-f", "ipod", tone], check=True)
+    tags = MP4(tone)
+    tags["©pub"] = ["Orbit Press"]
+    tags.save()
+    raw = bytearray(tone.read_bytes())
+    pos = raw.index(b"mdat")
+    raw[pos-4:pos] = bytes(4)
+    transfer = Book("The Sky of a City", book.author, narrator="Jo Ward", soul="fixture",
+                    path="fixture.m4b", size=len(raw))
+    soulseek.partial_path(transfer, library.staging()).write_bytes(raw)
+    page = home / "Cache" / f"window-{ticket}.json"
+    page.write_text(json.dumps(dict(ticket=ticket, books=[asdict(transfer)])))
+    job = dict(id=0, ticket=ticket, job=str(uuid.uuid4()))
+    assert run("get", **job).get("retained")
+    page.unlink()
+    assert run("recover", mode="verify", **job).get("retained")
+    assert not library.destination(transfer).exists()
+    result = run("recover", mode="repair", **job)
+    assert result.get("path") == str(library.destination(transfer)), result.get("error")
+    assert result["facts"]["Comments"] == line
+    assert (archive/book.author/"The Sky of a City (before recovery).m4b").read_bytes() == raw
+    print("Verified retained audio, offline retry, index repair and preservation of the damaged original.")
+
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or not __debug__:

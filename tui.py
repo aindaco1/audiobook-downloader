@@ -13,6 +13,7 @@ import chapters
 from cli import facts
 import join_audio
 import preferences
+import recovery
 import network
 import peer
 import library as storage
@@ -447,13 +448,25 @@ def soulseek_screen(win):
         message(win, "Soulseek account", soulseek.account_lines(profile))
 
 
+def retained(win):
+    folders = sorted((preferences.HOME / "Recovery").glob("*/recovery.json"))
+    rows = [preferences.read(f, {}).get("book", {}).get("title", "Unknown") + " · " + f.parent.name
+            for f in folders]
+    key, index = choose(win, "Retained downloads", rows, "Enter  Retry verification     R  Repair and verify     Esc  Back",
+                        empty=["No retained terminal downloads."])
+    if rows and (key in ENTER or key == "r"):
+        folder = recovery.terminal_folder(folders[index].parent.name)
+        book, path, _ = recovery.recover(folder, "repair" if key == "r" else "verify", indicator(win, rows[index]))
+        process(win, path, key == "r", downloaded=book, source=book)
+
+
 def main(win):
     curses.curs_set(0)
     if curses.has_colors():
         curses.use_default_colors()
         curses.init_pair(1, curses.COLOR_CYAN, -1)
     items = ["T   Search by title", "A   Search by author", "S   Wishlist · Saved shortlist", "D   Downloads",
-             "N   Network status", "C   Check local file", "R   Repair local file", ""]
+             "V   Verify or repair a retained download", "N   Network status", "C   Check local file", "R   Repair local file", ""]
     index = 0
     while True:
         items[-1] = "K   Soulseek account · " + soulseek.configure("status").removeprefix("Soulseek ")
@@ -468,6 +481,8 @@ def main(win):
                 wishes(win)
             elif key == "d":
                 downloads(win)
+            elif key == "v":
+                retained(win)
             elif key == "k":
                 soulseek_screen(win)
             elif key == "n":

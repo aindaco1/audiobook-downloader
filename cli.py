@@ -12,6 +12,7 @@ import audio
 import fallback
 from select_books import edition_title
 import preferences
+import recovery
 import network
 import soulseek
 import wishlist
@@ -161,9 +162,13 @@ def save(client, ident, directory, repair=False, listen=False, names=False, auto
                                      metadata=repair, names=names)
     if sys.stderr.isatty():
         print(file=sys.stderr)
+    finish(book, path, report, repair, listen, names, artwork, client.transfer_book)
+
+
+def finish(book, path, report, repair, listen=False, names=False, artwork=True, source=None):
     print("Saved " + safe(path))
     if repair and not book.parts:
-        fix(path, listen=listen, names=names, artwork=artwork, source=client.transfer_book or book)
+        fix(path, listen=listen, names=names, artwork=artwork, source=source or book)
         report = audio.inspect(path)
     wishlist.fulfill(book, report)
     print_report(report)
@@ -241,6 +246,9 @@ def main():
     get.add_argument("--no-fallback", action="store_true", default=not prefs["auto"], help="Stay on the selected source after a stall")
     get.add_argument("--output", type=Path, help="Override the default Desktop/Audiobooks/Author directory")
     get.add_argument("--repair", action=argparse.BooleanOptionalAction, default=prefs["repair"], help="Repair the selected file after download")
+    recover = commands.add_parser("recover", help="Verify a retained download without fetching it again")
+    recover.add_argument("id", help="Recovery ID shown after failed verification")
+    recover.add_argument("--repair", action="store_true", help="Attempt index repair and normal post-processing")
     repair = commands.add_parser("repair", help="Verify and repair M4Bs using the shared originals settings")
     repair.add_argument("files", nargs="+", type=Path)
     repair.add_argument("--dry-run", action="store_true", help="Preview changes without writing")
@@ -274,6 +282,10 @@ def main():
         if args.listen and not args.repair:
             parser.error("get --listen requires --repair")
         save(Client(), args.id, args.output, args.repair, args.listen, args.names, not args.no_fallback, artwork=args.repair and not args.no_cover)
+    elif args.command == "recover":
+        folder = recovery.terminal_folder(args.id)
+        result = recovery.recover(folder, "repair" if args.repair else "verify", print)
+        finish(*result, args.repair, names=prefs["names"], artwork=prefs["artwork"])
     elif args.command == "repair":
         for path in args.files:
             fix(path, args.dry_run, args.listen, args.names, artwork=not args.no_cover)

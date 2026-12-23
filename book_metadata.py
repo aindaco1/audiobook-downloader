@@ -103,9 +103,10 @@ def synopsis(value):
         value = value.get("value")
     if not isinstance(value, str):
         return ""
-    clean = re.sub(r"<[^>]*>", " ", html.unescape(value[:8192]))
+    blocks = re.sub(r"<(?:br\b[^>]*|/p)>", "\n", html.unescape(value[:8192]), flags=re.I)
+    clean = re.sub(r"<[^>]*>", " ", blocks)
     for sentence in re.split(r"(?<!\bMr\.)(?<!Mrs\.)(?<!\bDr\.)(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|[\r\n]+", clean):
-        line = text(sentence)
+        line = re.sub(r" +([,.!?])", r"\1", text(sentence))
         if (35 <= len(line) <= 240 and line.isprintable() and line.endswith((".", "!", "?"))
                 and not line.endswith("..")
                 and not re.search(r"https?://|www\.|@|\[|\]|©|\b(?:download|audiobook|narrated|"
@@ -236,7 +237,8 @@ def apply(tags, seconds, *, online=False):
     names = [r.get("name") if isinstance(r, dict) else r for r in readers] if isinstance(readers, list) else []
     if not first(tags, "©pub") and text(edition.get("publisher_name")):
         tags["©pub"] = [text(edition["publisher_name"])]
-    line = text(info.get("logline")) or synopsis(edition.get("merchandising_summary"))
+    line = (text(info.get("logline")) or synopsis(edition.get("publisher_summary"))
+            or synopsis(edition.get("merchandising_summary")))
     # Keep our own short description across an offline repair. Never reuse a source comment.
     if not local:
         line = line or synopsis(first(tags, LOGLINE))

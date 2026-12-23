@@ -16,6 +16,7 @@ import library
 import network
 import peer
 import preferences
+import recovery
 import soulseek
 import book_actions
 import wishlist
@@ -91,8 +92,18 @@ def run(request):
         if str(uuid.UUID(job)).lower() != job.lower():
             raise Problem("Invalid transfer ID.")
         client.workspace = preferences.HOME / "Transfers" / job
+        client.selection = [request.get("ticket"), request.get("id")]
         if client.workspace.parent.is_symlink() or client.workspace.is_symlink():
             raise Problem("Unsafe transfer directory.")
+    if action == "recover" or (action == "get" and job and (client.workspace / "recovery.json").exists()):
+        if not job or action != "recover":
+            return dict(error="File kept. Choose verification or repair.", retained=bool(job))
+        try:
+            mode = request.get("mode")
+            book, path, info = recovery.recover(client.workspace, mode, progress, selection=client.selection)
+        except (Problem, OSError) as exc:
+            return dict(error=str(exc), retained=True)
+        return finish_download(client, book, path, info, progress, mode == "repair")
     if action == "diagnostics":
         import asyncio
         from keyring.backends.macOS import Keyring
@@ -225,13 +236,19 @@ def run(request):
         path, info = result or fallback.download(client, b, progress=transfer_progress,
                                 auto=prefs["auto"] and not force, artwork=prefs["artwork"],
                                 metadata=prefs["repair"], names=prefs["names"])
+    except recovery.Retained as exc:
+        return dict(error=str(exc), retained=True)
     except Stalled as exc:
         if b.soul:
             return dict(error=str(exc), provider="Soulseek", networkStall=True)
         raise
-    provider = provider_name(client.transfer_book or b)
-    if not b.parts and prefs["repair"]:
-        if job:
+    return finish_download(client, b, path, info, transfer_progress, prefs["repair"])
+
+
+def finish_download(client, b, path, info, transfer_progress, fix):
+    provider = provider_name(client.transfer_book) if client.transfer_book else None
+    if not b.parts and fix:
+        if client.workspace:
             client.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
             (client.workspace / "repair").touch()
         try:

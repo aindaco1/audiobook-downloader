@@ -129,8 +129,9 @@ extension Store {
             let item = downloads[i]
             deferred.remove(item.id)
             persist()
-            run("get", item.message, ["job": item.id.uuidString, "force": item.force],
-                edition: item.edition, ticket: item.ticket)
+            var args: [String: Any] = ["job": item.id.uuidString, "force": item.force]
+            args["mode"] = item.recovery?.rawValue
+            run(item.recovery == nil ? "get" : "recover", item.message, args, edition: item.edition, ticket: item.ticket)
         }
         let fresh = downloads.filter { $0.stage == .queued && !deferred.contains($0.id) }.count
         let ending = downloads.filter { [.yielding, .pausing, .removing].contains($0.stage) }.count
@@ -180,9 +181,10 @@ extension Store {
         persist()
     }
 
-    func resume(_ id: UUID) {
+    func resume(_ id: UUID, recovery: Download.Recovery? = nil) {
         guard let i = downloads.firstIndex(where: { $0.id == id }),
               [.paused, .failed, .waiting].contains(downloads[i].stage) else { return }
+        if let recovery, downloads[i].recovery != nil { downloads[i].recovery = recovery }
         if downloads[i].stage == .waiting { downloads[i].force = true }
         downloads[i].stage = .queued
         downloads[i].networkStall = nil
@@ -194,6 +196,7 @@ extension Store {
     func finish(_ id: UUID, _ event: Event, changedNetwork: Bool = false) {
         guard let i = downloads.firstIndex(where: { $0.id == id }) else { return }
         var item = downloads[i]
+        if event.retained == true && item.recovery == nil { item.recovery = .verify }
         defer { persist() }
         if item.stage == .removing {
             downloads.remove(at: i)
@@ -201,6 +204,7 @@ extension Store {
             return
         } else if let path = event.path {
             item.stage = .completed
+            item.recovery = nil
             if let removed = event.removedWishIDs, !removed.isEmpty {
                 wishes.removeAll { removed.contains($0.id) }
             }

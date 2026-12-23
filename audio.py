@@ -93,7 +93,7 @@ def verify_stored_audio(path, expected, played):
         raise InvalidAudio("Could not decode the complete audio stream. Try another recording.")
 
 
-def inspect(path):
+def inspect(path, *, full=False):
     require_probe()
     path = Path(path).resolve()
     if not path.is_file():
@@ -108,7 +108,9 @@ def inspect(path):
     audio = next((s for s in streams if s["codec_type"] == "audio"), None)
     if not audio or not int(audio.get("nb_read_packets", 0)):
         raise InvalidAudio("No readable audio stream.")
-    if audio.get("nb_frames", "").isdigit() and int(audio["nb_read_packets"]) < int(audio["nb_frames"]) - 1:
+    if full and not audio.get("nb_frames", "").isdigit():
+        raise InvalidAudio("No packet count to verify. File kept.")
+    if audio.get("nb_frames", "").isdigit() and (full or int(audio["nb_read_packets"]) < int(audio["nb_frames"]) - 1):
         verify_stored_audio(path, int(audio["nb_frames"]), int(audio["nb_read_packets"]))
     if any(s["codec_type"] == "video" and not s["disposition"]["attached_pic"] for s in streams):
         raise InvalidAudio("Expected an audiobook, found a video track.")
@@ -172,6 +174,7 @@ def inspect(path):
 def direct(client, book, directory, progress):
     with tempfile.TemporaryDirectory(dir=directory, prefix=".m4b-") as temp:
         temporary = Path(temp) / "audio.part"
+        checkpoint = None
         if book.soul:
             import soulseek
             if getattr(client, "workspace", None) and directory == library.staging():
@@ -179,8 +182,12 @@ def direct(client, book, directory, progress):
             else:
                 soulseek.download(book, temporary, progress, directory)
         else:
-            receive(client, book, temporary, progress)
+            checkpoint = receive(client, book, temporary, progress)
         yield temporary
+        if checkpoint:
+            # Publication or retention has taken ownership of the complete file.
+            checkpoint.unlink(missing_ok=True)
+            checkpoint.with_suffix(".json").unlink(missing_ok=True)
 
 
 def receive(client, book, temporary, progress, *, part=False):
@@ -206,6 +213,7 @@ def receive(client, book, temporary, progress, *, part=False):
     # Keep the checkpoint across cancellation of verification or conversion.
     with path.open("rb") as src, temporary.open("xb") as dst:
         shutil.copyfileobj(src, dst, 1024 * 1024)
+    return path
 
 
 def stream(client, provider, book, path, progress, part, marker=None, meta=None):
@@ -282,15 +290,29 @@ def download(client, book, directory=None, progress=lambda message: None, *, val
         raise Problem("No single-file download here. Use L to copy an available link.")
     with transfer as temporary:
         progress("Verifying audio and chapters…")
-        report = inspect(temporary)
-        if validate:
-            validate(temporary, report)
-        dest = destination(book, directory, report["metadata"])
-        library.prepare(dest.parent)
-        temporary.chmod(0o600)
         try:
-            os.link(temporary, dest)
-        except FileExistsError:
-            raise Problem(f"Already exists: {dest}. No files replaced.") from None
-        library.hide_extension(dest)
-        return dest, report
+            report = inspect(temporary)
+        except (Problem, OSError) as exc:
+            # An automatic alternate must still pass the separate identity check.
+            if validate or not temporary.is_file() or not temporary.stat().st_size:
+                raise
+            from recovery import retain
+            failure = retain(client, book, directory, temporary, exc)
+        else:
+            if validate:
+                validate(temporary, report)
+            dest = destination(book, directory, report["metadata"])
+            library.prepare(dest.parent)
+            publish(temporary, dest)
+            return dest, report
+    # The transport can now release its staging files, including torrent pieces.
+    raise failure
+
+
+def publish(temporary, dest):
+    temporary.chmod(0o600)
+    try:
+        os.link(temporary, dest)
+    except FileExistsError:
+        raise Problem(f"Already exists: {dest.name}. No files replaced.") from None
+    library.hide_extension(dest)

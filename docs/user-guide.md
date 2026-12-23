@@ -55,6 +55,10 @@ A failed transfer, interrupted verification, skipped repair or inspection of an 
 
 **Retry Now** appears after 15 seconds without peer progress or during an older batch's retry countdown. It restarts the job when a slot is free. For a batch download the app first looks up the exact saved edition, then takes over the transfer. If it cannot identify the edition, the batch keeps the job.
 
+When a selected single M4B finishes transferring but fails verification, Downloads keeps a private copy across restarts. **Verify Again** checks the stored packets, decodes the entire recording and saves it as received if it passes. **Repair & Verify** can also restore an intact index hidden by a damaged media header. It keeps the damaged original in M4B Originals and runs normal book repairs, which may look up metadata online. Neither action downloads the audiobook again. Missing audio cannot be reconstructed from an index.
+
+Choose **Remove** and confirm to discard a retained copy. Downloads that never finished still use the regular resume controls. Multipart joins reuse their original tracks. For a saved book with warnings, choose **Retry Repair** in Completed.
+
 New BitTorrent downloads check for peers first. Resuming checks saved pieces even without peers. Progress counts verified bytes of the selected M4B, excluding artwork and extras even when they share a torrent piece. A full bar marked **Unverified** still needs a successful file check.
 
 With fallback enabled, a stall triggers a search for the same work. After 15 seconds without peer progress, a waiting book can yield its slot to a new one. A direct transfer resumes only if the server confirms the same version and byte range. A paused join may repeat decoding, encoding and verification.

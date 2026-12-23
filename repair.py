@@ -1,5 +1,7 @@
 """Repair an M4B on a temporary copy. Install only after verifying tags, chapters and audio packets."""
+from contextlib import contextmanager
 import hashlib
+from itertools import zip_longest
 import json
 import os
 import shutil
@@ -40,15 +42,43 @@ def file_hash(path):
         return digest(stream)
 
 
-def packet_hash(path):
+@contextmanager
+def framehash(path):
     # Stream hashes include packet boundaries, DTS, PTS, duration and codec configuration.
     cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file",
            "-i", str(path), "-map", "0:a", "-c:a", "copy", "-fflags", "+bitexact", "-f", "framehash", "-hash", "sha256", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        result = digest(proc.stdout)
+        with proc.stdout:
+            yield proc.stdout
         if proc.wait():
             raise Problem("Unable to check all original audio packets.")
-    return result
+
+
+def packet_hash(path):
+    with framehash(path) as stream:
+        return digest(stream)
+
+
+def rescaled_packets(left, right):
+    """HE-AAC can switch from the core clock to the output clock during a remux."""
+    clocks = None
+    for a, b in zip_longest(left, right):
+        if not a or not b:
+            return False
+        if a.startswith(b"#tb 0: 1/") and b.startswith(b"#tb 0: 1/") and a != b:
+            clocks = int(a.split(b"/")[1]), int(b.split(b"/")[1])
+            if min(clocks) <= 0:
+                return False
+        elif clocks and a.startswith(b"0,") and b.startswith(b"0,"):
+            # Cross-multiply DTS, PTS and duration. Everything else, including
+            # codec configuration, packet sizes and hashes, must match exactly.
+            x, y = a.split(b",", 4), b.split(b",", 4)
+            if (len(x) != 5 or len(y) != 5 or x[4] != y[4] or
+                    any(int(x[i])*clocks[1] != int(y[i])*clocks[0] for i in (1, 2, 3))):
+                return False
+        elif a != b:
+            return False
+    return clocks is not None
 
 
 def timed_chapters(marks, duration):
@@ -338,7 +368,9 @@ def verify(source, target, tags, chapters, language, before, remux):
     verify_chapters(target, after, chapters, remux)
     fingerprint = packet_hash(source)
     if fingerprint != packet_hash(target):
-        raise Problem("Audio packet or timestamp mismatch. Original retained.")
+        with framehash(source) as left, framehash(target) as right:
+            if not rescaled_packets(left, right):
+                raise Problem("Audio packet or timestamp mismatch. Original retained.")
     return fingerprint, after
 
 

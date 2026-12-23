@@ -129,6 +129,16 @@ class Metadata(unittest.TestCase):
             self.assertNotIn("©nrt", meta.apply(source, 7200, online=True))
             self.assertNotIn("©nrt", meta.apply({**source, "asin":["B000000000"]}, 3600, online=True))
 
+    def test_full_publisher_summary_when_short_listing_only_has_praise(self):
+        edition = dict(title="Orbit", authors=[dict(name="Ann Li")], runtime_length_min=60,
+                       merchandising_summary="A bestseller from the author of the acclaimed series.",
+                       publisher_summary="<b>NEW YORK TIMES BESTSELLER</b><br/>" + LINE)
+        with patch("book_metadata.published_work", return_value={}), \
+                patch("covers.lookup", return_value={"products": [edition]}) as lookup:
+            self.assertEqual(meta.apply(self.tags, 3600, online=True)["©cmt"], [LINE])
+            self.assertIn("product_extended_attrs", lookup.call_args.kwargs["response_groups"])
+            self.assertNotIn("©cmt", meta.apply(self.tags, 7200, online=True))
+
     def test_catalog_can_list_the_subtitle_separately(self):
         edition = dict(title="Orbit", subtitle="The Return", authors=[dict(name="Ann Li")],
                        runtime_length_min=60, narrators=[dict(name="Jo Day")])

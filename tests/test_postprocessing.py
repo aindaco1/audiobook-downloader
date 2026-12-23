@@ -17,6 +17,17 @@ from select_books import Book
 
 
 class PostProcessing(unittest.TestCase):
+    def test_clock_change_requires_identical_packets_and_exact_timing(self):
+        left = [b"#tb 0: 1/11025", b"#sample_rate 0: 22050", b"0, -1024, 1024, 1024, 32, hash"]
+        right = [b"#tb 0: 1/22050", left[1], b"0, -2048, 2048, 2048, 32, hash"]
+        self.assertTrue(repair.rescaled_packets(left, right))
+        for i, field in enumerate(right[-1].split(b", ")):
+            changed = right[-1].split(b", ")
+            changed[i] = b"2049" if i else b"1"
+            self.assertFalse(repair.rescaled_packets(left, [*right[:-1], b", ".join(changed)]))
+        self.assertFalse(repair.rescaled_packets(left, right[:-1]))
+        self.assertFalse(repair.rescaled_packets(left, [right[0], b"other codec", right[-1]]))
+
     def test_edited_playback_requires_all_stored_packets_and_clean_audio(self):
         from struct import pack_into
         with tempfile.TemporaryDirectory() as tmp:

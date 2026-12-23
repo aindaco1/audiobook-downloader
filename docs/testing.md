@@ -22,7 +22,7 @@ Record failures and skipped tests. Check the full output after changing FFmpeg o
 | Wishlist, automatic selection and fallback | `test_wishlist.py`, `test_fallback.py` and `WishlistTests.swift` |
 | Account storage, session checks and sharing | `test_account.py`, `test_soulseek_session.py`, `test_app.py` and `test_sources.py` |
 | Joins, audio fidelity, chapter timing and covers | `test_join.py`, `test_soulseek_parts.py`, `test_postprocessing.py` and `test_covers.py` |
-| Queue and reconnection | `Tests.swift` and `WishlistTests.swift` |
+| Queue, retained files and reconnection | `test_recovery.py`, `Tests.swift` and `WishlistTests.swift` |
 | Guide links and current release heading | `test_docs.py` |
 
 ## Isolated terminal example

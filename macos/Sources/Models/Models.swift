@@ -126,9 +126,12 @@ struct Event: Decodable {
     var facts: [String: String]?
     var provider: String?
     var networkStall: Bool?
+    var retained: Bool?
 }
 
 struct Download: Codable, Identifiable {
+    enum Recovery: String, Codable { case verify, repair }
+    var recovery: Recovery?
     enum Stage: String, Codable {
         case queued, running, yielding, pausing, paused, removing, waiting, failed, completed
     }

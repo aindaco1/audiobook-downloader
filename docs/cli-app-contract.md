@@ -12,6 +12,7 @@
 | `saved` | Optional `wish` or exact BitTorrent `release` | Same result envelope for local listings |
 | `copy`, `probe` | `ticket` and edition `id` | A link or a peer report |
 | `get` | `ticket` and `id`, optional job UUID and `force` | Report, error or a prompt awaiting an explicit choice |
+| `recover` | Original job UUID, ticket, edition ID and `mode` of `verify` or `repair` | Report or error. Reads only the job's retained transfer, independent of the search cache. |
 | `check`, `repair` | Local `path` | Report for a regular M4B |
 | `network` | Optional `searchOnly` | Provider rows with name, state, detail, elapsed milliseconds and optional `source` |
 | `soulseek` | Boolean `enable` | Result message and effective switch |
@@ -28,6 +29,8 @@ If a provider fails during a search, the optional `unavailable` map gives the re
 Search rows omit `facts.Language` when the language is unknown. The English default applies only during post-processing. The terminal’s `check --json` also returns `stream_language` for the audio track, or `null` when undefined, separately from the book’s `metadata.language`.
 
 A result ID is an index into one cached result set. A ticket is 24 lowercase hexadecimal characters. Unpinned results expire after one hour. Pending jobs pin tickets in `downloads.json`. A wish ID identifies a work and a job UUID identifies one transfer. Keep these identifiers separate.
+
+An error with `retained: true` offers local recovery. The optional `recovery` field on a saved job stores the chosen mode across restarts. The helper checks the selection and SHA-256 in `Transfers/<job>/recovery.json` against the private `unverified.part`. Missing or changed files fail locally. Completion or confirmed removal clears that job's workspace.
 
 For a manual retry during a live batch countdown, the app sends the row ID as `release` in a `saved` request. It requires one matching edition with a P2P or Resume route. It persists the new job before sending `remove` to the batch and starts the regular `get` workflow with the new ticket. The batch leaves the partial on disk.
 
@@ -67,6 +70,7 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 | `book-metadata.json` | Optional private array of work overrides. See [terminal guide](terminal.md#private-book-metadata). |
 | `wishlist.json` and `wishlist.lock` | Shared locked edit path. `saved.json` can supply the initial shortlist. |
 | `downloads.json` and `Transfers/<UUID>/` | Swift jobs and private engine checkpoints, including pending repair state |
+| `Recovery/<ID>/` | Retained terminal transfers and local verification details |
 | `queue.json` and `batch-actions.json` | Legacy batch status and saved controls |
 | `Cache/` | Provider results, window tickets and share eligibility fingerprints |
 | `soulseek.on`, `soulseek.lock` and local sockets | Shared enablement, session ownership and communication |

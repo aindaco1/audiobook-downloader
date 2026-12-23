@@ -15,6 +15,7 @@ By default, new repair backups and new source tracks go to Trash after verificat
 | + | | Add the selected book to the wishlist |
 | N / B | N opens Network | Next or previous page |
 | D | View batch downloads | |
+| V | Choose a retained terminal download | |
 | K | Configure Soulseek | |
 | C / R | Inspect or repair an M4B | R retries search |
 | P / L | | Check peers or copy the link |
@@ -54,6 +55,10 @@ Replace `RESULT_ID` with the exact edition identifier from the results. A wish I
 ~~~
 
 Use the first column of the list for `ITEM_ID`. `./m4b wishlist clear --yes` clears every entry. A verified download removes its matching wishes automatically. An explicitly cleared list stays empty on restart.
+
+## Recover a download
+
+After a failed check, press **V** at home, select the file, then press **Enter** to verify or **R** to repair and verify. The CLI prints a recovery ID. Use `./m4b recover ID` or `./m4b recover ID --repair`. Both reuse the same bytes and honor the original explicit output directory. Terminal copies live in `Recovery/ID` under the settings folder until saved. Mac app jobs stay in Downloads.
 
 ## Inspect or repair a local book
 
