@@ -13,6 +13,7 @@ import fallback
 import finder
 import join_audio
 import library
+import library_records
 import network
 import peer
 import preferences
@@ -69,6 +70,9 @@ def report(path, info=None, status="Checked", *, downloaded=None):
              "Publisher": m.get("publisher"), "Comments": m.get("comment"),
              "Published" if m.get("published") else "Released": m.get("date")}
     facts = {k: str(v) for k, v in facts.items() if v}
+    evidence = library_records.review(m.get("title"), m.get("author"), m.get("date") if m.get("published") else None)
+    if evidence:
+        facts["Library evidence"] = evidence
     if r.get("originals"):
         facts["Originals"] = r["originals"]
     removed = wishlist.fulfill(downloaded, r) if downloaded else []

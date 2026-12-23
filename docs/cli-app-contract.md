@@ -84,3 +84,7 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 `concurrentDownloads` defaults to 3 and accepts 1–8. `expanded` and `stayConnected` default off. `sharing`, `auto`, `artwork`, `names`, `repair`, `hide` and `retryOnNetworkChange` default on. The Soulseek provider starts off independently of `sharing`. A partial settings file without valid sharing data disables sharing. Update both Python defaults and Swift decoding when changing these fields.
 
 See [architecture](architecture.md) for ownership and [security](../SECURITY.md) for privacy considerations.
+
+The optional file fact `Library evidence` is a read-only bibliographic
+summary. CLI check and repair previews expose `library_evidence` when a
+local match exists. Neither field is required by older clients.

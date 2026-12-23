@@ -150,3 +150,14 @@ Soulseek can show one **Join** result for 2–255 public files numbered consecut
 **Settings → After downloading → Shorten silences of 30 seconds or more** is on by default. Repairs and joins check compatible AAC-LC books for sustained near-silence. A brief tape click can interrupt a long pause. The app leaves about three seconds of quiet and skips cuts that would cross a chapter marker. It moves later markers with the audio and keeps the uncut original or source tracks in M4B Originals, even with automatic cleanup on.
 
 The app copies whole audio packets without another encode. It verifies every retained packet, timestamp, chapter and the full decode before accepting a cut. If the trim fails verification, the app keeps the full audio and can still repair the metadata. Other formats and unsupported timing layouts keep their audio intact. Turn off shortening to preserve long pauses during repairs. **Inspect** and the [CLI check command](terminal.md) never edit a book.
+
+### Library evidence
+
+After [indexing catalog records](terminal.md#optional-library-records),
+open file details to see the catalog source, record number, title match,
+available alternate title and earliest matching edition date in the index.
+This evidence uses the normalized title and author. It does not identify the
+audio edition. A directly matching earlier edition blocks a later automatic
+first-publication suggestion. Alternate titles are advisory. Catalog dates
+never become original years or recording dates. Private catalog dates retain
+priority. Translators and library contributors never replace reader credits.
