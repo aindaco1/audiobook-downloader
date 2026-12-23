@@ -621,9 +621,12 @@ final class MetadataTests: XCTestCase {
         let store = Store(directory: root)
         store.downloads = [Download(edition: edition, ticket: "a", force: false, stage: .completed,
                                     path: "/Book.m4b", warnings: ["No embedded chapters"])]
-        let info = Event(warnings: [], detail: "49 chapters", path: "/Book.m4b", facts: ["Chapters": "49 chapters"])
+        XCTAssertEqual(store.downloads.first?.completedTitle, "Book")
+        let info = Event(warnings: [], detail: "49 chapters", path: "/Book.m4b",
+                         facts: ["Title": "Corrected Title", "Chapters": "49 chapters"])
         store.refreshCompleted(info)
         let updated = try XCTUnwrap(Store(directory: root).downloads.first)
+        XCTAssertEqual(updated.completedTitle, "Corrected Title")
         XCTAssertEqual(updated.facts?["Chapters"], "49 chapters")
         XCTAssertEqual(updated.warnings, [])
     }

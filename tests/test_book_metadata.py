@@ -26,7 +26,8 @@ class Metadata(unittest.TestCase):
         (self.home/"book-metadata.json").write_text(json.dumps([
             dict(title="Orbit", author="Ann Li", year=1981, logline=LINE, series="Space", position=1)]))
         warning = "Source MP3s contain damaged frames. Some speech may be missing."
-        original = {**self.tags, "©cmt": [warning], meta.FREE+"Original Year": [b"2019"]}
+        original = {**self.tags, "©cmt": [warning], meta.FREE+"Original Year": [b"2019"],
+                    "©nrt": ["Robin Day"], "©pub": ["Audio Press"]}
         with patch("covers.lookup") as lookup:
             tags = meta.apply(original, 3600, online=True)
             lookup.assert_not_called()
@@ -73,7 +74,54 @@ class Metadata(unittest.TestCase):
         self.assertFalse(meta.synopsis("Visit https://example.com for a free book."))
         self.assertFalse(meta.synopsis("A"*260+"."))
         self.assertFalse(meta.synopsis("Copyright and other notices for this audiobook."))
+        self.assertFalse(meta.synopsis("A pair of pilots stranded just beyond the orbit of the..."))
+        self.assertEqual(meta.synopsis("One of the most celebrated books of the century. "+LINE), LINE)
         self.assertEqual(meta.apply({**self.tags, "desc": [LINE]}, 3600)["©cmt"], [LINE])
+
+    def test_year_conflict_does_not_block_synopsis_and_requires_corroboration(self):
+        row = dict(title="Orbit", author_name=["Ann Li"], key="/works/OL123W")
+        search = {"docs": [dict(row, first_publish_year=y) for y in (1981, 2019)]}
+        other = [{"label": "Orbit", "description": desc} for desc in
+                 ("1983 film by Ann Li", "2019 novel by Jane Doe")]
+        novel = {"label": "Orbit", "description": "1981 novel by Ann Li"}
+        for matches, expected in [(other, None), (other+[novel], "1981"),
+                                  ([novel, dict(novel, description="2019 novel by Ann Li")], None)]:
+            with patch("book_metadata.time.sleep"), patch("covers.lookup", side_effect=[
+                    search, {"search": matches}, dict(row, description=LINE)]):
+                self.assertEqual(meta.published_work("Orbit", "Ann Li"), {"year": expected, "logline": LINE})
+
+    def test_partial_catalog_keeps_private_fields_and_looks_up_recording_by_id(self):
+        (self.home/"book-metadata.json").write_text(json.dumps([
+            dict(title="Orbit", author="Ann Li", logline=LINE)]))
+        edition = dict(asin="B123456789", title="Orbit", authors=[dict(name="Ann Li")],
+                       runtime_length_min=60, narrators=[dict(name="Jo Day")], publisher_name="Press")
+        source = {**self.tags, "asin": [edition["asin"]]}
+        with patch("book_metadata.published_work", return_value={"year":"1981", "logline":"Other"}), \
+                patch("covers.lookup", return_value={"product":edition}) as lookup:
+            tags = meta.apply(source, 3600, online=True)
+            self.assertTrue(lookup.call_args.args[0].endswith("/"+edition["asin"]))
+            self.assertEqual((tags["©day"], tags["©cmt"]), (["1981"], [LINE]))
+            self.assertEqual((tags["©nrt"], tags["©pub"]), (["Jo Day"], ["Press"]))
+            self.assertNotIn("©nrt", meta.apply(source, 7200, online=True))
+            self.assertNotIn("©nrt", meta.apply({**source, "asin":["B000000000"]}, 3600, online=True))
+
+    def test_catalog_can_list_the_subtitle_separately(self):
+        edition = dict(title="Orbit", subtitle="The Return", authors=[dict(name="Ann Li")],
+                       runtime_length_min=60, narrators=[dict(name="Jo Day")])
+        with patch("covers.lookup", return_value={"products": [edition]}):
+            self.assertEqual(covers.catalog_product("Orbit: The Return", "Ann Li", 3600), edition)
+            self.assertIsNone(covers.catalog_product("Orbit: Another Story", "Ann Li", 3600))
+            self.assertIsNone(covers.catalog_product("Orbit: The Return", "Ann Li", 7200))
+
+    def test_verified_subtitle_can_link_to_the_original_work(self):
+        edition = dict(title="Orbit", subtitle="The Return", authors=[dict(name="Ann Li")],
+                       runtime_length_min=60, narrators=[dict(name="Jo Day")])
+        search = {"search":[dict(label="Orbit", description="novella by Ann Li, first published in 1981")]}
+        with patch("book_metadata.published_work", return_value={}), patch("covers.lookup", side_effect=[
+                {"products":[edition]}, search]):
+            tags = meta.apply({**self.tags, "©nam":["Orbit: The Return"]}, 3600, online=True)
+            self.assertEqual(tags["©day"], ["1981"])
+            self.assertEqual(tags["©nam"], ["Orbit: The Return"])
 
     def test_matched_names_need_whole_recording_and_preserve_existing_labels(self):
         local = [dict(start=i, end=i+1, title=s) for i,s in enumerate(

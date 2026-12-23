@@ -99,7 +99,9 @@ Book titles, albums, existing sort titles, series and subtitles use lowercase ar
 
 On a repair or a join, the engine replaces **Comments** with a short description from your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. If no suitable sentence is available, it clears the old comment and reports the gap. Source damage warnings stay separate.
 
-The **Year** field uses the original publication year from the private catalog or a matching [Open Library](https://openlibrary.org/) work. A different old date stays in Previous Date. When the year is uncertain, the existing date stays under Released. The engine checks title, author, timing and any existing narrator before filling recording credits from the Audible catalog.
+The **Year** field uses the original publication year from the private catalog or a matching [Open Library](https://openlibrary.org/) work. If the year is missing or conflicting, the app checks [Wikidata](https://www.wikidata.org/) for a single year matching the title and author. A different old date stays in Previous Date. When the year is uncertain, the existing date stays under Released.
+
+Missing fields are looked up even if the private catalog already supplies some details. For recording credits, the app checks the Audible edition ID when present, the title (including a separately listed subtitle), author, duration and any named narrator. An uncertain credit stays blank. **Inspect** refreshes the title and other details shown under **Completed** from the saved file.
 
 **Standardize metadata** and **Join** write the book’s **Language** tag and fill in missing audio-track language codes. The recording’s own metadata takes priority, followed by verified recording details and the selected edition’s language. If none is available, the completed book gets English (`eng`). Search and read-only checks never assume English.
 

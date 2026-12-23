@@ -122,6 +122,7 @@ struct Download: Codable, Identifiable {
     var warnings: [String]?
     var facts: [String: String]?
     var provider: String?
+    var completedTitle: String { facts?["Title"] ?? edition.title }
     var sourceLabel: String { transferLabel(provider ?? edition.source) }
     var networkStall: Bool?
 }

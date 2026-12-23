@@ -135,6 +135,14 @@ class Providers(unittest.TestCase):
         with patch.object(self.client, "cached", return_value=[URL+"01.mp3",URL+"03.mp3"]):
             self.assertRaises(Problem, golden.tracks, self.client, Book("Test", golden=POST))
 
+    def test_soulseek_byline_is_not_the_author_or_the_title(self):
+        for author, title in [("Ann Li", ""), ("Li", "Orbit"), ("", "Orbit")]:
+            book = soulseek.parse(public_peer(), file("Orbit by Ann Li.m4b"), author, title)
+            self.assertEqual((book.title, book.author), ("Orbit", "Ann Li"))
+            self.assertEqual(audio.destination(book).parts[-2:], ("Ann Li", "Orbit.m4b"))
+        book = soulseek.parse(public_peer(), file("Death by Black Hole.m4b"), "", "Death by Black Hole")
+        self.assertEqual(book.title, "Death by Black Hole")
+
     def test_soulseek_only_public_single_files(self):
         peer = public_peer()
         book = soulseek.parse(peer, file(), "Hiaasen", "Skinny Dip")

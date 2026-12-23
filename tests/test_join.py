@@ -54,6 +54,7 @@ class Join(unittest.TestCase):
                 dict(title="Liftoff", startOffsetMs=0, lengthMs=1000),
                 dict(title="Landing", startOffsetMs=1000, lengthMs=2000)])
         with patch("book_metadata.work", return_value=dict(logline=line, year=1981)), \
+                patch("covers.catalog_product", return_value=None), \
                 patch("covers.catalog_asin", return_value="B123456789"), patch("chapters.table", side_effect=table):
             path, result = audio.download(self.client, self.book, self.root, metadata=True, names=True)
         self.assertEqual(result["metadata"]["comment"], line)

@@ -41,6 +41,11 @@ class SoulseekParts(unittest.TestCase):
         self.enterContext(patch("library.staging", return_value=self.root))
         self.enterContext(patch("library.root", return_value=self.root / "library"))
 
+    def test_combined_byline_in_folder_identifies_one_work(self):
+        result = peer("01.mp3", "02.mp3", folder="Music\\Orbit by Ann Li\\")
+        book, = soulseek.selections([result], "Ann Li", "")
+        self.assertEqual((book.title, book.author, book.parts), ("Orbit", "Ann Li", 2))
+
     def test_search_merges_repeated_replies_but_not_peers_or_directories(self):
         a = peer("Orbit part 02.mp3", "Orbit part 01.mp3")
         a.locked_items = peer("Orbit part 03.mp3").shared_items

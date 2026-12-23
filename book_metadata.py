@@ -107,8 +107,10 @@ def synopsis(value):
     for sentence in re.split(r"(?<!\bMr\.)(?<!Mrs\.)(?<!\bDr\.)(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|[\r\n]+", clean):
         line = text(sentence)
         if (35 <= len(line) <= 240 and line.isprintable() and line.endswith((".", "!", "?"))
+                and not line.endswith("..")
                 and not re.search(r"https?://|www\.|@|\[|\]|©|\b(?:download|audiobook|narrated|"
-                                  r"unabridged|copyright|bestseller|praise for|read by|torrent|"
+                                  r"unabridged|copyright|bestseller|praise for|read by|performed by|torrent|"
+                                  r"one of the most (?:important|acclaimed|celebrated)|"
                                   r"first published|is an? (?:\d+ )?(?:\w+ )?novel|written by)\b", line, re.I)):
             return line
     return ""
@@ -127,19 +129,43 @@ def work(title, author):
             return matches[0]
 
 
+def wikidata_year(title, author):
+    """Accept a single year explicitly attributed to this work and writer, never an adaptation."""
+    data = covers.lookup("https://www.wikidata.org/w/api.php", action="wbsearchentities",
+                         search=title, language="en", limit=30, format="json")
+    rows = data.get("search")
+    if not isinstance(rows, list):
+        return
+    years = set()
+    for row in rows:
+        if not isinstance(row, dict) or norm(text(row.get("label"))) != norm(title):
+            continue
+        description = text(row.get("description"))
+        description = re.sub(r"^(.+?) by (?:the \w+ author )?(.+), first published in (\d{4})$",
+                             r"\3 \1 by \2", description)
+        match = re.fullmatch(r"(\d{4}) (?:novel|novella|book|short story|memoir|play) by (.+)",
+                             description, re.I)
+        if match and norm(match[2]) == norm(author) and year(match[1]):
+            years.add(match[1])
+    if len(years) == 1:
+        return years.pop()
+
+
 def published_work(title, author):
     data = covers.lookup("https://openlibrary.org/search.json", title=title, author=author,
                          fields="key,title,author_name,first_publish_year", limit=8)
     rows = data.get("docs")
     if not isinstance(rows, list):
-        return {}
+        rows = []
     matches = [r for r in rows if isinstance(r, dict) and norm(text(r.get("title"))) == norm(title)
                and isinstance(r.get("author_name"), list)
                and any(norm(text(a)) == norm(author) for a in r["author_name"])]
     years = {year(r.get("first_publish_year")) for r in matches} - {None}
-    if not matches or len(years) > 1:
-        return {}
-    info = {"year": next(iter(years), None)}
+    published = next(iter(years)) if len(years) == 1 else wikidata_year(title, author)
+    info = {"year": published if not years or published in years else None}
+    # Conflicting publication dates don't invalidate a matching work description.
+    if not matches:
+        return info
     key = text(matches[0].get("key"))
     if re.fullmatch(r"/works/OL\d+W", key):
         time.sleep(1)  # Open Library's anonymous request rate.
@@ -160,20 +186,26 @@ def apply(tags, seconds, *, online=False):
                 tags[WARNING] = [old.encode()]
             del tags[key]
     known = norm(title) and norm(author) not in ("", "unknown author")
-    info = work(title, author) if known else None
-    local = info is not None
+    info = dict(work(title, author) or {}) if known else {}
+    local = bool(text(info.get("logline")))
     edition = {}
-    if known and online and not local:
-        info = published_work(title, author)
+    if known and online:
         narrator = first(tags, "©nrt")
         if narrator == "Various":
             narrator = ""
+        if not year(info.get("year")) or not local:
+            found = published_work(title, author)
+            if not year(info.get("year")):
+                info["year"] = found.get("year")
+            if not local:
+                info["logline"] = found.get("logline")
         if not info.get("logline") or not narrator or not first(tags, "©pub"):
-            edition = covers.catalog_product(title, author, seconds, narrator) or {}
             asin = chapters.identifier(tags)
-            if any(tags.get(key) for key in chapters.ID_FIELDS) and (not asin or edition.get("asin") != asin):
-                edition = {}
-    info = info or {}
+            if asin or not any(tags.get(key) for key in chapters.ID_FIELDS):
+                edition = covers.catalog_product(title, author, seconds, narrator, asin=asin) or {}
+            main = text(edition.get("title"))
+            if main and norm(main) != norm(title) and not year(info.get("year")):
+                info["year"] = wikidata_year(main, author)
     published = year(info.get("year"))
     if published:
         previous = list(tags.get(PREVIOUS, []))

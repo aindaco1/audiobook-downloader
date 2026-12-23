@@ -41,7 +41,7 @@ For example, in an isolated home, a list after clearing can look like this.
 {"wishes":[]}
 ~~~
 
-Progress carries `progress` and optionally `fraction`, `peerIdle` and `provider`. A final report can include `path`, `message`, `facts`, `detail`, `chapters`, `warnings`, `provider` and `removedWishIDs`. The existing string map `facts` can include `Published` for a matched original year, `Released` for other dates and `Comments` for a generated logline. A successful response can still warn about skipped repairs. Only explicit removed IDs authorize immediate UI removal. A final `error` can include `networkStall` for a retryable Soulseek failure. [Models.swift](../macos/Sources/Models/Models.swift) keeps optional fields compatible across versions.
+Progress carries `progress` and optionally `fraction`, `peerIdle` and `provider`. A final report can include `path`, `message`, `facts`, `detail`, `chapters`, `warnings`, `provider` and `removedWishIDs`. The existing string map `facts` can include `Title` for the inspected title, `Published` for a matched original year, `Released` for other dates and `Comments` for a generated logline. Older completed rows fall back to the listing title. A successful response can still warn about skipped repairs. Only explicit removed IDs authorize immediate UI removal. A final `error` can include `networkStall` for a retryable Soulseek failure. [Models.swift](../macos/Sources/Models/Models.swift) keeps optional fields compatible across versions.
 
 ## Soulseek account
 

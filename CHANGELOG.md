@@ -2,8 +2,10 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
-## 1.12.4 · 2026-12-23
+## 1.12.5 · 2026-12-23
 
+- Downloads, joins and repairs look up missing fields even when a private catalog entry is incomplete. The engine checks embedded recording IDs, matches subtitles supplied separately and consults Wikidata for missing or conflicting publication years.
+- Soulseek handles folders and files that combine a title and author with “by”. Completed rows show the inspected book title when available.
 - Search and Downloads each keep their scroll position when you switch tabs in the Mac app. New search results start at the top.
 - Fixed skipped repairs on gapless Nero AAC audiobooks whose chapter timestamps include encoder delay and padding. Renaming numbered tracks now preserves their positions in the playable audio. Duration and packet verification remain strict.
 

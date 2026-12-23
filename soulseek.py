@@ -20,7 +20,8 @@ import sys
 
 from net import Problem, Stalled
 from progress import PeerWait, Transfer
-from select_books import Book, CATALOG, author_matches, clean_title, matches, norm, search_match, without_sequence
+from select_books import (Book, CATALOG, author_matches, clean_title, matches, norm, search_match,
+                          separate_byline, without_sequence)
 
 LEGACY_SERVICE = "M4B Finder - Soulseek"
 APP_SERVICE = "Audiobook Downloader - Soulseek"
@@ -444,6 +445,7 @@ def identify(remote, stem, author, title):
     name = re.sub(r"\s+[\[(](?:(?:19|20)\d\d|unabridged|\d+k(?:bps)?)[\])]$", "", name, flags=re.I)
     if not norm(name):
         return
+    name, by = separate_byline(name, by, title)
     if matches(Book(name, by), author, title):
         return name, by
 

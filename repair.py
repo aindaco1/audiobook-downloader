@@ -341,7 +341,7 @@ def verify(source, target, tags, chapters, language, before, remux):
 
 def normalize(tags, *, title="", author="", reader=""):
     """Return a consistent set of MP4 library fields, preserving edition details."""
-    from select_books import Book, edition_title, norm
+    from select_books import Book, edition_title, norm, separate_byline
     def first(key):
         return str((tags.get(key) or [""])[0]).strip()
 
@@ -359,8 +359,10 @@ def normalize(tags, *, title="", author="", reader=""):
     if not title:
         use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
         title = first("©alb") if use_album and first("©alb") else raw
-    if raw and library.component(raw, "").casefold() == title.casefold():
+    if raw and (library.component(raw, "").casefold() == title.casefold()
+                or (":" in raw and norm(raw) == norm(title))):
         title = raw  # retain punctuation that cannot appear in a filename
+    title, author = separate_byline(title, author)
     title = edition_title(Book(title, author, narrator)) if title else ""
     updated = dict(tags)
     updated.update({"stik": [2], "©gen": ["Audiobook"]})

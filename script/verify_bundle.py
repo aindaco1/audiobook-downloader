@@ -39,7 +39,8 @@ def verify(app, home):
     tracks = [sources/f"{n:03}.mp3" for n in (1, 2)]
     for n, path in enumerate(tracks, 1):
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
-                        f"sine=frequency={n*350}:duration=2", "-f", "mp3", str(path)], check=True)
+                        f"sine=frequency={n*350}:duration=2", "-metadata", "publisher=Orbit Press",
+                        "-f", "mp3", str(path)], check=True)
     digest = join_audio.fingerprint(tracks)
     marker = sources/"source.sha256"
     marker.write_text("wrong")
@@ -56,6 +57,7 @@ def verify(app, home):
     result = run("get", id=0, ticket=ticket)
     assert result.get("path") == str(dest), result.get("error")
     assert result["facts"]["Published"] == "1981" and result["facts"]["Comments"] == line
+    assert result["facts"]["Title"] == "Orbit" and result["facts"]["Publisher"] == "Orbit Press"
     joined = MP4(dest)
     assert joined[LANGUAGE] == [b"English"] and result["facts"]["Language"] == "English"
     assert joined["©wrt"] == joined["©nrt"] == ["Jo Ward, Mia Lee"]

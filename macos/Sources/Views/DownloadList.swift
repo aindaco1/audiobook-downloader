@@ -75,7 +75,7 @@ struct DownloadList: View {
                     Button("Clear Completed") { store.clearCompleted() }
                 }
                 ForEach(finished.reversed()) { job in
-                    completed(job.edition.title, job.sourceLabel, job.message, job.path, job.warnings ?? [], job.facts)
+                    completed(job.completedTitle, job.sourceLabel, job.message, job.path, job.warnings ?? [], job.facts)
                 }
                 ForEach(saved, id: \.title) { item in
                     completed(item.title, item.sourceLabel, item.status, item.path, [])

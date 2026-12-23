@@ -17,7 +17,7 @@ from select_books import Book, norm, author_matches
 
 KNOWN = json.loads(Path(__file__).with_name("covers.json").read_text(encoding="utf-8"))
 LIMIT = 8 * 1024 * 1024
-HOSTS = {"m.media-amazon.com", "upload.wikimedia.org", "covers.openlibrary.org",
+HOSTS = {"m.media-amazon.com", "upload.wikimedia.org", "covers.openlibrary.org", "www.wikidata.org",
          "api.audnex.us", "openlibrary.org", "api.audible.com", "api.audible.co.uk"}
 HEADERS = {"User-Agent": "M4BFinder/1.0 (personal audiobook catalog)"}
 AUDIBLE_CATALOGS = {"US": "https://api.audible.com/1.0/catalog/products",
@@ -136,20 +136,26 @@ def lookup(url, **params):
 
 
 def matches(row, title, author):
-    return (norm(row.get("title")) == norm(title) and
+    name = row.get("title") or ""
+    subtitle = row.get("subtitle") or ""
+    return (norm(name) and norm(title) in (norm(name), norm(f"{name} {subtitle}")) and
             any(author_matches(a["name"], author) for a in row.get("authors", [])))
 
 
-def catalog_product(title, author, seconds, narrator=""):
-    """Search by title and author only. Confirm runtime and narration locally."""
+def catalog_product(title, author, seconds, narrator="", *, asin=None):
+    """An embedded ID selects the edition to check. Never substitute another recording."""
     if not title or not author or norm(author) == "unknown author":
         return
     for url in AUDIBLE_CATALOGS.values():
         params = catalog_params(title, author)
         params["response_groups"] += ",product_desc"
-        data = lookup(url, **params)
+        if asin:
+            data = lookup(url + "/" + asin, response_groups=params["response_groups"])
+            products = [data.get("product") or {}]
+        else:
+            products = lookup(url, **params).get("products", [])
         try:
-            results = [r for r in data.get("products", []) if matches(r, title, author)
+            results = [r for r in products if (not asin or r.get("asin") == asin) and matches(r, title, author)
                        and r.get("runtime_length_min") and abs(int(r["runtime_length_min"])*60-seconds) <= 90
                        and (not narrator or norm(narrator) ==
                             norm(", ".join(n["name"] for n in r.get("narrators", []))))]

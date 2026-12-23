@@ -91,6 +91,20 @@ def without_sequence(title):
     return re.sub(r"^(?:0[1-9]|\[0[1-9]\])(?:\s*[-–—_]\s*|[.)]\s+|\s+)(?=\S)", "", title.strip())
 
 
+def separate_byline(title, author, query=""):
+    """Recover a credited name when a listing repeats the whole title as the author."""
+    match = re.fullmatch(r"(.+)\s+by\s+(.+)", title, re.I)
+    if not match:
+        return title, author
+    work, name = (s.strip() for s in match.groups())
+    duplicate = norm(clean_title(author, "")) == norm(title)
+    if (norm(work) and (duplicate or (not author and norm(query) == norm(work)))
+            and not re.search(r"\b(?:read|performed|narrated|voiced)$", work, re.I)
+            and 2 <= len(name.split()) <= 6 and not re.search(r"[\d()[\]:]", name)):
+        return work, name
+    return title, author
+
+
 def clean_title(title, author):
     title = without_sequence(title)
     parts = re.split(r"\s+[-–—]\s+|\s+by\s+", title, flags=re.I)

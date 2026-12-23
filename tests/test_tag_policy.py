@@ -115,7 +115,18 @@ class TagPolicy(unittest.TestCase):
             self.assertEqual(result["©nrt"], [expected])
             self.assertEqual(result["©wrt"], [expected])
 
+    def test_combined_byline_in_both_managed_fields(self):
+        combined = "A Walk by the Sea by Ann Li"
+        tags = repair.normalize({}, title=combined, author=combined)
+        self.assertEqual(tags["©nam"], ["A Walk by the Sea"])
+        self.assertEqual(tags["©alb"], tags["©nam"])
+        self.assertEqual(tags["©ART"], ["Ann Li"])
+        self.assertEqual(tags["aART"], tags["©ART"])
+        self.assertEqual(repair.normalize(tags, title=combined, author=combined), tags)
+
     def test_titles_and_sort_fields(self):
+        punctuated = repair.normalize({"©nam": ["Orbit: The Return"]}, title="Orbit the Return")
+        self.assertEqual(punctuated["©nam"], ["Orbit: The Return"])
         title = "The Map Of A City: A Walk Through The U.S. With McKay"
         expected = "The Map of a City: A Walk Through the U.S. with McKay"
         self.assertEqual(edition_title(Book(title)), expected)
