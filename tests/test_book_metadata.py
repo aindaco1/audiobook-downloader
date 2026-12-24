@@ -61,6 +61,49 @@ class Metadata(unittest.TestCase):
             other = meta.apply({**self.tags, "asin": ["B000000000"]}, 3600, online=True)
             self.assertNotIn("©pub", other)
 
+    def test_wrong_length_listing_only_confirms_the_spoken_composer_spelling(self):
+        row = dict(asin="B123456789", title="Orbit", authors=[dict(name="Ann Li")],
+                   publisher_name="Random House Audio", runtime_length_min=100,
+                   narrators=[dict(name="Anna Preston"), dict(name="Jo Day")])
+        tags = dict(self.tags, asin=[row["asin"]], **{"©wrt": ["Anna Preston"]})
+        credits = dict(narrator="Anna Preston", publisher="Random House Audio", confirm_reader=True)
+        with patch("covers.lookup", return_value={"product": row}) as lookup:
+            self.assertFalse(meta.apply_credits(tags, credits, online=False))
+            self.assertFalse(meta.apply_credits(dict(tags, CDEK=["B999999999"]), credits, online=True))
+            lookup.assert_not_called()
+            self.assertIsNone(covers.catalog_product("Orbit", "Ann Li", 3600, asin=row["asin"]))
+            self.assertFalse(meta.apply_credits({**tags, "©nrt": ["Jo Day"]}, credits, online=True))
+            self.assertTrue(meta.apply_credits(tags, credits, online=True))
+            self.assertEqual(tags["©nrt"], ["Anna Preston"])
+        for change in (dict(title="Other"), dict(asin="B999999999"), dict(narrators=[dict(name="Jo Day")]),
+                       dict(authors=[]), dict(publisher_name="Other Press"), dict(narrators=None)):
+            with patch("covers.lookup", return_value={"product": dict(row, **change)}):
+                self.assertFalse(meta.apply_credits(tags, credits, online=True))
+
+    def test_translation_date_requires_independent_work_evidence_and_stays_fixed(self):
+        row = dict(id="Q123", label="Orbit", description="novel by Ann Li")
+        credits = dict(narrator="Anna Preston", publisher="Random House Audio",
+                       original_year="1978", translation_year="1981")
+        def claim(y):
+            return dict(mainsnak=dict(datavalue=dict(value=dict(precision=9, time=f"+{y}-01-01T00:00:00Z"))))
+        def check(rows, claims):
+            tags = dict(self.tags)
+            meta.set_publication(tags, "1981")
+            with patch("covers.lookup", side_effect=[{"search": rows}, {"claims": {"P577": claims}}]):
+                self.assertTrue(meta.apply_credits(tags, credits, online=True))
+            return tags
+        tags = check([row], [claim(1978)])
+        self.assertEqual(tags["©day"], ["1978"])
+        self.assertEqual(tags[meta.PREVIOUS], [b"2020-01-02", b"1981"])
+        with patch("book_metadata.published_work", return_value=dict(year="1981", logline=LINE)):
+            self.assertEqual(meta.apply(tags, 3600, online=True)["©day"], ["1978"])
+        for claims in ([], [claim(1981)], [claim(1978), claim(1981)], [{}]):
+            self.assertEqual(check([row], claims)["©day"], ["1981"])
+        for rows in ([dict(row, description="film by Ann Li")], [row, dict(row, id="Q456")]):
+            self.assertEqual(check(rows, [claim(1978)])["©day"], ["1981"])
+        (self.home/"book-metadata.json").write_text(json.dumps([dict(title="Orbit", author="Ann Li", year=1981)]))
+        self.assertEqual(check([row], [claim(1978)])["©day"], ["1981"])
+
     def test_managed_filename_label_does_not_hide_work_or_recording(self):
         import repair
         tags = repair.normalize(self.tags, title="Orbit (Novel)", author="Ann Li")

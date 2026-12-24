@@ -142,6 +142,22 @@ def matches(row, title, author):
             any(author_matches(a["name"], author) for a in row.get("authors", [])))
 
 
+def credited_reader(asin, title, author, publisher, reader):
+    """Check one spoken spelling only. Never import the listing's other credits or timing."""
+    if not asin or not title or not author or not reader:
+        return False
+    for url in AUDIBLE_CATALOGS.values():
+        row = lookup(url + "/" + asin, response_groups=catalog_params(title, author)["response_groups"]).get("product")
+        if not isinstance(row, dict) or row.get("asin") != asin:
+            continue
+        try:
+            return bool(matches(row, title, author) and norm(row.get("publisher_name")) == norm(publisher)
+                        and any(norm(r["name"]) == norm(reader) for r in row.get("narrators", [])))
+        except (TypeError, KeyError, AttributeError):
+            return False
+    return False
+
+
 def catalog_product(title, author, seconds, narrator="", *, asin=None):
     """An embedded ID selects the edition to check. Never substitute another recording."""
     if not title or not author or norm(author) == "unknown author":

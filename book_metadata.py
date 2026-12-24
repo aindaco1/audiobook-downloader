@@ -185,24 +185,43 @@ def work(title, author):
             return matches[0]
 
 
-def wikidata_year(title, author):
+def wikidata_year(title, author, *, check_publication=False):
     """Accept a single year explicitly attributed to this work and writer, never an adaptation."""
     data = covers.lookup("https://www.wikidata.org/w/api.php", action="wbsearchentities",
                          search=title, language="en", limit=30, format="json")
     rows = data.get("search")
     if not isinstance(rows, list):
         return
-    years = set()
+    years, works = set(), set()
     for row in rows:
         if not isinstance(row, dict) or norm(text(row.get("label"))) != norm(title):
             continue
         description = text(row.get("description"))
+        if check_publication and re.fullmatch(r"Q\d+", text(row.get("id"))):
+            byline = re.fullmatch(r"(?:novel|novella|book|short story|memoir|play) by (.+)", description, re.I)
+            if byline and norm(byline[1]) == norm(author):
+                works.add(row["id"])
         description = re.sub(r"^(.+?) by (?:the \w+ author )?(.+), first published in (\d{4})$",
                              r"\3 \1 by \2", description)
         match = re.fullmatch(r"(\d{4}) (?:novel|novella|book|short story|memoir|play) by (.+)",
                              description, re.I)
         if match and norm(match[2]) == norm(author) and year(match[1]):
             years.add(match[1])
+    if len(works) > 1:
+        return
+    if works:
+        claims = covers.lookup("https://www.wikidata.org/w/api.php", action="wbgetclaims",
+                               entity=works.pop(), property="P577", format="json")
+        try:
+            for claim in claims["claims"]["P577"]:
+                if claim.get("rank") == "deprecated":
+                    continue
+                value = claim["mainsnak"]["datavalue"]["value"]
+                if value["precision"] < 9 or not re.match(r"^\+\d{4}-", value["time"]):
+                    return
+                years.add(value["time"][1:5])
+        except (KeyError, TypeError, AttributeError):
+            return
     if len(years) == 1:
         return years.pop()
 
@@ -239,6 +258,43 @@ def published_work(title, author):
         if record.get("key") == key and norm(text(record.get("title"))) == norm(title):
             info["logline"] = synopsis(record.get("description"))
     return info
+
+
+def set_publication(tags, published):
+    previous = list(tags.get(PREVIOUS, []))
+    for key in list(tags):
+        if key == "©day" or key.casefold() == YEAR.casefold():
+            for old in tags.pop(key):
+                if text(old) and text(old) != published:
+                    previous.append(text(old).encode())
+    if previous:
+        tags[PREVIOUS] = list(dict.fromkeys(previous))
+    tags["©day"] = [published]
+    tags[YEAR] = [published.encode()]
+
+
+def apply_credits(tags, credits, *, online):
+    """Keep a conflicting credit. Treat the cast of another cut as spelling evidence only."""
+    reader = credits["narrator"]
+    if first(tags, "©nrt") not in ("", reader):
+        return False
+    title, author = first(tags, "©nam"), first(tags, "©ART")
+    if credits.get("publisher") == "Random House Audio":
+        if norm(first(tags, "©pub")) not in ("", "penguin random house audio", "random house audio"):
+            return False
+    if credits.get("confirm_reader"):
+        if not online or not covers.credited_reader(chapters.identifier(tags), title, author,
+                                                    credits["publisher"], reader):
+            return False
+    standardize(tags, [reader])
+    tags.setdefault("©pub", [credits["publisher"]])
+    original = year(credits.get("original_year"))
+    translated = year(credits.get("translation_year"))
+    if (online and original and translated and original < translated
+            and first(tags, "©day") == translated and not year((work(title, author) or {}).get("year"))
+            and wikidata_year(title, author, check_publication=True) == original):
+        set_publication(tags, original)
+    return True
 
 
 def apply(tags, seconds, *, online=False, listed_title=""):
@@ -285,17 +341,13 @@ def apply(tags, seconds, *, online=False, listed_title=""):
         evidence = library_records.match(title, author)
         if evidence and norm(evidence[2]) == norm(title) and evidence[4] and int(published) > evidence[4]:
             published = None
+        # A later translation already displaced by a verified original may
+        # still be the only exact English title in the work search.
+        current = year(first(tags, YEAR))
+        if published and current and current < published and published.encode() in tags.get(PREVIOUS, []):
+            published = None
     if published:
-        previous = list(tags.get(PREVIOUS, []))
-        for key in list(tags):
-            if key == "©day" or key.casefold() == YEAR.casefold():
-                for old in tags.pop(key):
-                    if text(old) and text(old) != published:
-                        previous.append(text(old).encode())
-        if previous:
-            tags[PREVIOUS] = list(dict.fromkeys(previous))
-        tags["©day"] = [published]
-        tags[YEAR] = [published.encode()]
+        set_publication(tags, published)
     if text(info.get("series")):
         tags[FREE+"SERIES"] = [text(info["series"]).encode()]
         if re.fullmatch(r"\d+(?:\.\d+)?", str(info.get("position"))):

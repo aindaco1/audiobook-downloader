@@ -261,6 +261,68 @@ class PostProcessing(unittest.TestCase):
             result = speech_check.analyze("sample", 600, [label], False, "Nightflight", 560, author="Sam Li")
             self.assertEqual(result["credits"], expected)
 
+    def test_penguin_credits_need_a_matching_book_and_a_single_reader(self):
+        from speech_check import penguin_credits
+        intro = "Penguin Random House Audio presents. Orbit. A novel. By Ann Diaz. Narrated by Anna Preston."
+        end = "This is Anna Preston. We hope you have enjoyed this unabridged production of Orbit, a novel by Ann Diaz."
+        def match(a, b, name="Anna Preston"):
+            return penguin_credits("Orbit", "Ann Díaz", name, a, b)
+        self.assertEqual(match(intro, end), dict(narrator="Anna Preston", publisher="Random House Audio"))
+        self.assertTrue(match(intro.replace("Preston", "Preton"), end.replace("Diaz", "Dias"))["confirm_reader"])
+        for field in ("Orbit", "Ann", "Anna", "Preston"):
+            self.assertIsNone(match(intro.replace(field, "Other"), end))
+            self.assertIsNone(match(intro, end.replace(field, "Other")))
+        for name in ("", "Anna Preston, Jo Day", "Dana Preston"):
+            self.assertIsNone(match(intro, end, name))
+        self.assertIsNone(match(intro + " And Jo Day.", end))
+
+    def test_credits_require_a_short_verified_continuation(self):
+        import speech_check
+        last = dict(start=545, title="Credits", end=575)
+        report = dict(chapters=[last], duration=600)
+        self.assertEqual(speech_check.credit_start(report), 545)
+        tail = "Copyright 1978 by Books. Production copyright 2020 Penguin Random House LLC. All rights reserved."
+        notice = "Text copyright 1981. Originally published in Spanish as Obra. Copyright 1978 by Books."
+        def check(marker, *clips):
+            return speech_check.penguin_ending([marker], 600, 545, Mock(side_effect=clips))
+        self.assertEqual(check(last, tail, notice), dict(extend_credits=True, original_year="1978", translation_year="1981"))
+        for text in ("", "Chapter 2. " + tail, tail + " Bonus chapter.", tail.replace("Penguin", "Other")):
+            self.assertFalse(check(last, text))
+        for marker in (dict(last, title="Chapter 9"), dict(last, end=600), dict(last, end=565)):
+            self.assertFalse(check(marker))
+        for text in ("", notice.replace("1978", "1977"), notice.replace("1981", "1970")):
+            self.assertEqual(check(last, tail, text), dict(extend_credits=True))
+
+    def test_automatic_credit_repair_preserves_packets_and_all_chapter_starts(self):
+        import preferences
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            path = home / "Orbit.m4b"
+            labels = [dict(title="Night Watch", start=0, end=305), dict(title="Credits", start=305, end=335)]
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=360:sample_rate=8000",
+                            "-f", "ffmetadata", "-i", "pipe:0", "-map", "0:a", "-map_chapters", "1",
+                            "-metadata", "title=Orbit", "-metadata", "artist=Ann Li", "-metadata", "composer=Anna Preston",
+                            "-metadata:s:a:0", "language=eng", "-c:a", "aac", "-f", "ipod", path],
+                           input=repair.chapter_metadata(labels), check=True)
+            self.assertEqual(audio.inspect(path)["chapters"], labels)
+            fingerprint = repair.packet_hash(path)
+            intro = "Penguin Random House Audio presents Orbit by Ann Li, narrated by Anna Preston."
+            end = "This is Anna Preston. We hope you have enjoyed this unabridged production of Orbit by Ann Li."
+            tail = "Production copyright 2020 Penguin Random House LLC. All rights reserved."
+            prefs = dict(preferences.settings(), trashOriginals=False, trimSilence=False)
+            with patch("preferences.settings", return_value=prefs), patch("speech_check.BUNDLED", True), \
+                    patch("speech_check.native_recognizer") as native, patch("chapters.enrich", return_value=None), \
+                    patch("speech_check.suggest") as worker:
+                import speech_check
+                native.return_value = Mock(side_effect=["en", "en", "en", intro, intro, end, tail, ""])
+                worker.side_effect = lambda p, r, **k: speech_check.analyze(
+                    p, r["duration"], r["chapters"], False, "Orbit", k["closing"], k["composer"], "Ann Li")
+                result = repair.run(path, names=True)
+            self.assertEqual(result["report"]["chapters"], [labels[0], dict(labels[1], end=360)])
+            self.assertEqual(MP4(path)["©nrt"], ["Anna Preston"])
+            self.assertEqual(repair.packet_hash(path), fingerprint)
+            self.assertEqual(repair.packet_hash(result["backup"]), fingerprint)
+
     def test_no_second_pass_for_an_accepted_plan_or_no_spoken_headings(self):
         for cues in (["Chapter one", "Chapter 2", "Chapter III", "Chapter four"], ["Music"] * 4):
             cue = Mock(side_effect=cues)

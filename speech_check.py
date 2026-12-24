@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import unicodedata
 
 BUNDLED = getattr(sys, "frozen", False)
 MEDIA = Path(sys.executable).parent.parent / "Media"
@@ -168,8 +169,75 @@ def credit_start(report):
     """Use a named closing marker, never a guessed offset inside the story."""
     return next((c["start"] for c in reversed(report["chapters"])
                  if 0 < report["duration"] - c["start"] <= 180
-                 and re.fullmatch(r"(?:\d{1,3}-\d{1,3} )?(?:the end|end credits|closing credits|outro)",
+                 and re.fullmatch(r"(?:\d{1,3}-\d{1,3} )?(?:the end|(?:end |closing )?credits|outro)",
                                   c["title"].strip(), re.I)), None)
+
+
+def short_credits(report):
+    """Only inspect a short uncovered ending after a final, named credit."""
+    if not report["chapters"]:
+        return False
+    last = report["chapters"][-1]
+    return (last["title"].strip().casefold() in ("credits", "end credits", "closing credits")
+            and 1 < report["duration"] - last["end"] <= 30
+            and 0 < last["start"] < last["end"] and report["duration"] - last["start"] <= 90)
+
+
+def penguin_credits(title, author, composer, opening, closing):
+    """Compare the spoken book and reader to a single embedded spelling."""
+    # This module also runs in an isolated interpreter without the project imports.
+    def words(value):
+        folded = unicodedata.normalize("NFKD", value.casefold())
+        return " ".join(re.findall(r"[^\W_]+", "".join(c for c in folded if not unicodedata.combining(c))))
+
+    if not title or not author or not re.fullmatch(r"[^\W\d_]+ [^\W\d_]+", composer):
+        return
+    intro = re.fullmatch(r"penguin random house audio presents (.+) narrated by (\w+ \w+)", words(opening))
+    end = re.fullmatch(r"this is (\w+ \w+) we hope you have enjoyed this unabridged production of (.+)",
+                       words(closing))
+    if not intro or not end:
+        return
+    book = words(title)
+    writer = words(author)
+    if not book or not writer or intro[1] not in (f"{book} by {writer}", f"{book} a novel by {writer}"):
+        return
+    # A second transcription can hear an author's z as s. Require the exact
+    # title and the exact opening byline before allowing that substitution.
+    alternate = intro[1].removesuffix(writer) + writer.replace("z", "s")
+    if end[2] != intro[1] and (writer.count("z") != 1 or end[2] != alternate):
+        return
+    name = words(composer)
+    result = {"narrator": composer, "publisher": "Random House Audio"}
+    if intro[2] != name or end[1] != name:
+        # Two approximate surnames are only a candidate. Require independent
+        # confirmation of the complete name from the embedded edition ID.
+        given, surname = name.split(" ", 1)
+        for heard in (intro[2], end[1]):
+            first, last = heard.split()
+            if (first != given or min(len(last), len(surname)) < 5 or
+                    last[0] != surname[0] or last[-3:] != surname[-3:]):
+                return
+        result["confirm_reader"] = True
+    return result
+
+
+def penguin_ending(labels, duration, closing, cue):
+    """Require a continuation of the credit notice through the end of the file."""
+    if not labels or closing != labels[-1]["start"] or not short_credits(dict(chapters=labels, duration=duration)):
+        return {}
+    end = labels[-1]["end"]
+    tail = cue(end, duration - end, 110)
+    if not re.fullmatch(r"(?:copyright \d{4}\b.{0,120}?)?production copyright,? \d{4}[.,]? "
+                        r"penguin random house\b.{0,240}\ball rights reserved[.!]?", tail, re.I):
+        return {}
+    result = {"extend_credits": True}
+    # Overlap the final notice to separate translation, original and audio dates.
+    notice = cue(max(closing, end - 15), 30, 110)
+    dates = re.search(r"\btext copyright (\d{4})\b.{0,80}?\boriginally published in \w+ as "
+                      r".{1,125}?\bcopyright (\d{4})\b", notice, re.I)
+    if dates and dates[2] < dates[1] and re.match(r"copyright " + dates[2] + r"\b", tail, re.I):
+        result["translation_year"], result["original_year"] = dates.groups()
+    return result
 
 
 def random_house_credits(title, author, opening, closing):
@@ -303,7 +371,11 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
         plan = infer_chapters([c["title"] for c in labels], [cue(c["start"]) for c in labels])
     if closing is not None and lang == "en" and "credits" not in changes:
         opening = cue(0, 24, 80)
-        if author and opening.casefold().startswith("random house audio presents "):
+        if author and composer and opening.casefold().startswith("penguin random house audio presents"):
+            match = penguin_credits(title, author, composer, cue(0, 12, 110), cue(closing, 10, 110))
+            if match:
+                match.update(penguin_ending(labels, duration, closing, cue))
+        elif author and opening.casefold().startswith("random house audio presents "):
             match = random_house_credits(title, author, cue(0, 28, 80), cue(closing, 10, 80))
         else:
             match = spoken_credits(title, opening, cue(closing, 24, 80), composer)

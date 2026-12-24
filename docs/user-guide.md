@@ -162,6 +162,10 @@ For English recordings from Recorded Books, the app can fill in missing credits 
 
 The app also checks Outro markers, including numbered disc tracks. For Random House Audio, the opening must identify the title, author and reader. The reader must identify themselves at the end and name the same author and edition. A repeated anniversary edition can confirm a small spelling difference in the closing title.
 
+For Penguin Random House Audio, the app can check a final **Credits** marker against the opening and the name in Composer. If the spoken surname is uncertain, the same reader must appear in the catalog entry for the file’s embedded ID. This lets a shorter recording keep its own narrator when the catalog also credits an introduction. The app extends the final marker only when it can confirm that up to 30 seconds of unmarked audio finishes the closing notice. Chapter starts stay in place.
+
+If the spoken credits identify an earlier original publication and a later translation, the earlier year also needs a matching Wikidata publication record. A year in your private catalog takes priority.
+
 The Mac app includes multilingual Whisper base and checks speech offline. The app never uploads audio or saves transcripts. The [terminal](terminal.md) still uses a local Python installation of `openai-whisper` with `~/.cache/whisper/base.pt`. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 
 **Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine saves the tracks in **M4B Originals** before conversion, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter.

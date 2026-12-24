@@ -465,7 +465,9 @@ def verify(source, target, tags, chapters, language, before, remux, *, trim=None
     edited = multiple_edits(source)
     if edited and edited != multiple_edits(target):
         raise Problem("Playback edits changed. Original retained.")
-    after = audio.inspect(target, full=bool(trim or edited))
+    extended = (remux and before["chapters"] and chapters and
+                chapters[-1]["end"] > before["chapters"][-1]["end"] + 1)
+    after = audio.inspect(target, full=bool(trim or edited or extended))
     if current.tags != tags or extra_copyright(target):
         raise Problem("Tag or artwork verification failed.")
     if after["stream_language"] != (language or before["stream_language"]):
@@ -633,19 +635,21 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
             rule = dict(rule, chapters=plan)
     discover = names and missing and not rule.get("chapters")
     closing = None
-    if not book_metadata.first(tags, "©nrt") or not book_metadata.first(tags, "©pub"):
+    extend = False
+    short = names and not rule.get("chapters") and speech_check.short_credits(before)
+    if short or not book_metadata.first(tags, "©nrt") or not book_metadata.first(tags, "©pub"):
         closing = speech_check.credit_start(before)
     automatic = speech_check.BUNDLED and names and (
         closing is not None or not before["metadata"].get("language") or speech_check.numbered(before["chapters"]))
     if listen or discover or automatic:
         progress("Checking spoken language and chapter headings locally…")
         try:
+            composer = book_metadata.first(tags, "©wrt") if len(tags.get("©wrt", [])) == 1 else ""
             speech = speech_check.suggest(path, before, check_numbers=not rule.get("chapters"), discover=discover,
-                                          closing=closing, composer=book_metadata.first(tags, "©wrt"))
+                                          closing=closing, composer=composer)
             credits = speech.pop("credits", None)
-            if credits and book_metadata.first(tags, "©nrt") in ("", credits["narrator"]):
-                book_metadata.standardize(tags, [credits["narrator"]])
-                tags.setdefault("©pub", [credits["publisher"]])
+            if credits and book_metadata.apply_credits(tags, credits, online=lookup):
+                extend = short and credits.get("extend_credits") and not speech.get("chapters")
             if not (listen or automatic):
                 speech.pop("language", None)
             rule = {**speech, **rule}
@@ -661,6 +665,8 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         if image:
             tags["covr"] = [image]
     chapters = chapter_plan(before, rule.get("chapters"))
+    if extend:
+        chapters[-1]["end"] = before["duration"]
     if labels := chapter_names.normalize(chapters):
         rule = dict(rule, chapters={**rule.get("chapters", {}), "titles": labels})
     if names and not (rule.get("chapters") or {}).get("asin") and len(chapters) > 1:

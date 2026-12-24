@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.5 · 2026-12-24
+
+- Recover a missing narrator from matching Penguin Random House Audio announcements and the embedded Composer credit. An uncertain spelling also needs confirmation from the exact catalog ID. A longer listing cannot supply extra readers.
+- Extend a short Credits marker through a verified closing notice without moving chapter starts. Check an earlier original publication year heard in translation credits against the work's publication record.
+
 ## 1.19.4 · 2026-12-24
 
 - Repair metadata on older QuickTime audiobooks with multiple playback edits. The app verifies the stored audio packets and the playback instructions separately, so repeated decoder timestamps at a splice no longer block a safe tag repair.
