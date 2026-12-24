@@ -30,6 +30,8 @@ def facts(b):
     count = len(b.files)
     details = {**b.reported, "Language": b.lang, "Edition": b.edition.capitalize(),
                "Files": f"{count} M4B" + (" files" if count > 1 else "") if count else ""}
+    if not b.parts and any(not f.lower().endswith(".m4b") for f in b.files):
+        details["Files"] = f"{count} mixed audio files"
     if b.parts:
         details["Files"] = f"{b.parts} {b.track_format.upper()} tracks"
         details["Output"] = "One M4B · 128 kb/s AAC"
@@ -233,11 +235,12 @@ def main():
     commands = parser.add_subparsers(dest="command")
     prefs = preferences.settings()
     commands.add_parser("network", help="Check provider connectivity")
-    wishes = commands.add_parser("wishlist", help="List, add, remove or clear saved titles")
-    wishes.add_argument("action", choices=("list", "add", "remove", "clear"), nargs="?", default="list")
-    wishes.add_argument("value", nargs="?", help="Title to add or item ID to remove")
+    wishes = commands.add_parser("wishlist", help="Manage active wishes and import or export CSV")
+    wishes.add_argument("action", choices=("list", "add", "remove", "clear", "import", "export", "clear-completed"),
+                        nargs="?", default="list")
+    wishes.add_argument("value", nargs="?", help="Title, item ID or CSV file")
     wishes.add_argument("--author", default="")
-    wishes.add_argument("--yes", action="store_true", help="Confirm clearing the entire wishlist")
+    wishes.add_argument("--yes", action="store_true", help="Confirm clearing the selected list")
     lookup = commands.add_parser("find", help="Search by author, title or both")
     lookup.add_argument("--author", default="")
     lookup.add_argument("--title", default="")
@@ -290,15 +293,20 @@ def main():
         for row in network.check():
             print(network.describe(row))
     elif args.command == "wishlist":
-        if args.action == "clear" and not args.yes:
-            parser.error("Use wishlist clear --yes to clear all wishlist items.")
-        if bool(args.value) != (args.action in ("add", "remove")):
-            parser.error("Supply a title for add or an item ID for remove.")
-        rows = wishlist.edit(args.action, title=args.value, author=args.author, ident=args.value)
+        if args.action in ("clear", "clear-completed") and not args.yes:
+            parser.error(f"Use wishlist {args.action} --yes to confirm.")
+        if bool(args.value) != (args.action in ("add", "remove", "import", "export")):
+            parser.error("Supply a title for add, an ID for remove or a CSV file for import or export.")
+        command = "clearCompleted" if args.action == "clear-completed" else args.action
+        result = wishlist.update(command, title=args.value, author=args.author, ident=args.value, path=args.value)
+        if "message" in result:
+            print(result["message"])
+            return
+        rows = result["wishes"]
         for row in rows:
             print(row["id"], safe(row["title"]), safe(row["author"]), "✓" if row["owned"] else "")
         if not rows:
-            print("Wishlist is empty.")
+            print("No active wishes.")
     elif args.command == "find":
         search(Client(), args)
     elif args.command == "soulseek":

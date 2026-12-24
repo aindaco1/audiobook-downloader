@@ -2,6 +2,13 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.0 · 2026-12-24
+
+- Import a CSV of titles and authors into [Wishlist](https://github.com/aindaco1/audiobook-downloader/blob/v1.19.0/docs/user-guide.md#keep-a-wishlist) and export active wishes. Imports skip duplicates across Active and Completed.
+- Use **Check & queue now** or enable automatic checks while the Mac app is open. The interval defaults to 12 hours. Each check skips books already in your library or download queue.
+- Queue the largest matching single M4B with a listed size. Chapter details and metadata break ties. Review uncertain matches individually.
+- Keep verified wishes in **Completed**, newest first. Clear either Wishlist table independently of your files and Downloads history.
+
 ## 1.18.0 · 2026-12-23
 
 - Compare a book with selected Harvard LibraryCloud and Library of Congress records. The new [catalog command](https://github.com/aindaco1/audiobook-downloader/blob/v1.18.0/docs/terminal.md#optional-library-records) imports files or runs an explicit Harvard search.

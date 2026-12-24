@@ -89,6 +89,12 @@ class ListingFacts(unittest.TestCase):
         tiny = self.bay_book(rows.replace("1.2 GB", "1 MB").replace("0.3 GB", "512 KBs"))
         self.assertEqual(tiny.reported["Size"], "≈1.50 MB")
 
+    def test_extra_audio_never_looks_like_a_single_m4b(self):
+        audio = "<tr><td>Book.m4b 500 MB</td></tr>"
+        for extra in ("sample.mp3", "disc.wav", "part.m4a", "track.opus", "other.m4b"):
+            self.assertFalse(self.bay_book(audio + f"<tr><td>{extra} 2 MB</td></tr>").single_m4b)
+        self.assertTrue(self.bay_book(audio + "<tr><td>Cover.jpg 20 KB</td></tr>").single_m4b)
+
     def test_shelf_merge_prefers_exact_bytes_and_marks_estimates(self):
         key = "b"*40
         listing = dict(hash=key, title="Orbit", author="Jo", rating=4.55, ratingCount=831,

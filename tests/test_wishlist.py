@@ -1,10 +1,12 @@
+import csv
 import json
+import uuid
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cli
 import engine
@@ -64,7 +66,7 @@ class Wishlist(unittest.TestCase):
         self.home = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(preferences, "HOME", self.home))
         self.enterContext(patch.object(preferences, "CACHE", self.home/"cache"))
-        self.book = Book("Orbit", "A. Writer", lang="English", files=["Orbit.m4b"], direct="https://example.org/")
+        self.book = Book("Orbit", "A. Writer", lang="English", files=["Orbit.m4b"], size=100, direct="https://example.org/")
         self.enterContext(patch("book_actions.shortlist", return_value=[self.book, replace(self.book, author="A Writer")]))
         (self.home/"settings.json").write_text(json.dumps({"download": str(self.home)}))
 
@@ -85,6 +87,87 @@ class Wishlist(unittest.TestCase):
         path.write_text("{")
         self.assertRaises(Problem, wishlist.edit, "add", title="Book")
         self.assertEqual(path.read_text(), "{")
+
+    def test_csv_round_trip_and_completed_rows_are_not_imported_again(self):
+        source = self.home / "input.csv"
+        source.write_text('\ufefftitle,author\r\n\n"First, ""Last""",Zoë Quinn\r\nOrbit,A Writer\n'
+                          'First Last,Zoe Quinn\nAnother,\n')
+        request = dict(action="wishlist", command="import", path=str(source))
+        result = engine.run(request)
+        self.assertEqual(result["message"], "Added 2 · Skipped 2 duplicates")
+        self.assertEqual(len(result["wishes"]), 3)
+        self.assertEqual(engine.run(request)["wishes"], result["wishes"])
+        item = wishlist.edition_entry(self.book)
+        with patch("wishlist.time.time", return_value=100):
+            self.assertEqual(wishlist.fulfill(self.book, {"metadata": {}}), [item["id"]])
+        self.assertFalse(wishlist.fulfill(self.book, {"metadata": {}}))
+        result = engine.run(request)
+        self.assertEqual(result["message"], "Added 0 · Skipped 4 duplicates")
+        self.assertEqual(result["completedWishes"][0]["completedAt"], 100)
+        self.assertEqual(result["completedWishes"][0]["author"], "A. Writer")
+        output = self.home / "active.csv"
+        with patch("sys.argv", ["m4b", "wishlist", "export", str(output)]), patch("builtins.print"):
+            cli.main()
+        with output.open(newline="") as stream:
+            self.assertEqual(list(csv.reader(stream)), [["title", "author"], ["Another", ""],
+                                                        ['First, "Last"', "Zoë Quinn"]])
+        original = output.read_bytes()
+        self.assertRaises(Problem, wishlist.update, "export", path=output)
+        self.assertEqual(output.read_bytes(), original)
+        self.assertEqual(wishlist.edit("clear"), [])
+        self.assertEqual(wishlist.update()["completedWishes"], result["completedWishes"])
+        with patch("sys.argv", ["m4b", "wishlist", "import", str(output)]), patch("builtins.print"):
+            cli.main()
+        self.assertEqual(wishlist.edit(), result["wishes"])
+        self.assertEqual(engine.run(dict(action="wishlist", command="clearCompleted"))["completedWishes"], [])
+        self.assertEqual(wishlist.edit(), result["wishes"])
+        self.assertFalse(wishlist.update()["completedWishes"])
+
+    def test_long_csv_title_keeps_the_list_readable_and_exportable(self):
+        (self.home / "Writer").mkdir()
+        title = "A" * 400
+        source = self.home / "input.csv"
+        source.write_text(f"title,author\n{title},Writer\n")
+        rows = wishlist.edit("import", path=source)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(wishlist.edit(), rows)
+        output = self.home / "export.csv"
+        wishlist.update("export", path=output)
+        self.assertIn(title, output.read_text())
+
+    def test_csv_is_validated_before_merge_and_bad_history_is_preserved(self):
+        wishlist.edit()
+        state = self.home / "wishlist.json"
+        old = state.read_bytes()
+        path = self.home / "input.csv"
+        for bad in (',Writer', 'Incomplete', 'Too,many,columns', '"unclosed,quote', 'x'*401 + ',Writer'):
+            path.write_text("title,author\nGood,Writer\n" + bad)
+            with self.subTest(row=bad), self.assertRaisesRegex(Problem, "line 3"):
+                wishlist.update("import", path=path)
+            self.assertEqual(state.read_bytes(), old)
+        for bad in (b"author,title\nWriter,Title", b"title,author\nA,\xff", b""):
+            path.write_bytes(bad)
+            self.assertRaises(Problem, wishlist.update, "import", path=path)
+            self.assertEqual(state.read_bytes(), old)
+        bad = json.dumps([dict(wishlist.edition_entry(self.book), completedAt="no")])
+        state.write_text(bad)
+        self.assertRaises(Problem, wishlist.edit, "clearCompleted")
+        self.assertEqual(state.read_text(), bad)
+
+    def test_newest_first_and_concurrent_import_never_reactivates_a_completion(self):
+        source = self.home / "wishes.csv"
+        source.write_text("title,author\nOrbit,A Writer\nExtra,Writer\n")
+        wishlist.edit("add", title="Next", author="Writer")
+        with patch("wishlist.time.time", return_value=50):
+            wishlist.fulfill(Book("Next", "Writer"), {"metadata": {}})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending = pool.submit(wishlist.update, "import", path=source)
+            wishlist.fulfill(self.book, {"metadata": {}})
+            pending.result()
+        self.assertEqual([r["title"] for r in wishlist.edit()], ["Extra"])
+        self.assertEqual([r["title"] for r in wishlist.update()["completedWishes"]], ["Orbit", "Next"])
+        self.assertEqual(len(wishlist.edit("add", title="Orbit", author="A. Writer")), 2)
+        self.assertEqual(len(wishlist.update()["completedWishes"]), 1)
 
     def test_only_matching_work_and_title_only_wishes_leave_the_list(self):
         wishlist.edit("add", title="Orbit")
@@ -120,6 +203,9 @@ class Wishlist(unittest.TestCase):
                 self.assertTrue(wishlist.edit())
             queue.write_text(json.dumps(dict(items=[item])))
             self.assertEqual(wishlist.edit(), [])
+            self.assertEqual(len(wishlist.update()["completedWishes"]), 1)
+            wishlist.edit("clearCompleted")
+            self.assertEqual(wishlist.update()["completedWishes"], [])
             self.assertEqual(path.read_bytes(), b"existing")
 
     def test_wishlist_error_does_not_fail_verified_download(self):
@@ -193,6 +279,63 @@ class Wishlist(unittest.TestCase):
             result = engine.run(request)
         self.assertEqual(len(result["books"]), 6)
         self.assertIsNone(result["recommendedID"])
+
+    def test_largest_audio_then_chapters_then_evidence_and_stable_release(self):
+        rich = replace(self.book, chapters="12", named=True, tags=True, cover=True, narrator="Jo", seconds=300)
+        big = replace(self.book, size=101, lang="Spanish")
+        bad = [replace(rich, size=900, **kw) for kw in (
+            dict(title="Orbit: A Return"), dict(edition="abridged"), dict(edition="dramatized"),
+            dict(chapters="1"), dict(parts=2), dict(files=[]), dict(files=["a.m4b", "b.wav"]),
+            dict(lang=""), dict(lang="French"), dict(author="Another Writer"))]
+        def choice(*books):
+            return self.page(list(books), author="A Writer")["recommendedID"]
+        self.assertEqual(choice(rich, big, *bad), 1)
+        self.assertEqual(choice(replace(rich, named=False, chapters="50"), replace(self.book, chapters="named")), 1)
+        self.assertEqual(choice(replace(rich, narrator="", chapters="60"), rich), 1)
+        self.assertEqual(choice(replace(rich, release="z"), replace(rich, release="a")), 1)
+        self.assertIsNone(choice(replace(rich, size=0, reported={"Torrent total": "2 GB"})))
+        self.assertEqual(choice(rich, replace(self.book, size=0, reported={"Size": "2 MB"})), 1)
+        self.assertEqual(choice(big, replace(rich, size=0)), 0)
+        self.assertIsNone(wishlist.recommend([rich], [engine.offer(rich, 0)], "Orbit", "", {"bay": "offline"}))
+
+    def test_removed_wish_cannot_queue_on_late_search_result(self):
+        wish, = wishlist.edit()
+        request = dict(action="find", field="title", query="Orbit", author="A. Writer",
+                       expanded=False, queue=True, literal=True, wishID=wish["id"])
+        def remove(*args, **kwargs):
+            wishlist.edit("remove", ident=wish["id"])
+            return [[self.book]], 0, False
+        with patch("finder.find", side_effect=remove) as find:
+            self.assertIsNone(engine.run(request)["recommendedID"])
+            self.assertEqual(engine.run(request)["books"], [])
+            find.assert_called_once()
+
+    def test_wishlist_get_stays_on_selected_file_and_skips_both_fallbacks(self):
+        wish, = wishlist.edit()
+        book = replace(self.book, direct="", magnet="magnet:test", release="a"*40)
+        page = self.page([book, replace(book, size=10, release="b"*40)], wishID=wish["id"], author=wish["author"])
+        get = dict(action="get", job=str(uuid.uuid4()), ticket=page["ticket"], id=0, wishID=wish["id"])
+        with patch("peer.probe", return_value=Mock(ready=False, lines=lambda: ["No peers"])), \
+             patch("fallback.alternatives") as alternate, patch("audio.download", side_effect=Stalled("Idle")) as transfer:
+            self.assertIn("prompt", engine.run(get))
+            self.assertRaises(Problem, engine.run, dict(get, id=1))
+            transfer.assert_not_called()
+            self.assertRaises(Stalled, engine.run, dict(get, force=True))
+            alternate.assert_not_called()
+        self.assertTrue(wishlist.edit())
+
+    def test_interval_and_switch_validate_independently(self):
+        path = self.home / "settings.json"
+        for hours in (None, 0, -1, False, 1.25, "abc"):
+            path.write_text(json.dumps(dict(wishlistIntervalHours=hours, wishlistAutoCheck="true")))
+            opts = preferences.settings()
+            self.assertEqual(opts["wishlistIntervalHours"], 12)
+            self.assertFalse(opts["wishlistAutoCheck"])
+        path.write_text(json.dumps(dict(wishlistIntervalHours=3, wishlistAutoCheck=True, wishlistNextCheck=123.5)))
+        opts = preferences.settings()
+        self.assertTrue(opts["wishlistAutoCheck"])
+        self.assertEqual(opts["wishlistIntervalHours"], 3)
+        self.assertEqual(opts["wishlistNextCheck"], 123.5)
 
     def test_only_soulseek_transfer_stalls_are_retryable(self):
         book = replace(self.book, soul="peer", path="Orbit.m4b", direct="")

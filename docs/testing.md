@@ -50,10 +50,11 @@ After assembling the bundle, run the [offline scenario](../script/verify_bundle.
 .venv/bin/python script/verify_bundle.py "${BUILD_DIR:-dist}/Audiobook Downloader.app"
 ~~~
 
-Expect the helper to reject changed sources and identical audio while preserving three wishes. With valid sources it should create one two-chapter book, remove the matching author and title-only wishes, retain the other author, and leave the originals unchanged. Re-adding a wish and inspecting the output must keep the wish.
+Expect the helper to reject changed sources and identical audio while preserving three wishes. With valid sources it should create one two-chapter book, move the matching author and title-only wishes to Completed, retain the other author, and leave the originals unchanged. Re-adding a wish and inspecting the output must keep the wish.
 
 ## Manual acceptance
 
+- Import the same CSV twice, check once, pause one job and verify another. Relaunch and reimport. Export only the active wish. Clear Wishlist and Downloads histories in both orders and check the other history and saved file each time. Confirm an overdue check runs once after wake.
 - In Search, add a wish and check that saving alone starts no transfer. Find editions. Exercise a pause, restart and resume. Verify the chosen edition, provider, output path and wish after completion.
 - Check Settings and Network for the same account controls and compare the saved username with the terminal. Distinguish enabled, connected and eligible files. Test a rejected replacement using a fake account backend. Never delete a real user's generated login to test the dialog.
 - With **Stay connected** on, check for one idle login after launch. Try a terminal search, change sharing, then quit. Check that the app session closes. Repeat with the option off and check that launching leaves Soulseek idle.

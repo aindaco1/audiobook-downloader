@@ -9,6 +9,17 @@ struct Options: Codable, Equatable {
     var originals: String?
     var trashOriginals: Bool?
     var trimSilence: Bool?
+    var wishlistAutoCheck: Bool?
+    var wishlistIntervalHours: Int?
+    var wishlistNextCheck: TimeInterval?
+    var checksWishlist: Bool {
+        get { wishlistAutoCheck == true }
+        set { wishlistAutoCheck = newValue }
+    }
+    var checkHours: Int {
+        get { wishlistIntervalHours.flatMap { $0 > 0 ? $0 : nil } ?? 12 }
+        set { wishlistIntervalHours = newValue > 0 ? newValue : 12 }
+    }
     var trimmingEnabled: Bool {
         get { trimSilence ?? true }
         set { trimSilence = newValue }
@@ -50,6 +61,7 @@ struct Options: Codable, Equatable {
 struct Wish: Decodable, Identifiable {
     let id, title, author: String
     let cached, owned: Bool
+    var completedAt: TimeInterval?
 }
 
 struct Edition: Codable, Identifiable {
@@ -61,6 +73,7 @@ struct Edition: Codable, Identifiable {
     var facts: [String: String]?
     var completedBytes: Int?
     var singleM4B: Bool?
+    var workID: String?
     var action: String {
         switch route {
         case "Saved": return "Inspect"
@@ -119,6 +132,7 @@ struct Event: Decodable {
     var settings: Options?
     var enabled: Bool?
     var wishes: [Wish]?
+    var completedWishes: [Wish]?
     var removedWishIDs: [String]?
     var recommendedID: Int?
     var books: [Edition]?
@@ -146,6 +160,7 @@ struct Download: Codable, Identifiable {
     let edition: Edition
     let ticket: String
     var force: Bool
+    var wishID: String?
     var stage: Stage = .queued
     var message = "Queued"
     var fraction: Double?

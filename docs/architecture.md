@@ -19,11 +19,13 @@ The [app–engine contract](cli-app-contract.md) documents requests, events, set
 1. [search_query.py](../search_query.py) parses partial terms, phrases and Boolean operators. [finder.py](../finder.py) dispatches provider queries and applies local checks. [net.py](../net.py) manages requests and caches.
 2. [shelf.py](../shelf.py), [bay.py](../bay.py), [golden.py](../golden.py) and [soulseek.py](../soulseek.py) turn provider data into the shared `Book` model in [select_books.py](../select_books.py). Treat unknown fields as unknown. Listing facts can differ from verified media facts.
 3. Selection groups editions by work. [library.py](../library.py) owns path components. [book_actions.py](../book_actions.py) resolves saved files, joins, direct links, peer routes and active jobs. Never derive a destination directly from a peer's path.
-4. [wishlist.py](../wishlist.py) applies stricter rules for **Find & queue** than discovery. It needs an exact title and one unambiguous author. The Swift client checks the route before enqueueing. A manual choice is required for joins.
+4. [wishlist.py](../wishlist.py) applies stricter rules for **Find & queue** than discovery. It needs an exact title and one unambiguous author. It ranks eligible single M4Bs by listed audio size, chapter evidence, metadata completeness and finally the shared preferences. A manual choice is required for joins.
 
 ## Queue and network
 
 [Store.swift](../macos/Sources/Stores/Store.swift) separates search, probe, account and per-job operations. [Downloads.swift](../macos/Sources/Stores/Downloads.swift) persists jobs and manages slots. A working transfer has its own process. A peer wait of 15 seconds can yield a slot under pressure. Interrupted work is recoverable from saved state. The older batch queue has separate status and controls.
+
+[Wishlist.swift](../macos/Sources/Stores/Wishlist.swift) checks the saved deadline on the existing window refresh task. A dedicated operation reads the list and searches serially. Manual and scheduled passes share the same requests and queue. Each automatic selection carries the wish ID and its own result ticket. The engine checks the wish before and after the search, binds the recommendation to the ticket, skips fallback and checks embedded credits before publication, including during recovery.
 
 [peer.py](../peer.py) handles BitTorrent probes and transfers. [fallback.py](../fallback.py) compares work identity, source, language, edition and file shape, then verifies a replacement before accepting it. Never treat a peer count as a guarantee. [network.py](../network.py) probes configured services independently.
 
@@ -48,7 +50,7 @@ Recording rules live in [repairs.json](../repairs.json), [joins.json](../joins.j
 
 ## Verified completion
 
-The app's `engine.report` receives a downloaded book only on a successful transfer or successful continuation of its pending repair. The CLI and TUI call `wishlist.fulfill` at the equivalent point. The function locks the list, re-reads it, compares normalized full titles and any specified author, and atomically saves the remaining rows. It returns removed IDs. Swift applies those IDs without replacing other wishes added meanwhile.
+The app's `engine.report` receives a downloaded book only on a successful transfer or successful continuation of its pending repair. The CLI and TUI call `wishlist.fulfill` at the equivalent point. The function locks the list, re-reads it, compares normalized full titles and any specified author, and atomically records the completion time on matching active rows. Swift removes those IDs from Active immediately. A list refresh reads both tables. CSV import validates outside the lock, then merges once using the same IDs. Only an explicit individual add can reopen a completed wish.
 
 The original shortlist seeds the list once. An empty wishlist is valid. The legacy batch path reconciles only a known release with a completed **Saved and verified** record and the expected regular file. A file's presence alone can display **In library**. It cannot fulfill a wish.
 

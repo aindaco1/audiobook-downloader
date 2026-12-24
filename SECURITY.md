@@ -5,6 +5,7 @@
 | Action | Exposure |
 | --- | --- |
 | Search or download | The Mac app sends search terms to selected providers. Download fallback can search other enabled providers. Direct hosts see your network address. |
+| Wishlist checks | Opting in sends active titles and authors to selected providers and starts matching downloads while the app is open. Network choices reset at launch. CSV import and export are local. |
 | Provider check | The Mac app checks search providers at startup, on refresh and after network changes without sending search terms. It checks the enabled Soulseek server without signing in. The Network tab also checks metadata services and can sign in briefly to Soulseek without searching or sharing. |
 | Book metadata, cover or chapter lookup | Book titles and authors can go to Open Library and Audible. Titles can go to Wikidata for publication years. Public edition identifiers can go to Audible and Audnexus. The app checks runtime and narration locally. Optional speech checking runs locally with a separately installed model. |
 | BitTorrent | Trackers and peers can see swarm participation and your IP. Transfers can exchange pieces. |
@@ -23,7 +24,7 @@ The engine checks candidate M4Bs before indexing. It excludes hidden paths, link
 
 Use [Manage Soulseek Account](docs/user-guide.md#soulseek-account) in the app or the [terminal account menu](docs/terminal.md#soulseek-account). The Mac app and terminal use the same Keychain entry. Automatic app connections never prompt for Keychain access. A replacement or import requires a successful login and reply without sharing. Forgetting the shared login disables Soulseek across all clients. It preserves the remote account and any separate legacy terminal entry.
 
-Preferences, wishlist entries, queue rows, recent results, provider identifiers and partial transfers can disclose reading history. See the [storage map](docs/cli-app-contract.md#local-state). Keep those files private. Avoid sharing terminal history, screenshots with usernames, copied links or raw JSON. A separate `M4B_HOME` does not isolate Keychain or the default Desktop folder.
+Preferences, active and completed wishes, exported CSV files, queue rows, recent results, provider identifiers and partial transfers can disclose reading history. See the [storage map](docs/cli-app-contract.md#local-state). Keep those files private. Avoid sharing terminal history, screenshots with usernames, copied links or raw JSON. A separate `M4B_HOME` does not isolate Keychain or the default Desktop folder.
 
 ## Reporting a problem
 

@@ -1,8 +1,8 @@
 import Foundation
 
 extension Store {
-    // Persist transitions, not every progress tick. Restore unfinished jobs paused
-    // so launching the app never starts a network transfer without a click.
+    // Persist transitions and restore unfinished jobs paused. A scheduled Wishlist
+    // check skips these jobs until the user resumes or removes them.
     func restore() {
         guard let directory else { return }
         func read<T: Decodable>(_ file: String) -> T? {
@@ -62,25 +62,37 @@ extension Store {
     }
 
     func existing(_ book: Edition) -> Download? {
-        downloads.first { $0.edition.title == book.title && $0.edition.author == book.author && $0.stage != .completed }
+        existing(title: book.title, author: book.author, workID: book.workID)
     }
 
-    func enqueue(_ edition: Edition, ticket: String, force: Bool = false, replacingBatch id: String? = nil) {
-        tab = .downloads
-        info = nil
-        guard existing(edition) == nil, id != nil || !inBatch(edition.title) else { return }
-        downloads.append(Download(edition: edition, ticket: ticket, force: force))
+    func existing(title: String, author: String, workID: String?) -> Download? {
+        downloads.first {
+            $0.stage != .completed && ((workID != nil && (workID == $0.edition.workID || workID == $0.wishID)) ||
+                ($0.edition.title == title && (author.isEmpty || $0.edition.author == author)))
+        }
+    }
+
+    @discardableResult
+    func enqueue(_ edition: Edition, ticket: String, force: Bool = false, replacingBatch id: String? = nil,
+                 wishID: String? = nil, background: Bool = false) -> Bool {
+        if !background {
+            tab = .downloads
+            info = nil
+        }
+        guard existing(edition) == nil, id != nil || !inBatch(edition.title) else { return false }
+        downloads.append(Download(edition: edition, ticket: ticket, force: force, wishID: wishID))
         // Keep the old worker in charge until the replacement is safely queued.
         guard persist() else {
             downloads.removeLast()
-            return
+            return false
         }
         if let id, !controlBatch(id, "remove") {
             downloads.removeLast()
             persist()
-            return
+            return false
         }
         pump()
+        return true
     }
 
     func inBatch(_ title: String) -> Bool {
@@ -130,6 +142,7 @@ extension Store {
             deferred.remove(item.id)
             persist()
             var args: [String: Any] = ["job": item.id.uuidString, "force": item.force]
+            args["wishID"] = item.wishID
             args["mode"] = item.recovery?.rawValue
             run(item.recovery == nil ? "get" : "recover", item.message, args, edition: item.edition, ticket: item.ticket)
         }
@@ -229,7 +242,7 @@ extension Store {
         } else if let prompt = event.prompt {
             item.stage = .waiting
             item.message = prompt
-            if tab == .downloads && confirm == nil {
+            if item.wishID == nil && tab == .downloads && confirm == nil {
                 confirm = Confirmation(edition: item.edition, ticket: item.ticket, message: prompt, job: id)
             }
         } else {

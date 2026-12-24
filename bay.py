@@ -130,11 +130,11 @@ def detail(html, url, title, byline, lang_hint):
         raise Problem("Unrecognized book page.")
     info = content.get_text(" ", strip=True).split("Announce URL")[0]
     file_rows = [td.get_text(" ", strip=True) for td in doc.select("table td")]
-    audio = [re.match(r"(.+?\.(m4b|mp3|m4a|ogg|flac|opus|aac))(?=\s|$)", row, re.I)
+    audio = [re.match(r"(.+?\.(m4b|mp3|m4a|ogg|flac|opus|aac|wav))(?=\s|$)", row, re.I)
              for row in file_rows]
-    files = [f[1] for f in audio if f and f[2].lower() == "m4b"]
+    files = [f[1] for f in audio if f]
     fmt = text(content, ".format") or info.partition("Format:")[2][:12]
-    if not files and (any(audio) or "m4b" not in fmt.lower()):
+    if not any(f.lower().endswith(".m4b") for f in files) and (files or "m4b" not in fmt.lower()):
         return None
     author = ", ".join(a.get_text(" ", strip=True) for a in content.select(".author")) or byline
     narrator = ", ".join(a.get_text(" ", strip=True) for a in content.select(".narrator"))
@@ -200,7 +200,7 @@ def search(client, author, title, page, show_all):
                     item = detail(client.read(href), href, label, byline, language_hint)
                     return asdict(item) if item else None
                 try:
-                    row = client.cached("book-v2-" + href, load, 86400)
+                    row = client.cached("book-v3-" + href, load, 86400, search_source="bay")
                 except Problem as exc:
                     client.warnings.append(f"AudioBook Bay: {exc}")
                     continue
@@ -214,6 +214,7 @@ def search(client, author, title, page, show_all):
         found = {r.bay for r in results}
         missing = [b for b in fallback if b.bay not in found]
         if missing:
+            client.unavailable.setdefault("bay", "Only saved listings available for some matches.")
             results.extend(missing)
             plural = "s" if len(missing) > 1 else ""
             client.warnings.append(f"Including {len(missing)} saved Bay listing{plural} from {date}.")

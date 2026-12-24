@@ -98,9 +98,9 @@ class Client:
             if search_source:
                 self.unavailable[search_source] = str(exc)
             # Previously parsed public listings remain useful during an outage.
-            if name.startswith(("search-v1-", "book-v2-", "shelf-v4")):
+            if name.startswith(("search-v1-", "book-v3-", "shelf-v4")):
                 if not path.exists():
-                    legacy = name.replace("book-v2-", "book-v1-").replace("shelf-v4", "shelf-v3")
+                    legacy = name.replace("book-v3-", "book-v2-").replace("shelf-v4", "shelf-v3")
                     path = self.cache / (hashlib.sha256(legacy.encode()).hexdigest() + ".json")
                 try:
                     date = path.stat().st_mtime

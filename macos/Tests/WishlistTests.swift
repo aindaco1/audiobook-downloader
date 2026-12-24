@@ -6,7 +6,7 @@ import XCTest
     var replies: [@MainActor (Event) -> Void] = []
     let wish = Wish(id: "1", title: "First", author: "Writer", cached: false, owned: false)
     let edition = Edition(id: 0, title: "First", author: "Writer", narrator: "", source: "Soulseek",
-                          route: "Soulseek", detail: "", collection: false)
+                          route: "Soulseek", detail: "", collection: false, completedBytes: 100, singleM4B: true)
     func makeStore() -> Store {
         let store = Store { request, reply in
             self.requests.append(request)
@@ -151,5 +151,217 @@ import XCTest
         replies[1](Event(path: "/books/first.m4b"))
         store.networkChanged()
         XCTAssertEqual(requests.count, 2)
+    }
+}
+
+extension WishlistTests {
+    private func scheduledStore(directory: URL? = nil) -> Store {
+        let store = Store(directory: directory) { request, reply in
+            self.requests.append(request)
+            self.replies.append(reply)
+            return Process()
+        }
+        store.options = Options(download: "/books", share: "/books", sharing: false, auto: true,
+                                artwork: true, names: true, repair: true, expanded: false, hide: true)
+        store.endpoints = [Endpoint(name: "Shelf", state: "Reachable", detail: "", ms: 5, source: "shelf"),
+                           Endpoint(name: "Soulseek", state: "Reachable", detail: "", ms: 5, source: "soulseek")]
+        store.enabled = true
+        store.excludedSources = ["shelf"]
+        return store
+    }
+
+    func testDefaultIntervalPersistsAcrossWakeAndSettingsChanges() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = scheduledStore(directory: folder)
+        var clock = Date(timeIntervalSince1970: 100)
+        store.now = { clock }
+        var options = try XCTUnwrap(store.options)
+        XCTAssertEqual(options.checkHours, 12)
+        XCTAssertFalse(options.checksWishlist)
+        store.checkWishlistIfDue()
+        options.checksWishlist = true
+        store.save(options)
+        clock.addTimeInterval(12 * 3600 - 1)
+        store.checkWishlistIfDue()
+        XCTAssertTrue(requests.isEmpty)
+        clock.addTimeInterval(1)
+        store.offline = true
+        store.checkWishlistIfDue()
+        XCTAssertTrue(requests.isEmpty)
+        store.offline = false
+        store.checkWishlistIfDue()
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.count, 1)
+        replies[0](Event(wishes: []))
+        XCTAssertEqual(store.options?.wishlistNextCheck, 100 + 24 * 3600)
+        options = try XCTUnwrap(store.options)
+        options.checkHours = 3
+        store.save(options)
+        options.checksWishlist = false
+        store.save(options)
+        let file = folder.appendingPathComponent("settings.json")
+        options = try JSONDecoder().decode(Options.self, from: Data(contentsOf: file))
+        XCTAssertEqual(options.checkHours, 3)
+        XCTAssertNil(options.wishlistNextCheck)
+        options.checksWishlist = true
+        store.save(options)
+        let restored = scheduledStore(directory: folder)
+        restored.options = try JSONDecoder().decode(Options.self, from: Data(contentsOf: file))
+        XCTAssertEqual(restored.options?.wishlistNextCheck, clock.timeIntervalSince1970 + 3 * 3600)
+        clock.addTimeInterval(50 * 3600)
+        restored.now = { clock }
+        restored.checkWishlistIfDue()
+        replies[1](Event(wishes: []))
+        restored.checkWishlistIfDue()
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(restored.options?.wishlistNextCheck, clock.timeIntervalSince1970 + 3 * 3600)
+    }
+
+    func testScheduledCheckRecoversUnavailableProvidersWithoutRepeatedProbes() async throws {
+        let store = scheduledStore()
+        var clock = Date(timeIntervalSince1970: 100)
+        store.now = { clock }
+        store.options?.checksWishlist = true
+        store.options?.wishlistNextCheck = 100
+        let healthy = store.endpoints
+        let metadata = Endpoint(name: "Metadata", state: "Reachable", detail: "", ms: 1)
+        store.endpoints.append(metadata)
+        store.markUnavailable(["soulseek": "Timed out", "shelf": "User excluded this source"])
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.first?["action"] as? String, "network")
+        XCTAssertEqual(requests.first?["searchOnly"] as? Bool, true)
+        replies[0](Event(network: Array(store.endpoints.prefix(2))))
+        store.checkWishlistIfDue()
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.count, 1)
+        clock.addTimeInterval(12 * 3600)
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests[1]["action"] as? String, "network")
+        replies[1](Event(network: healthy))
+        XCTAssertEqual(store.endpoints.last?.name, metadata.name)
+        XCTAssertEqual(store.selectedSources, ["soulseek"])
+        store.checkWishlistIfDue()
+        replies[2](Event(wishes: [wish]))
+        XCTAssertEqual(requests[3]["sources"] as? [String], ["soulseek"])
+        replies[3](Event(books: []))
+        XCTAssertEqual(store.wishlistSummary, "Checked 1 · Queued 0")
+    }
+
+    func testFailedDeadlineWriteDoesNotRepeatAnOverdueCheck() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = scheduledStore(directory: folder)
+        try Data().write(to: folder)  // A regular file blocks creation of the settings directory.
+        store.options?.checksWishlist = true
+        store.options?.wishlistNextCheck = 100
+        store.checkWishlistIfDue()
+        replies[0](Event(wishes: []))
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(store.options?.checksWishlist, false)
+        XCTAssertNotNil(store.failure)
+    }
+
+    func testCheckUsesSeparateTicketsAndHonorsOtherJobsAndHistory() async throws {
+        let store = scheduledStore()
+        let waiting = Wish(id: "2", title: "Waiting", author: "Writer", cached: false, owned: false)
+        let manual = Wish(id: "3", title: "Manual", author: "", cached: false, owned: false)
+        let owned = Wish(id: "4", title: "Owned", author: "A", cached: false, owned: true)
+        let done = Wish(id: "5", title: "Done", author: "A", cached: false, owned: false, completedAt: 100)
+        let other = Wish(id: "6", title: "Last", author: "A", cached: false, owned: false)
+        let batch = Wish(id: "7", title: "Earlier", author: "A", cached: false, owned: false)
+        store.batch = Batch(updated: Date().timeIntervalSince1970, running: true, items: [
+            Batch.Item(title: batch.title, status: "Paused", fraction: 0, stage: "paused")])
+        let paused = Edition(id: 0, title: "WAITING", author: "Writer", narrator: "", source: "Shelf",
+                             route: "Direct", detail: "", collection: false, workID: "2")
+        store.downloads = [Download(edition: paused, ticket: "paused", force: false, stage: .paused)]
+        store.query = "My own search"
+        store.checkWishlist()
+        store.checkWishlist()
+        XCTAssertEqual(requests.count, 1)
+        replies[0](Event(wishes: [waiting, owned, manual, batch, wish, other], completedWishes: [done]))
+        XCTAssertEqual(requests[1]["query"] as? String, wish.title)
+        XCTAssertEqual(requests[1]["sources"] as? [String], ["soulseek"])
+        XCTAssertEqual(requests[1]["literal"] as? Bool, true)
+        XCTAssertNil(requests[1]["page"])
+        store.search()
+        XCTAssertTrue(store.foregroundBusy)
+        replies[2](Event(books: [], ticket: "foreground"))
+        replies[1](Event(recommendedID: 0, books: [edition], ticket: "wishlist"))
+        XCTAssertEqual(requests[3]["ticket"] as? String, "wishlist")
+        XCTAssertEqual(requests[3]["wishID"] as? String, wish.id)
+        XCTAssertEqual(requests[4]["query"] as? String, other.title)
+        replies[4](Event(books: [], ticket: "no-match"))
+        XCTAssertEqual(store.results?.ticket, "foreground")
+        XCTAssertEqual(store.tab, .search)
+        XCTAssertEqual(store.query, "My own search")
+        XCTAssertEqual(store.wishlistSummary, "Checked 2 · Queued 1")
+        XCTAssertEqual(store.downloads.first?.stage, .paused)
+        XCTAssertEqual(store.completedWishes.first?.id, done.id)
+        replies[3](Event(prompt: "No peers"))
+        XCTAssertNil(store.confirm)
+        XCTAssertEqual(store.downloads.last?.stage, .waiting)
+        store.checkWishlist()
+        replies[5](Event(wishes: [wish]))
+        XCTAssertEqual(requests.count, 6)
+        XCTAssertEqual(store.downloads.count, 2)
+    }
+
+    func testStoppedChangedAndRemovedWishesDiscardLateSelections() async throws {
+        for reason in ["stop", "disable", "source", "removed", "otherJob", "quit"] {
+            requests = []
+            replies = []
+            let store = scheduledStore()
+            store.options?.checksWishlist = true
+            store.checkWishlist()
+            replies[0](Event(wishes: [wish]))
+            switch reason {
+            case "stop": store.cancelWishlistCheck()
+            case "disable":
+                var options = try XCTUnwrap(store.options)
+                options.checksWishlist = false
+                store.save(options)
+            case "source": store.excludedSources.insert("soulseek")
+            case "removed": store.wishlist("remove", id: wish.id)
+            case "otherJob":
+                store.downloads = [Download(edition: edition, ticket: "user", force: false, stage: .failed)]
+            default: store.stopAll()
+            }
+            replies[1](Event(recommendedID: 0, books: [edition], ticket: "late"))
+            XCTAssertFalse(store.downloads.contains { $0.ticket == "late" }, reason)
+            XCTAssertNil(store.wishlistCheck, reason)
+        }
+    }
+
+    func testIndependentClearAndQueueRestoration() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = scheduledStore(directory: folder)
+        store.checkWishlist()
+        replies[0](Event(wishes: [wish]))
+        replies[1](Event(recommendedID: 0, books: [edition], ticket: "auto"))
+        let restored = scheduledStore(directory: folder)
+        let job = try XCTUnwrap(restored.downloads.first)
+        XCTAssertEqual(job.stage, .paused)
+        XCTAssertEqual(job.wishID, wish.id)
+        restored.resume(job.id)
+        XCTAssertEqual(requests.last?["wishID"] as? String, wish.id)
+        replies.last?(Event(removedWishIDs: [wish.id], path: "/books/First.m4b"))
+        let data = Data(#"{"wishes":[],"completedWishes":[{"id":"1","title":"First","author":"Writer","cached":false,"owned":false,"completedAt":123}]}"#.utf8)
+        let history = try JSONDecoder().decode(Event.self, from: data)
+        restored.wishlist()
+        replies.last?(history)
+        XCTAssertEqual(restored.completedWishes.first?.completedAt, 123)
+        restored.wishlist("clearCompleted")
+        XCTAssertEqual(requests.last?["command"] as? String, "clearCompleted")
+        replies.last?(Event(wishes: [], completedWishes: []))
+        XCTAssertTrue(restored.completedWishes.isEmpty)
+        XCTAssertEqual(restored.downloads.first?.stage, .completed)
+        restored.wishlist()
+        replies.last?(history)
+        restored.clearCompleted()
+        XCTAssertTrue(restored.downloads.isEmpty)
+        XCTAssertEqual(restored.completedWishes.map(\.id), [wish.id])
     }
 }

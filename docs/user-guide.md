@@ -8,7 +8,7 @@ Choose **Title** or **Author**. In title mode, **Add author filter** narrows res
 
 Under **Networks**, all available providers start checked. Uncheck any you want to skip for subsequent searches, including searches from Wishlist. Choose at least one network. Your choices last until you quit the app. Download fallback and sharing have separate settings.
 
-Unavailable networks are dimmed. Use the refresh arrow to check again or open **Network** for details. A provider that comes back keeps your previous choice. To use Soulseek, first enable **Search Soulseek** in Settings.
+Unavailable networks are dimmed. Use the refresh arrow to check again or open **Network** for details. Scheduled Wishlist checks recheck unavailable providers once per interval and respect cooldowns. A provider that comes back keeps your previous choice. To use Soulseek, first enable **Search Soulseek** in Settings.
 
 | Input | Expected behavior |
 | --- | --- |
@@ -38,16 +38,37 @@ A listing describes what the provider reports. The completed file is inspected s
 
 ## Keep a wishlist
 
-Type a title and optional author in **Wishlist**, then choose **Add**. Or use the bookmark next to an edition in Search. Saving a wish sends no search and starts no download. On first use the app imports the local shortlist, grouping duplicate editions under one work.
+Add a title and author under **Wishlist**, bookmark an edition in Search or choose **Import CSV…**. The first visit also brings in your old shortlist. Adding or importing books alone starts no search.
 
-- **Find editions** runs a fresh search. The clock button opens old saved listings when available.
-- **Find & queue** checks all returned editions. It requires an exact normalized title, a single matching author, an individual M4B, English or Spanish and no known abridgment or unusable chapter count. Unknown chapter details can still be eligible. Named chapters and direct transfers improve the preference. Review uncertain matches and joins yourself.
-- **View download** takes you to an existing job. **In library** means a file exists at the expected path. Inspect that file to see its actual metadata.
-- The minus button removes one wish. **Clear wishlist** asks for confirmation. Both actions preserve your files, downloads and provider records.
+### Bring in a list
 
-After a download passes final verification, the app removes matching wishes, including title-only entries. A wish with a different author or a different full title stays. For example, a wish for *Orbit* by A. Writer survives a download of *Orbit* by B. Writer. A wish for *Orbit* without an author is fulfilled by either recording. Use the full title and author if that distinction matters.
+Save a UTF-8 CSV with two columns. Quote fields that contain commas.
 
-A failed transfer, interrupted verification, skipped repair or inspection of an existing file leaves the wish alone. Missing optional tags can produce a warning on a verified book. If the list cannot be saved, the book stays in the library and the completion report explains how to remove the wish manually.
+~~~csv
+title,author
+Persuasion,Jane Austen
+"Goodbye, Mr. Chips",James Hilton
+~~~
+
+Import merges into **Active**. It skips duplicates anywhere in the file or either Wishlist table, including differences in case, accents, spaces and punctuation. If a row is invalid, fix the reported line and try again. The original list stays intact. **Export CSV…** writes only active titles and authors. Choose a new filename.
+
+### Check for books
+
+- **Check & queue now** searches active wishes with authors, one at a time, using the networks selected in Search. Books already in the library or Downloads are skipped. You can keep using Search. **Stop check** leaves existing downloads alone.
+- **Check and queue every** is off until you enable it. Set a whole number of hours, initially 12. The first check runs one interval after enabling. Changing the interval or finishing a manual or scheduled check resets the countdown. Keep the Mac app open. After sleep or relaunch, one overdue check runs when a selected network is available. Network selections reset at launch.
+- **Find editions** lets you compare results for one wish. The clock button shows old saved listings. **Find & queue** applies the same selection rules to one book. A blank author requires an individual search and only qualifies for automatic selection when the matching author is unambiguous.
+
+The app requires an exact full title, including any subtitle, and a matching author. It considers single M4Bs in English or Spanish with a known size. It skips collections, joins, split recordings, known abridgments, dramatizations and listings with zero chapters or one marker. Unknown chapter details can still qualify.
+
+The largest listed audio file wins. At equal size, named chapters come first, then reported chapters, then unknown. Further ties favor evidence of narrator, tags, artwork, runtime and an unabridged edition, followed by the usual language and source preferences. Listing sizes can be rounded. If no recording qualifies, the wish stays active.
+
+**View download** opens Downloads. Wishlist selections stay on the chosen edition even if alternate sources are enabled. Review a stalled job or a prompt there. A file at the expected path displays **In library** and blocks another download.
+
+### Completed wishes
+
+Successful verification moves matching wishes to **Completed**, newest first. A title-only wish matches any author of that exact title. A failed transfer, skipped repair, pause or inspection of an existing file leaves the wish active. If saving the list fails, the verified book stays in the library.
+
+**Clear Active** and **Clear Completed** each affect only their own table. Both keep your files and Downloads history. Clearing history in Downloads leaves Wishlist alone. To reopen one completed wish, add it individually. An existing library file still blocks another download.
 
 ## Manage transfers
 
@@ -63,7 +84,7 @@ Choose **Remove** and confirm to discard a retained copy. Downloads that never f
 
 New BitTorrent downloads check for peers first. Resuming checks saved pieces even without peers. Progress counts verified bytes of the selected M4B, excluding artwork and extras even when they share a torrent piece. A full bar marked **Unverified** still needs a successful file check.
 
-With fallback enabled, a stall triggers a search for the same work. After 15 seconds without peer progress, a waiting book can yield its slot to a new one. A direct transfer resumes only if the server confirms the same version and byte range. A paused join may repeat decoding, encoding and verification.
+For manually selected editions with fallback enabled, a stall triggers a search for the same work. After 15 seconds without peer progress, a waiting book can yield its slot to a new one. A direct transfer resumes only if the server confirms the same version and byte range. A paused join may repeat decoding, encoding and verification.
 
 Keep the Mac app open to retry stalled Soulseek jobs after a network change. The app waits for the route to settle, then uses the existing job and partial file. **Settings → Search and transfers** controls this separately from alternate sources. Paused jobs, sign-in rejections and storage failures require your attention.
 

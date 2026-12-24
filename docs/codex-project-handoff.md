@@ -26,6 +26,7 @@ Compare these with the [changelog](../CHANGELOG.md). If asked about distribution
 | Symptom | First stop | Regression coverage |
 | --- | --- | --- |
 | Search omits or misranks a book | [Search and selection](architecture.md#search-and-selection) | `test_finder.py`, `test_wishlist.py` |
+| Wishlist checks run at the wrong time or interrupt Search | [Wishlist scheduling](../macos/Sources/Stores/Wishlist.swift) | `WishlistTests.swift` |
 | A wish disappears too early or stays after a transfer | [Verified completion](architecture.md#verified-completion) | `test_wishlist.py`, `WishlistTests.swift` |
 | A stalled peer blocks new books | [Queue and network](architecture.md#queue-and-network) | `Tests.swift`, `WishlistTests.swift`, `test_sources.py` |
 | A finished transfer fails verification | [Local recovery](../recovery.py), [media processing](architecture.md#media-processing) | `test_recovery.py`, `test_postprocessing.py`, `Tests.swift` |

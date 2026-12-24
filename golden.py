@@ -114,7 +114,8 @@ def media_facts(client, book, urls):
     """A short budget and per-track cache keep broad searches responsive."""
     if len(urls) == 1:
         with open_file(client, book, "HEAD") as response:
-            book.reported["Size"] = f'{int(response.headers["Content-Length"]) / 1e6:.1f} MB'
+            book.size = int(response.headers["Content-Length"])
+            book.reported["Size"] = f"{book.size / 1e6:.1f} MB"
         return
     start = time.monotonic()
     rows = []

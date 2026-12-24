@@ -12,6 +12,11 @@ import AppKit
     @Published private(set) var soulseekStatus: String?
     private var sessionProcess: Process?
     @Published var wishes = [Wish]()
+    @Published var completedWishes = [Wish]()
+    @Published var wishlistCheck: WishlistCheck?
+    @Published var wishlistSummary: String?
+    var wishlistNetworkRetry: Date?
+    var now: () -> Date = Date.init
     private var wishlistRead: Date?
     private var completedBatch = Set<String>()
     @Published var wishTitle = ""
@@ -70,7 +75,7 @@ import AppKit
     }
     @Published var confirm: Confirmation?
 
-    enum Operation: Hashable { case transfer(UUID), probe, foreground, account, network }
+    enum Operation: Hashable { case transfer(UUID), probe, foreground, account, network, wishlistCheck }
     struct Activity {
         let title: String
         var message: String
@@ -105,7 +110,12 @@ import AppKit
 
     var folder: URL? { options.map { URL(fileURLWithPath: $0.download, isDirectory: true) } }
 
-    func save(_ new: Options) {
+    func save(_ updated: Options) {
+        var new = updated
+        let scheduleChanged = new.checksWishlist != options?.checksWishlist || new.checkHours != options?.checkHours
+        if scheduleChanged || (new.checksWishlist && new.wishlistNextCheck == nil) {
+            new.scheduleWishlist(from: now())
+        }
         do {
             if let directory {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -115,21 +125,33 @@ import AppKit
             if new.expanded != options?.expanded { expanded = new.expanded }
             if new.download != options?.download { results = nil }
             let connectionChanged = new.keepSoulseekOpen != options?.keepSoulseekOpen
+            if scheduleChanged { wishlistNetworkRetry = nil }
+            if scheduleChanged || new.download != options?.download { cancelWishlistCheck(reschedule: false) }
             options = new
             if connectionChanged { syncSoulseek() }
             pump()
-        } catch { failure = error.localizedDescription }
+        } catch {
+            // An overdue check must not restart on every refresh if the new deadline couldn't be saved.
+            if options?.checksWishlist == true && new.wishlistNextCheck != options?.wishlistNextCheck {
+                options?.checksWishlist = false
+                options?.wishlistNextCheck = nil
+                cancelWishlistCheck(reschedule: false)
+                failure = "Automatic Wishlist checks paused for this session. " + error.localizedDescription
+            } else {
+                failure = error.localizedDescription
+            }
+        }
     }
 
     func run(_ action: String, _ label: String, _ args: [String: Any] = [:], edition: Edition? = nil,
-             ticket: String? = nil) {
+             ticket: String? = nil, checkingWishes: Bool = false) {
         let job = (args["job"] as? String).flatMap(UUID.init(uuidString:))
         let op: Operation
         switch action {
         case "account": op = .account
         case "probe": op = .probe
         case "network": op = .network
-        default: op = job.map(Operation.transfer) ?? .foreground
+        default: op = checkingWishes ? .wishlistCheck : job.map(Operation.transfer) ?? .foreground
         }
         guard activities[op] == nil else { return }
         var payload = args
@@ -138,8 +160,8 @@ import AppKit
         let generation = networkGeneration
         if let edition { payload["id"] = edition.id; payload["ticket"] = selection }
         activities[op] = Activity(title: edition?.title ?? label, message: label)
-        if op == .account { accountError = nil } else if op != .network { failure = nil }
-        if action == "find" || action == "saved" { info = nil }
+        if op == .account { accountError = nil } else if op != .network && !checkingWishes { failure = nil }
+        if !checkingWishes && (action == "find" || action == "saved") { info = nil }
         do {
             processes[op] = try start(payload) { [weak self, args = args.filter { $0.key != "password" }] event in
                 guard let self, let task = self.activities[op] else { return }
@@ -163,6 +185,10 @@ import AppKit
                     return
                 }
                 if task.stopping { return }
+                if checkingWishes {
+                    self.continueWishlistCheck(event, args: args)
+                    return
+                }
                 if op == .network && self.recheckNetwork {
                     self.checkNetwork()
                     return
@@ -188,6 +214,7 @@ import AppKit
                 if let options = event.settings { self.options = options; self.expanded = options.expanded }
                 if let items = event.wishes {
                     self.wishes = items
+                    self.completedWishes = event.completedWishes ?? []
                     if args["command"] as? String == "add" {
                         if args["fromForm"] as? Bool == true {
                             self.wishTitle = ""
@@ -201,23 +228,18 @@ import AppKit
                     self.syncSoulseek()
                 }
                 if let list = event.network {
-                    self.endpoints = list
-                    self.checked = args["searchOnly"] as? Bool == true ? nil : Date()
-                }
-                if let unavailable = event.unavailable, !unavailable.isEmpty {
-                    self.endpoints = self.endpoints.map { row in
-                        guard let source = row.source, let reason = unavailable[source] else { return row }
-                        return Endpoint(name: row.name, state: "Unavailable", detail: reason, ms: 0, source: source)
+                    if args["wishlistRefresh"] as? Bool == true {
+                        self.endpoints = list + self.endpoints.filter { $0.source == nil }
+                    } else {
+                        self.endpoints = list
+                        self.checked = args["searchOnly"] as? Bool == true ? nil : Date()
                     }
                 }
                 if event.books != nil {
                     self.results = event
-                    if let id = event.recommendedID, args["queue"] as? Bool == true,
-                       let book = event.books?.first(where: { $0.id == id }),
-                       ["P2P", "Direct", "Soulseek", "Resume"].contains(book.route), !book.collection {
-                        self.choose(book)
-                    }
+                    self.queueRecommendation(event, args: args, background: false)
                 }
+                self.markUnavailable(event.unavailable)
                 if let prompt = event.prompt, let edition, let selection {
                     self.confirm = Confirmation(edition: edition, ticket: selection, message: prompt)
                 }
@@ -230,7 +252,9 @@ import AppKit
             }
         } catch {
             activities[op] = nil
-            if let job {
+            if checkingWishes {
+                endWishlistCheck(error.localizedDescription)
+            } else if let job {
                 finish(job, Event(error: error.localizedDescription))
             } else if op == .account { accountError = error.localizedDescription }
             else { failure = error.localizedDescription }
@@ -286,12 +310,17 @@ import AppKit
 
     func stopAll() {
         quitting = true
+        cancelWishlistCheck()
         syncSoulseek()
         Array(processes.keys).forEach(stop)
     }
 
+    func enabledSource(_ endpoint: Endpoint) -> Bool {
+        endpoint.source != nil && (endpoint.source != "soulseek" || enabled)
+    }
+
     func available(_ endpoint: Endpoint) -> Bool {
-        !offline && endpoint.source != nil && endpoint.reachable && (endpoint.source != "soulseek" || enabled)
+        !offline && endpoint.reachable && enabledSource(endpoint)
     }
 
     var selectedSources: [String] {
@@ -301,13 +330,13 @@ import AppKit
         }
     }
 
-    func search(queue: Bool = false, literal: Bool = false) {
+    func search() {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let sources = selectedSources
         guard !term.isEmpty, !sources.isEmpty else { return }
-        run("find", queue ? "Finding an exact match…" : "Searching…",
+        run("find", "Searching…",
             ["query":term, "sources":sources, "field":field, "expanded":expanded,
-             "author":field == "title" ? authorFilter : "", "queue":queue, "literal":literal])
+             "author":field == "title" ? authorFilter : "", "queue":false, "literal":false])
     }
 
     func find(_ wish: Wish, queue: Bool = false, saved: Bool = false) {
@@ -318,15 +347,18 @@ import AppKit
         tab = .search
         results = nil
         if saved { run("saved", "Reading saved editions…", ["wish":wish.id]) }
-        else { search(queue: queue, literal: true) }
+        else { searchWish(wish, queue: queue) }
     }
 
-    func wishlist(_ command: String = "list", id: String = "", book: Edition? = nil) {
+    func wishlist(_ command: String = "list", id: String = "", book: Edition? = nil, path: String? = nil) {
+        if command == "clear" || command == "remove" { cancelWishlistCheck() }
         let by = book?.author ?? wishAuthor
         wishlistRead = wishlistDate
         info = nil
-        run("wishlist", "Updating wishlist…", ["command":command, "wish":id,
-            "title":book?.title ?? wishTitle, "author":by == "Unknown author" ? "" : by, "fromForm":book == nil])
+        var args: [String: Any] = ["command":command, "wish":id, "title":book?.title ?? wishTitle,
+                                  "author":by == "Unknown author" ? "" : by, "fromForm":book == nil]
+        args["path"] = path
+        run("wishlist", "Updating wishlist…", args)
     }
 
     func accept(_ request: Confirmation) {
@@ -393,6 +425,7 @@ import AppKit
             guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return nil }
             return try? JSONDecoder().decode(Batch.self, from: Data(contentsOf: url))
         }.value
+        checkWishlistIfDue()
         // A terminal session or the independent batch can finish while this tab is open.
         guard !foregroundBusy, !quitting else { return }
         let completed = Set(batchItems.compactMap { $0.stage == "completed" ? $0.id : nil })

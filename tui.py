@@ -236,8 +236,8 @@ def wishes(win):
         elif rows and key == "-":
             wishlist.edit("remove", ident=rows[index]["id"])
         elif rows and key == "c":
-            message(win, "Clear wishlist?", ["Your files and downloads will stay as they are."], False,
-                    "Y Clear wishlist   Any other key Back")
+            message(win, "Clear active wishes?", ["Completed wishes, files and downloads will stay as they are."], False,
+                    "Y Clear active wishes   Any other key Back")
             if win.get_wch() in ("y", "Y"):
                 wishlist.edit("clear")
         elif rows and key in ENTER:

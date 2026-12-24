@@ -69,7 +69,7 @@ def restore_index(path, target):
     raise Problem("No safe index repair found. File kept. Missing audio requires another recording.")
 
 
-def recover(folder, mode, progress, *, selection=None):
+def recover(folder, mode, progress, *, selection=None, check=None):
     """Never fall back to a provider or let an unverified copy enter the library."""
     saved, record = folder / "unverified.part", folder / "recovery.json"
     if (mode not in ("verify", "repair") or folder.parent.is_symlink() or folder.is_symlink()
@@ -92,6 +92,8 @@ def recover(folder, mode, progress, *, selection=None):
             candidate = Path(tmp) / "repaired.m4b"
             restore_index(saved, candidate)
             info = audio.inspect(candidate, full=True)
+        if check:
+            check(book, info)
         dest = library.destination(book, state["output"], info["metadata"])
         library.prepare(dest.parent)
         if dest.is_symlink() or dest.exists():

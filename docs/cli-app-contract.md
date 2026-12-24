@@ -7,11 +7,11 @@
 | Action | Important inputs | Final response |
 | --- | --- | --- |
 | `settings` | None | Effective `settings` and Soulseek `enabled` |
-| `wishlist` | `command` of list, add, remove or clear. Add takes `title` and optional `author`. Remove takes `wish`. | Current `wishes` with stable IDs, cached and owned flags |
-| `find` | `field`, `query`, `expanded`. Optional `sources`, author filter, `literal`, `queue` and legacy `page` | `books`, `ticket`, `hidden`, `more`, `warnings` and optional `recommendedID` |
+| `wishlist` | `command` of list, add, remove, clear, clearCompleted, import or export. Add takes `title` and optional `author`. Remove takes `wish`. CSV commands take `path`. | Active `wishes`, optional `completedWishes` and CSV summary in `message` |
+| `find` | `field`, `query`, `expanded`. Optional `sources`, author filter, `literal`, `queue`, `wishID` and legacy `page` | `books`, `ticket`, `hidden`, `more`, `warnings` and optional `recommendedID` |
 | `saved` | Optional `wish` or exact BitTorrent `release` | Same result envelope for local listings |
 | `copy`, `probe` | `ticket` and edition `id` | A link or a peer report |
-| `get` | `ticket` and `id`, optional job UUID and `force` | Report, error or a prompt awaiting an explicit choice |
+| `get` | `ticket` and `id`, optional job UUID, `wishID` and `force` | Report, error or a prompt awaiting an explicit choice |
 | `recover` | Original job UUID, ticket, edition ID and `mode` of `verify` or `repair` | Report or error. Reads only the job's retained transfer, independent of the search cache. |
 | `check`, `repair` | Local `path` | Report for a regular M4B |
 | `network` | Optional `searchOnly` | Provider rows with name, state, detail, elapsed milliseconds and optional `source` |
@@ -22,7 +22,7 @@
 
 The Mac app omits `page` to receive all matching works in one response. A positive `page` retains numbered results for older clients. The `expanded` flag controls which editions appear independently of pagination.
 
-Edition rows can include `completedBytes` (integer or null) and `singleM4B` (boolean). The size is for display and sorting only. It can be a rounded listing size or an estimated AAC join size. A true flag requires exactly one listed M4B with no join. Sort and filter locally, preserving the original ticket and edition ID for actions.
+Edition rows can include `completedBytes` (integer or null) and `singleM4B` (boolean). Wishlist also uses the size for selection. Never use it to verify transferred bytes. It can be a rounded listing size or an estimated AAC join size. A true flag requires exactly one listed M4B with no join. Sort and filter locally, preserving the original ticket and edition ID for actions.
 
 With `searchOnly`, the engine checks only book providers and tests the enabled Soulseek server without signing in. Only book providers have a `source` ID. The app sends the checked, reachable IDs in `sources`, for example `["shelf", "bay"]`. Valid IDs are `shelf`, `bay`, `golden` and `soulseek`. Omitting the field searches all enabled providers. An invalid or empty selection fails. The engine rechecks Soulseek enablement before searching.
 
@@ -30,7 +30,7 @@ If a provider fails during a search, the optional `unavailable` map gives the re
 
 Search rows omit `facts.Language` when the language is unknown. The English default applies only during post-processing. The terminal’s `check --json` also returns `stream_language` for the audio track, or `null` when undefined, separately from the book’s `metadata.language`.
 
-A result ID is an index into one cached result set. A ticket is 24 lowercase hexadecimal characters. Unpinned results expire after one hour. Pending jobs pin tickets in `downloads.json`. A wish ID identifies a work and a job UUID identifies one transfer. Keep these identifiers separate.
+A result ID is an index into one cached result set. A ticket is 24 lowercase hexadecimal characters. Unpinned results expire after one hour. Pending jobs pin tickets in `downloads.json`. A wish ID identifies a work and a job UUID identifies one transfer. Keep these identifiers separate. Optional `workID` on editions supports duplicate detection. The app sends `wishID` for literal `queue` searches and persists it on the recommended job. Send it with `get` and `recover` to keep the job bound to that selection. Manual choices omit this field.
 
 An error with `retained: true` offers local recovery. The optional `recovery` field on a saved job stores the chosen mode across restarts. The helper checks the selection and SHA-256 in `Transfers/<job>/recovery.json` against the private `unverified.part`. Missing or changed files fail locally. Completion or confirmed removal clears that job's workspace.
 
@@ -43,10 +43,10 @@ For example, in an isolated home, a list after clearing can look like this.
 ~~~
 
 ~~~json
-{"wishes":[]}
+{"wishes":[],"completedWishes":[]}
 ~~~
 
-Progress carries `progress` and optionally `fraction`, `peerIdle` and `provider`. A final report can include `path`, `message`, `facts`, `detail`, `chapters`, `warnings`, `provider` and `removedWishIDs`. The existing string map `facts` can include `Title` for the inspected title, `Published` for a matched original year, `Released` for other dates and `Comments` for a generated logline. Older completed rows fall back to the listing title. A successful response can still warn about skipped repairs. Only explicit removed IDs authorize immediate UI removal. A final `error` can include `networkStall` for a retryable Soulseek failure. [Models.swift](../macos/Sources/Models/Models.swift) keeps optional fields compatible across versions.
+Progress carries `progress` and optionally `fraction`, `peerIdle` and `provider`. A final report can include `path`, `message`, `facts`, `detail`, `chapters`, `warnings`, `provider` and `removedWishIDs`. The existing string map `facts` can include `Title` for the inspected title, `Published` for a matched original year, `Released` for other dates and `Comments` for a generated logline. Older completed rows fall back to the listing title. A successful response can still warn about skipped repairs. Only explicit removed IDs authorize immediate removal from Active. Re-read the list for Completed. A final `error` can include `networkStall` for a retryable Soulseek failure. [Models.swift](../macos/Sources/Models/Models.swift) keeps optional fields compatible across versions.
 
 ## Soulseek account
 
@@ -70,7 +70,7 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 | --- | --- |
 | `settings.json` | Swift writes preferences atomically. Python validates types and absolute paths. |
 | `book-metadata.json` | Optional private array of work overrides. See [terminal guide](terminal.md#private-book-metadata). |
-| `wishlist.json` and `wishlist.lock` | Shared locked edit path. `saved.json` can supply the initial shortlist. |
+| `wishlist.json` and `wishlist.lock` | Shared locked edit path. Optional `completedAt` in Unix seconds marks completed wishes. `saved.json` can supply the initial shortlist. |
 | `downloads.json` and `Transfers/<UUID>/` | Swift jobs and private engine checkpoints, including pending repair state |
 | `Recovery/<ID>/` | Retained terminal transfers and local verification details |
 | `queue.json` and `batch-actions.json` | Legacy batch status and saved controls |
@@ -80,6 +80,8 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 `download` and `share` default to the Desktop Audiobooks folder. The optional `originals` string selects an existing absolute folder for backups and source tracks. An absent or empty value keeps the previous layout under `M4B Originals` beside the library or inside a standalone file’s directory.
 
 `trashOriginals` and `trimSilence` default to true. A verified repair or join can include `facts.Originals` describing retention or a move to Trash. Silence trimming always retains the source and reports the number of seconds removed in that field. Inspection has no cleanup side effects.
+
+`wishlistAutoCheck` defaults off. `wishlistIntervalHours` accepts positive integers and defaults to 12. The optional `wishlistNextCheck` is a Unix timestamp in seconds. Swift updates it on enablement, interval changes and completion of each pass.
 
 `concurrentDownloads` defaults to 3 and accepts 1–8. `expanded` and `stayConnected` default off. `sharing`, `auto`, `artwork`, `names`, `repair`, `hide` and `retryOnNetworkChange` default on. The Soulseek provider starts off independently of `sharing`. A partial settings file without valid sharing data disables sharing. Update both Python defaults and Swift decoding when changing these fields.
 

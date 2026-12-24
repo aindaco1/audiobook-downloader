@@ -56,9 +56,13 @@ Replace `RESULT_ID` with the exact edition identifier from the results. A wish I
 ./m4b wishlist add "Persuasion" --author "Jane Austen"
 ./m4b wishlist list
 ./m4b wishlist remove ITEM_ID
+./m4b wishlist import books.csv
+./m4b wishlist export active.csv
 ~~~
 
-Use the first column of the list for `ITEM_ID`. `./m4b wishlist clear --yes` clears every entry. A verified download removes its matching wishes automatically. An explicitly cleared list stays empty on restart.
+The menu and CLI list active wishes. Use the first column for `ITEM_ID`. Import merges a [two-column UTF-8 CSV](user-guide.md#bring-in-a-list). Export writes a new file containing active wishes. Only the Mac app schedules checks.
+
+Verified downloads move matching wishes to Completed. `./m4b wishlist clear --yes` clears Active and `./m4b wishlist clear-completed --yes` clears Completed. Both leave files and download jobs alone.
 
 ## Recover a download
 

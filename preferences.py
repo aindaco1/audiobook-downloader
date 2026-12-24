@@ -18,7 +18,7 @@ def read(path, default):
 def settings():
     defaults = dict(download=str(DEFAULT), share=str(DEFAULT), originals="", sharing=True, auto=True,
                     artwork=True, names=True, repair=True, expanded=False, hide=True, retryOnNetworkChange=True,
-                    stayConnected=False, trashOriginals=True, trimSilence=True)
+                    stayConnected=False, trashOriginals=True, trimSilence=True, wishlistAutoCheck=False)
     path = HOME / "settings.json"
     data = read(path, {})
     if not isinstance(data, dict):
@@ -36,4 +36,9 @@ def settings():
         defaults["trashOriginals"] = False
     limit = data.get("concurrentDownloads")
     defaults["concurrentDownloads"] = min(8, max(1, limit)) if type(limit) is int else 3
+    hours = data.get("wishlistIntervalHours")
+    defaults["wishlistIntervalHours"] = hours if type(hours) is int and 0 < hours < 2**63 else 12
+    due = data.get("wishlistNextCheck")
+    if type(due) in (int, float) and 0 < due < 253402300800:
+        defaults["wishlistNextCheck"] = due
     return defaults

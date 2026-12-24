@@ -279,7 +279,8 @@ def stream(client, provider, book, path, progress, part, marker=None, meta=None)
         raise Stalled("Transfer interrupted.") from None
 
 
-def download(client, book, directory=None, progress=lambda message: None, *, validate=None, artwork=False, metadata=False, names=False):
+def download(client, book, directory=None, progress=lambda message: None, *, validate=None, check=None,
+             artwork=False, metadata=False, names=False):
     client.transfer_book = book
     require_probe()
     dest = destination(book, directory)
@@ -310,6 +311,8 @@ def download(client, book, directory=None, progress=lambda message: None, *, val
             from recovery import retain
             failure = retain(client, book, directory, temporary, exc)
         else:
+            if check:
+                check(book, report)
             if validate:
                 validate(temporary, report)
             dest = destination(book, directory, report["metadata"])

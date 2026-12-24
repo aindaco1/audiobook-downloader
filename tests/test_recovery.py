@@ -1,4 +1,4 @@
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import hashlib
 import json
 from pathlib import Path
@@ -71,6 +71,74 @@ class Recovery(unittest.TestCase):
         self.assertEqual(repair.packet_hash(self.dest), repair.packet_hash(self.tone))
         backup = library.originals(self.dest) / "Orbit (before recovery).m4b"
         self.assertEqual(backup.read_bytes(), raw)
+
+    def test_wishlist_transfer_refuses_conflicting_tags_before_publish_and_on_recovery(self):
+        from mutagen.mp4 import MP4
+        tags = MP4(self.tone)
+        tags["©nam"] = ["Orbit: A Different Book"]
+        tags["©ART"] = ["A. Writer"]
+        tags.save()
+        self.raw = self.tone.read_bytes()
+        self.book.size = len(self.raw)
+        self.book.files = ["orbit.m4b"]
+        self.book.lang = "English"
+        wish, = wishlist.edit("add", title=self.book.title, author=self.book.author)
+        with patch("finder.find", return_value=([[self.book]], 0, False)):
+            result = engine.run(dict(action="find", field="title", query=self.book.title, author=self.book.author,
+                                     expanded=False, literal=True, queue=True, wishID=wish["id"]))
+        self.req.update(ticket=result["ticket"], id=result["recommendedID"], wishID=wish["id"])
+        self.page = preferences.CACHE / ("window-" + self.req["ticket"] + ".json")
+        with patch("soulseek.download", side_effect=lambda b, path, *a, **kw: path.write_bytes(self.raw)), \
+             patch("book_actions.fix") as fix:
+            with self.assertRaisesRegex(Problem, "embedded title"):
+                engine.run(dict(self.req, action="get"))
+            fix.assert_not_called()
+        self.assertFalse(self.dest.exists())
+        with patch("audio.inspect", side_effect=audio.InvalidAudio("Busy")):
+            self.fail_verification(self.raw)
+        result = engine.run(dict(self.req, action="recover", mode="verify"))
+        self.assertIn("embedded title", result["error"])
+        self.assertTrue(result["retained"])
+        self.assertFalse(self.dest.exists())
+        self.assertTrue(wishlist.edit())
+
+    def test_only_the_verified_winner_moves_to_history_and_survives_reimport(self):
+        self.enterContext(patch("book_actions.shortlist", return_value=[]))
+        settings = self.home / "settings.json"
+        settings.write_text(json.dumps(dict(preferences.settings(), repair=False)))
+        source = self.home / "wishes.csv"
+        source.write_text("title,author\nOrbit,A. Writer\nUnfinished,A. Writer\n")
+        load = dict(action="wishlist", command="import", path=str(source))
+        rows = engine.run(load)["wishes"]
+        self.assertEqual(engine.run(load)["wishes"], rows)
+        for wish in rows:
+            title, ident = wish["title"], wish["id"]
+            winner = replace(self.book, title=title, files=[title + ".m4b"], lang="English")
+            smaller = replace(winner, size=len(self.raw) - 1, named=True, chapters="12")
+            with patch("finder.find", return_value=([[smaller, winner]], 0, False)):
+                page = engine.run(dict(action="find", field="title", query=title, author=wish["author"],
+                                       expanded=False, queue=True, literal=True, wishID=ident))
+            self.assertEqual(page["recommendedID"], 1)
+            get = dict(action="get", ticket=page["ticket"], id=1, job=str(uuid.uuid4()), wishID=ident)
+            def receive(book, target, *args, **kwargs):
+                if book.title == "Unfinished":
+                    raise Stalled("Interrupted")
+                target.write_bytes(self.raw)
+            with patch("soulseek.download", side_effect=receive):
+                reply = engine.run(get)
+            if title == "Unfinished":
+                self.assertTrue(reply["networkStall"])
+            else:
+                self.assertEqual(reply["removedWishIDs"], [ident])
+        state = engine.run(load)
+        self.assertEqual([row["title"] for row in state["completedWishes"]], ["Orbit"])
+        self.assertEqual([row["title"] for row in state["wishes"]], ["Unfinished"])
+        output = self.home / "export.csv"
+        engine.run(dict(action="wishlist", command="export", path=str(output)))
+        self.assertEqual(output.read_text(), "title,author\nUnfinished,A. Writer\n")
+        wishlist.edit("clearCompleted")
+        self.assertEqual(wishlist.edit(), state["wishes"])
+        self.assertEqual(self.dest.read_bytes(), self.raw)
 
     def test_retry_checks_identity_integrity_and_destination_without_network(self):
         with patch("audio.inspect", side_effect=audio.InvalidAudio("Busy")):

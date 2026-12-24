@@ -52,6 +52,7 @@ def offer(b, index):
         if rule and (rule.get("edits") or rule.get("reconstructed")):
             facts["Source repair"] = "Automatic for matching tracks · originals kept"
     return dict(id=index, title=edition_title(b), author=b.author or "Unknown author",
+                workID=wishlist.work_id(library.title_name(b), library.author_name(b.author)) if b.author else None,
                 completedBytes=finder.completed_size(b), singleM4B=b.single_m4b,
                 narrator=b.narrator, collection=b.collection, source=source, route=route, facts=facts, detail=" · ".join(facts.values()))
 
@@ -87,12 +88,15 @@ def run(request):
     client = Client()
     client.notify = progress
     job = request.get("job")
+    wish_id = request.get("wishID")
     if job:
         import uuid
         if str(uuid.UUID(job)).lower() != job.lower():
             raise Problem("Invalid transfer ID.")
         client.workspace = preferences.HOME / "Transfers" / job
         client.selection = [request.get("ticket"), request.get("id")]
+        if wish_id:
+            client.selection.append(wish_id)
         if client.workspace.parent.is_symlink() or client.workspace.is_symlink():
             raise Problem("Unsafe transfer directory.")
     if action == "recover" or (action == "get" and job and (client.workspace / "recovery.json").exists()):
@@ -100,7 +104,8 @@ def run(request):
             return dict(error="File kept. Choose verification or repair.", retained=bool(job))
         try:
             mode = request.get("mode")
-            book, path, info = recovery.recover(client.workspace, mode, progress, selection=client.selection)
+            book, path, info = recovery.recover(client.workspace, mode, progress, selection=client.selection,
+                                                check=wishlist.check_recording if wish_id else None)
         except (Problem, OSError) as exc:
             return dict(error=str(exc), retained=True)
         return finish_download(client, book, path, info, progress, mode == "repair")
@@ -129,8 +134,9 @@ def run(request):
         profile = soulseek.account(request.get("command", "status"), request.get("username", ""), request.get("password", ""))
         return dict(account=profile, enabled=profile["enabled"])
     if action == "wishlist":
-        return dict(wishes=wishlist.edit(request.get("command", "list"), title=request.get("title", ""),
-                                         author=request.get("author", ""), ident=request.get("wish", "")))
+        return wishlist.update(request.get("command", "list"), title=request.get("title", ""),
+                               author=request.get("author", ""), ident=request.get("wish", ""),
+                               path=request.get("path", ""))
     if action == "soulseek":
         message = soulseek.configure("on" if request["enable"] else "off")
         return dict(message=message, enabled=soulseek.ENABLED.is_file())
@@ -172,6 +178,8 @@ def run(request):
             sources = request.get("sources", list(network.SOURCES))
             if not isinstance(sources, list) or not all(isinstance(s, str) and s in network.SOURCES for s in sources):
                 raise Problem("Invalid search networks.")
+            if wish_id and not wishlist.pending(wish_id, request["query"], request.get("author", "")):
+                return dict(books=[], warnings=["The wish is no longer active or the file already exists."])
             groups, hidden, more = finder.find(client, **terms,
                 page=request.get("page"), show_all=request["expanded"] or request.get("queue", False),
                 source=sources, literal=request.get("literal", False))
@@ -179,9 +187,11 @@ def run(request):
         rows = [offer(b, i) for i, b in enumerate(books)]
         choice = None
         if action == "find" and request.get("queue") and field == "title":
-            choice = wishlist.recommend(books, rows, request["query"], request.get("author", ""))
+            choice = wishlist.recommend(books, rows, request["query"], request.get("author", ""), client.unavailable)
+            if choice is not None and wish_id and not wishlist.pending(wish_id, request["query"], request.get("author", "")):
+                choice = None
             if choice is None:
-                client.warnings.insert(0, "Nothing queued. No unique, exact single-M4B match. Review the editions or refine your search.")
+                client.warnings.insert(0, "Nothing queued. Review the editions for an exact single M4B with a listed size.")
         ticket = os.urandom(12).hex()
         for stale in client.cache.glob("window*.json"):
             try:
@@ -189,7 +199,7 @@ def run(request):
                     stale.unlink()
             except OSError:
                 pass
-        client.store(client.cache / f"window-{ticket}.json", dict(ticket=ticket, books=[
+        client.store(client.cache / f"window-{ticket}.json", dict(ticket=ticket, wishID=wish_id, recommendedID=choice, books=[
             asdict(replace(b, direct="") if b.shelf else b) for b in books]))
         return dict(books=rows, hidden=hidden, more=more, ticket=ticket, recommendedID=choice,
                     warnings=list(dict.fromkeys(client.warnings)), unavailable=client.unavailable)
@@ -210,12 +220,19 @@ def run(request):
         return dict(message=" · ".join(peer.probe(b.release, progress).lines()))
     if action != "get":
         raise Problem("Unknown operation.")
+    if wish_id and (not b.single_m4b or b.collection or cache.get("wishID") != wish_id
+                    or cache.get("recommendedID") != request["id"]):
+        raise Problem("This is not the selected single M4B for this wish. Check the wishlist again.")
     route = book_actions.route(b)
     if route == "Saved":
         path = library.destination(b)
         if job and prefs["repair"] and not b.parts and (client.workspace / "repair").is_file():
+            if wish_id:
+                wishlist.check_recording(b, audio.inspect(path))
             fixed = book_actions.fix(path, progress)
             return report(path, fixed.get("report"), "Saved and verified", downloaded=b)
+        if wish_id:
+            raise Problem("A file already exists. Review it in the library.")
         return report(path)
     if route in ("Link", "Active"):
         raise Problem("This edition is already active or only offers a link.")
@@ -223,19 +240,22 @@ def run(request):
     def transfer_progress(item):
         progress(item, finder.provider_name(client.transfer_book or b))
     force = request.get("force", False)
+    auto = prefs["auto"] and not wish_id and not force
     # A saved file list lets libtorrent verify local pieces without any peers.
     if route == "P2P" and not force:
         state = peer.probe(b.release, progress)
         if not state.ready:
-            if prefs["auto"]:
+            if auto:
                 result = fallback.alternatives(client, b, progress=transfer_progress)
             if not result:
                 return dict(prompt=" · ".join(state.lines()) +
-                            (" No suitable alternative found." if prefs["auto"] else ""))
+                            (" No suitable alternative found." if auto else ""))
     try:
-        path, info = result or fallback.download(client, b, progress=transfer_progress,
-                                auto=prefs["auto"] and not force, artwork=prefs["artwork"],
-                                metadata=prefs["repair"], names=prefs["names"])
+        if wish_id:
+            path, info = audio.download(client, b, progress=transfer_progress, check=wishlist.check_recording)
+        else:
+            path, info = result or fallback.download(client, b, progress=transfer_progress,
+                                    auto=auto, artwork=prefs["artwork"], metadata=prefs["repair"], names=prefs["names"])
     except recovery.Retained as exc:
         return dict(error=str(exc), retained=True)
     except Stalled as exc:

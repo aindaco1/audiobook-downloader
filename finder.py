@@ -21,13 +21,16 @@ ORDERS = {"preferred": "Preferred", "size": "Completed size ↑", "size-desc": "
           "network": "Network A–Z", "network-desc": "Network Z–A"}
 
 
+def provider_id(b):
+    return "soulseek" if b.soul else "golden" if b.golden else "shelf" if b.shelf else "bay"
+
+
 def provider_name(b):
-    source = "soulseek" if b.soul else "golden" if b.golden else "shelf" if b.shelf else "bay"
-    return SOURCES[source]
+    return SOURCES[provider_id(b)]
 
 
 def completed_size(b):
-    """Display only. Never use a rounded listing or join estimate for verification."""
+    """For display and ranking. Never verify bytes against a rounded listing or join estimate."""
     if b.parts:
         if 60 <= b.seconds <= 7 * 86400:
             # 128 kb/s AAC plus four bytes per frame in the MP4 sample table.
@@ -143,6 +146,7 @@ def find(client, *, author="", title="", page=1, show_all=False, source="both", 
         try:
             library = shelf.library(client)
         except Problem as exc:
+            client.unavailable["shelf"] = str(exc)
             library = [Book(**row) for row in SAVED["shelf"]]
             client.warnings.append(f"Shelf: {exc} Checking saved shelf listings.")
         if author and not literal and len(searches) == 1 and searches[0][0][0] == author:

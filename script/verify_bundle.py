@@ -30,7 +30,9 @@ def verify(app, home):
     archive.mkdir()
     (home/"settings.json").write_text(json.dumps(dict(download=str(home/"Books"), originals=str(archive),
                                                    artwork=False, sharing=False, names=False)))
-    assert run("settings")["settings"]["originals"] == str(archive)
+    settings = run("settings")["settings"]
+    assert settings["originals"] == str(archive)
+    assert settings["wishlistIntervalHours"] == 12 and not settings["wishlistAutoCheck"]
     line = "Two stranded pilots have one orbit to find their way home."
     (home/"book-metadata.json").write_text(json.dumps([
         dict(title="Orbit", author="A. Writer", year=1981, logline=line, series="Flight", position=1.5)]))
@@ -52,9 +54,12 @@ def verify(app, home):
     ticket = "a"*24
     (home/"Cache").mkdir(exist_ok=True)
     (home/"Cache"/f"window-{ticket}.json").write_text(json.dumps(dict(ticket=ticket, books=[asdict(book)])))
-    run("wishlist", command="add", title=book.title, author=book.author)
-    run("wishlist", command="add", title=book.title)
-    wishes = run("wishlist", command="add", title=book.title, author="Other Author")["wishes"]
+    csv = home / "input.csv"
+    csv.write_text("title,author\nOrbit,A. Writer\nOrbit,\nOrbit,Other Author\n")
+    def load_wishes():
+        return run("wishlist", command="import", path=str(csv))
+    wishes = load_wishes()["wishes"]
+    assert load_wishes()["wishes"] == wishes
     assert len(wishes) == 3
     assert "error" in run("get", id=0, ticket=ticket) and not dest.exists()
     assert run("wishlist")["wishes"] == wishes
@@ -84,10 +89,18 @@ def verify(app, home):
     print("Verified Audiobookshelf fields with the bundled FFprobe.")
     assert len(result["chapters"]) == 2 and join_audio.fingerprint(tracks) == digest
     assert set(result["removedWishIDs"]) == {w["id"] for w in wishes if w["author"] != "Other Author"}
-    assert [w["author"] for w in run("wishlist")["wishes"]] == ["Other Author"]
+    state = load_wishes()
+    assert [w["author"] for w in state["wishes"]] == ["Other Author"]
+    assert len(state["completedWishes"]) == 2
+    exported = home / "active.csv"
+    run("wishlist", command="export", path=str(exported))
+    assert exported.read_text() == "title,author\nOrbit,Other Author\n"
+    assert "error" in run("wishlist", command="export", path=str(exported))
     run("wishlist", command="add", title=book.title)
     assert run("check", path=str(dest))["chapters"] == result["chapters"]
     assert len(run("wishlist")["wishes"]) == 2
+    assert not run("wishlist", command="clearCompleted")["completedWishes"]
+    assert len(run("wishlist")["wishes"]) == 2 and dest.is_file()
     test = home/"Repair.m4b"
     test.write_bytes(dest.read_bytes())
     before = MP4(test)
@@ -102,7 +115,7 @@ def verify(app, home):
     assert after["©nam"] == after["©alb"] == ["The Sky of a City"]
     assert "cprt" not in after and after["©wrt"] == after["©nrt"] == ["Jo Ward, Mia Lee"]
     assert MP4(archive/test.name)["cprt"] == ["Old notice"]
-    print("Verified packaged joins, language, credits, title case, copyright removal, backup and wishlist cleanup.")
+    print("Verified packaged joins, tags, backup, Wishlist CSV round-trip and independent history clearing.")
 
     # Seed a completed checkpoint, then discard the search ticket before recovery.
     import soulseek
