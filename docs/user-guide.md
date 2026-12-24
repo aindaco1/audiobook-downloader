@@ -148,6 +148,8 @@ Missing fields are looked up even if the private catalog already supplies some d
 
 **Standardize metadata** also renames numbered fragments such as “Fragment 01” to “Chapter 1” at the same position. It keeps named stories, subtitles and credits.
 
+Some older QuickTime books stop playback partway through the final AAC frame. When writing chapters exposes the rest of that frame, the app restores the original endpoint if the timing table confirms it. The audio stays intact. Choose **Retry Repair** for a book previously skipped with “Audio format or duration changed.”
+
 **Find missing chapters** first checks recording fingerprints and edition metadata. For numbered chapters, a matching [Audnexus](https://audnex.us/) table can supply a title such as “Chapter 1: The Crossing”. Every boundary must match. A missing edition ID can be looked up using the book and recording details. If no title is verified, a numbered chapter can stay numbered. New online timings require a complete table, a runtime match within half a second and local pauses at the proposed transitions.
 
 When a downloaded M4B has no markers or just one placeholder, the app can also listen for spoken headings. It samples short clips around pauses in English or Spanish recordings at least five minutes long. It requires at least four consecutive headings starting at Chapter 1. A separate opening gets its own marker. Book divisions appear alongside the chapter number. Pauses alone never create chapters.

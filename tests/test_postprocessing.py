@@ -264,6 +264,46 @@ class PostProcessing(unittest.TestCase):
                 self.assertEqual(repair.run(path)["status"], "verified")
             self.assertEqual(audio.inspect(path)["duration"], duration)
 
+    def test_quicktime_edit_inside_final_aac_frame(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "Orbit.m4b"
+            # ADTS input gives full 1024-sample packets with no priming edit.
+            raw = path.with_suffix(".aac")
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "sine=duration=3:sample_rate=22050", "-f", "adts", str(raw)], check=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(raw), "-c:a", "copy",
+                            "-movie_timescale", "600", "-f", "ipod", str(path)], check=True)
+            scale, (width, length, delay) = repair.movie_clock(path)
+            self.assertEqual((scale, width, delay), (600, 4, 0))
+            # Simulate the bundled muxer exposing the entire last packet, even
+            # on newer FFmpeg versions which already preserve the source edit.
+            full = path.read_bytes()
+            target = path.with_name("copy.m4b")
+            target.write_bytes(full)
+            with path.open("r+b") as stream:
+                atoms = repair.Atoms(stream)
+                for name, offset in ((b"moov.mvhd", 16), (b"moov.trak.tkhd", 20),
+                                     (b"moov.trak.edts", 16)):
+                    stream.seek(atoms[name].offset + 8 + offset)
+                    stream.write((length - 18).to_bytes(4, "big"))
+            _, original = repair.movie_clock(path)
+            before = audio.inspect(path)
+            self.assertNotEqual(before["duration"], audio.inspect(target)["duration"])
+            for edit, clock in [((4, length - 30, 0), scale), ((4, length - 18, 1), scale),
+                                (original, 1000), (original, None)]:
+                repair.preserve_edits(target, {}, edit, aac_clock=clock)
+                self.assertEqual(target.read_bytes(), full)
+            repair.preserve_edits(target, {}, original, aac_clock=scale)
+            self.assertEqual(audio.inspect(target)["duration"], before["duration"])
+            self.assertEqual(repair.packet_hash(path), repair.packet_hash(target))
+            plan = dict(starts=[0, 1], titles=["Opening", "North"])
+            with patch.dict(repair.RECIPES, {repair.file_hash(path): dict(chapters=plan)}):
+                result = repair.run(path)
+            self.assertEqual(result["status"], "verified")
+            self.assertEqual(result["report"]["duration"], before["duration"])
+            self.assertEqual(result["packet_sha256"], repair.packet_hash(target))
+            self.assertEqual([c["title"] for c in result["report"]["chapters"]], plan["titles"])
+
     def test_no_chapters_without_local_alignment_then_lossless_repair(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "Orbit.m4b"

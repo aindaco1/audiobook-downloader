@@ -2,6 +2,10 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.2 · 2026-12-24
+
+- Preserve the playback length of older QuickTime audiobooks when rewriting chapter labels exposes padding in the last AAC frame. Choose **Retry Repair** on a previously skipped download. The app still checks the exact duration, audio packets and timestamps before replacing the file.
+
 ## 1.19.1 · 2026-12-24
 
 - Use **Find & queue all** beside **Clear Active** in Wishlist to check eligible books immediately.

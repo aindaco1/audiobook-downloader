@@ -149,7 +149,29 @@ def movie_clock(source):
     return SourceTags(source).info.sample_rate, None
 
 
-def preserve_edits(target, tags, original):
+def padded_aac_tail(stream, atoms, movie, media, wanted):
+    """Did the muxer extend a partial last AAC frame to its full encoded end?"""
+    length, scale = movie[2:]
+    samples, rate = media[2:]
+    try:
+        timing = atoms[b"moov.trak.mdia.minf.stbl.stts"]
+    except KeyError:
+        return False
+    # Require one run of full AAC frames. Never infer the end from a bitrate
+    # or accept an edit that would hide an entire packet.
+    if timing.datalength != 16:
+        return False
+    ok, data = timing.read(stream)
+    if not ok:
+        return False
+    flags, runs, count, step = struct.unpack(">4I", data)
+    if (flags, runs, step) != (0, 1, 1024) or count * step != samples:
+        return False
+    return (0 < samples * scale - wanted * rate < step * scale
+            and length == (samples * scale + rate - 1) // rate)
+
+
+def preserve_edits(target, tags, original, *, aac_clock=None):
     """Shorten matching container durations only. Never edit encoded samples."""
     values = tags.get("----:com.apple.iTunes:iTunSMPB")
     gapless = None
@@ -183,6 +205,11 @@ def preserve_edits(target, tags, original):
             return
         if original and original[2] == delay and original[1] == length - 1:
             # FFmpeg can round the tail up one movie tick when copying AAC.
+            wanted = original[1]
+        elif (original and original[2] == delay == 0 and aac_clock == mv[3]
+              and original[1] < length and padded_aac_tail(stream, atoms, mv, md, original[1])):
+            # Older QuickTime books can stop inside the last encoded frame.
+            # Restore the exact source edit, then verify duration and every packet.
             wanted = original[1]
         elif gapless and delay == gapless[0] and md[2] == sum(gapless):
             scale, rate = mv[3], md[3]
@@ -237,7 +264,7 @@ def write_copy(source, target, tags, chapters, language, remux, *, codec="aac", 
             write_audio_language(target, language)
     write_tags(target, tags)
     if remux:
-        preserve_edits(target, tags, original)
+        preserve_edits(target, tags, original, aac_clock=timescale if codec == "aac" and not trim else None)
 
 
 def audible_fields(payload):
