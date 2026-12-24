@@ -168,7 +168,32 @@ def credit_start(report):
     """Use a named closing marker, never a guessed offset inside the story."""
     return next((c["start"] for c in reversed(report["chapters"])
                  if 0 < report["duration"] - c["start"] <= 180
-                 and re.fullmatch(r"(?:the end|end credits|closing credits)", c["title"].strip(), re.I)), None)
+                 and re.fullmatch(r"(?:\d{1,3}-\d{1,3} )?(?:the end|end credits|closing credits|outro)",
+                                  c["title"].strip(), re.I)), None)
+
+
+def random_house_credits(title, author, opening, closing):
+    """Match an explicit reading credit with the reader's closing self-identification."""
+    if not title or not author:
+        return
+    by = r" by " + re.escape(author) + r"[.,]"
+    first = re.match(r'Random House Audio presents ["“]?' + re.escape(title) +
+                     r'["”]?(, \d+(?:st|nd|rd|th) Anniversary Edition)?' + by +
+                     r"(?: with [^.!?]{1,140}\.)? Read for you by ([\w’'-]+(?: [\w’'-]+){1,3})\.", opening, re.I)
+    if not first:
+        return
+    edition, reader = first.groups()
+    last = re.match(r"This is " + re.escape(reader) + r"\. We hope you have enjoyed this unabridged production of "
+                    r'["“]?([^.,!?“”"]{1,120})["”]?' + re.escape(edition or "") + by, closing, re.I)
+    if not last:
+        return
+    # The opening must match exactly. Only a repeated anniversary edition
+    # and author can corroborate a minor spelling difference in the outro.
+    from difflib import SequenceMatcher
+    expected, heard = ("".join(s.casefold().split()) for s in (title, last[1]))
+    if expected != heard and (not edition or len(expected) < 10 or SequenceMatcher(None, expected, heard).ratio() < .85):
+        return
+    return {"narrator": reader, "publisher": "Random House Audio"}
 
 
 def spoken_credits(title, opening, closing, composer=""):
@@ -236,7 +261,7 @@ def numbered(labels):
         re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I) for c in labels)
 
 
-def analyze(path, duration, labels, discover, title="", closing=None, composer=""):
+def analyze(path, duration, labels, discover, title="", closing=None, composer="", author=""):
     recognize = native_recognizer() if BUNDLED else python_recognizer()
 
     def clip(start, length):
@@ -277,7 +302,11 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
     elif numbered(labels):
         plan = infer_chapters([c["title"] for c in labels], [cue(c["start"]) for c in labels])
     if closing is not None and lang == "en" and "credits" not in changes:
-        match = spoken_credits(title, cue(0, 24, 80), cue(closing, 24, 80), composer)
+        opening = cue(0, 24, 80)
+        if author and opening.casefold().startswith("random house audio presents "):
+            match = random_house_credits(title, author, cue(0, 28, 80), cue(closing, 10, 80))
+        else:
+            match = spoken_credits(title, opening, cue(closing, 24, 80), composer)
         if match:
             changes["credits"] = match
     if plan:
@@ -297,7 +326,8 @@ def suggest(path, report, *, check_numbers=True, discover=False, closing=None, c
         python = sys.executable if importlib.util.find_spec("whisper") else "/opt/homebrew/bin/python3.11"
         command = [python, "-I", str(Path(__file__))]
     request = dict(path=str(path), duration=report["duration"], discover=discover, closing=closing, composer=composer,
-                   title=report["metadata"].get("title"), labels=report["chapters"] if check_numbers else [])
+                   title=report["metadata"].get("title"), author=report["metadata"].get("author"),
+                   labels=report["chapters"] if check_numbers else [])
     try:
         result = subprocess.run(command,
             input=json.dumps(request), text=True, capture_output=True, check=True, timeout=900)

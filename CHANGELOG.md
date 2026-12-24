@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.4 · 2026-12-24
+
+- Repair metadata on older QuickTime audiobooks with multiple playback edits. The app verifies the stored audio packets and the playback instructions separately, so repeated decoder timestamps at a splice no longer block a safe tag repair.
+- Recognize numbered Outro markers and check Random House Audio credits against the recording's title, author and closing reader announcement.
+
 ## 1.19.3 · 2026-12-24
 
 - Retry joins when a valid Lyrics3v2 text tag at the end of an MP3 trips the decoder. The app keeps the originals, checks every frame and decodes the temporary copies strictly. It also recognizes JPEG covers labeled image/jpg.

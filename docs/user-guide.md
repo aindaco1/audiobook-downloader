@@ -150,6 +150,8 @@ Missing fields are looked up even if the private catalog already supplies some d
 
 Some older QuickTime books stop playback partway through the final AAC frame. When writing chapters exposes the rest of that frame, the app restores the original endpoint if the timing table confirms it. The audio stays intact. Choose **Retry Repair** for a book previously skipped with “Audio format or duration changed.”
 
+On QuickTime books assembled from multiple segments, the decoder can repeat timestamps at a splice. The app checks the stored packets, decodes the audio and verifies that the playback instructions stayed identical. Choose **Retry Repair** if a previous version reported “Unable to check all original audio packets.”
+
 **Find missing chapters** first checks recording fingerprints and edition metadata. For numbered chapters, a matching [Audnexus](https://audnex.us/) table can supply a title such as “Chapter 1: The Crossing”. Every boundary must match. A missing edition ID can be looked up using the book and recording details. If no title is verified, a numbered chapter can stay numbered. New online timings require a complete table, a runtime match within half a second and local pauses at the proposed transitions.
 
 When a downloaded M4B has no markers or just one placeholder, the app can also listen for spoken headings. It samples short clips around pauses in English or Spanish recordings at least five minutes long. It requires at least four consecutive headings starting at Chapter 1. A separate opening gets its own marker. Book divisions appear alongside the chapter number. Pauses alone never create chapters.
@@ -157,6 +159,8 @@ When a downloaded M4B has no markers or just one placeholder, the app can also l
 If the app hears headings but cannot confirm their order, it retries with shorter clips. This can separate a disc announcement from the chapter that follows. A shorter pass must confirm all earlier headings and form a complete sequence. Overlapping clips can identify the same heading twice. An epilogue needs confirmation from two clip lengths.
 
 For English recordings from Recorded Books, the app can fill in missing credits when both the opening and closing announcements identify the same book, author and narrator. On books with chapters it checks a marker named The End, End Credits or Closing Credits in the last three minutes. When both readings support a spelling in Composer, the app can use that spelling. Composer alone is insufficient. On an unchaptered recording, a confirmed closing announcement can get an End Credits marker.
+
+The app also checks Outro markers, including numbered disc tracks. For Random House Audio, the opening must identify the title, author and reader. The reader must identify themselves at the end and name the same author and edition. A repeated anniversary edition can confirm a small spelling difference in the closing title.
 
 The Mac app includes multilingual Whisper base and checks speech offline. The app never uploads audio or saves transcripts. The [terminal](terminal.md) still uses a local Python installation of `openai-whisper` with `~/.cache/whisper/base.pt`. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 

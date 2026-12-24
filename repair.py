@@ -47,10 +47,50 @@ def file_hash(path):
         return digest(stream)
 
 
+def multiple_edits(path):
+    """Return the playback instructions for a single audio track with several edits."""
+    with Path(path).open("rb") as stream:
+        movie = Atoms(stream)[b"moov"]
+        tracks = list(movie.findall(b"trak"))
+        if not any(c.name == b"edts" and c.datalength >= 40 for t in tracks for c in t.children):
+            return
+        tracks = [t for t in tracks if t[b"mdia", b"hdlr"].read(stream)[1][8:12] == b"soun"]
+        if len(tracks) != 1:
+            return
+        track = tracks[0]
+        try:
+            edits = track[b"edts",]
+        except KeyError:
+            return
+        if not 40 <= edits.datalength <= 1024**2:
+            return
+        ok, data = edits.read(stream)
+        if not ok or data[4:8] != b"elst" or data[8:12] not in (bytes(4), b"\1\0\0\0"):
+            return
+        entry = struct.Struct(">QqI" if data[8] else ">IiI")
+        count = int.from_bytes(data[12:16], "big")
+        if (count < 2 or len(data) != 16 + count * entry.size or int.from_bytes(data[:4], "big") != len(data)
+                or any(not length or start < 0 or rate != 65536 for length, start, rate in entry.iter_unpack(data[16:]))):
+            return
+        # The edit durations use movie ticks and their offsets use media ticks.
+        # The trailing language and quality fields are not timing information.
+        timing = bytearray(data)
+        for atom in (movie[b"mvhd",], track[b"tkhd",], track[b"mdia", b"mdhd"]):
+            if atom.datalength > 1024:
+                raise Problem("Unexpected playback header. Original retained.")
+            ok, header = atom.read(stream)
+            if (not ok or len(header) < 24 or
+                    (atom.name == b"mdhd" and (header[0], len(header)) not in ((0, 24), (1, 36)))):
+                raise Problem("Incomplete playback header. Original retained.")
+            timing.extend(header[:-4] if atom.name == b"mdhd" else header)
+        return bytes(timing)
+
+
 @contextmanager
-def framehash(path):
+def framehash(path, *, stored=False):
     # Stream hashes include packet boundaries, DTS, PTS, duration and codec configuration.
     cmd = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file",
+           *(["-ignore_editlist", "1"] if stored else []),
            "-i", str(path), "-map", "0:a", "-c:a", "copy", "-fflags", "+bitexact", "-f", "framehash", "-hash", "sha256", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         with proc.stdout:
@@ -60,8 +100,12 @@ def framehash(path):
 
 
 def packet_hash(path):
-    with framehash(path) as stream:
-        return digest(stream)
+    # At edit boundaries FFmpeg can replay decoder preroll with decreasing
+    # timestamps. Hash the stored timeline and its exact playback edits together.
+    timing = multiple_edits(path)
+    with framehash(path, stored=bool(timing)) as stream:
+        packets = digest(stream)
+    return hashlib.sha256(timing + bytes.fromhex(packets)).hexdigest() if timing else packets
 
 
 def rescaled_packets(left, right):
@@ -418,7 +462,10 @@ def tags_without_nero(path, before):
 
 def verify(source, target, tags, chapters, language, before, remux, *, trim=None):
     current = MP4(target)
-    after = audio.inspect(target, full=bool(trim))
+    edited = multiple_edits(source)
+    if edited and edited != multiple_edits(target):
+        raise Problem("Playback edits changed. Original retained.")
+    after = audio.inspect(target, full=bool(trim or edited))
     if current.tags != tags or extra_copyright(target):
         raise Problem("Tag or artwork verification failed.")
     if after["stream_language"] != (language or before["stream_language"]):
@@ -438,6 +485,8 @@ def verify(source, target, tags, chapters, language, before, remux, *, trim=None
         raise Problem("Audio format or duration changed.")
     fingerprint = packet_hash(source)
     if fingerprint != packet_hash(target):
+        if edited:
+            raise Problem("Audio packet or timestamp mismatch. Original retained.")
         with framehash(source) as left, framehash(target) as right:
             if not rescaled_packets(left, right):
                 raise Problem("Audio packet or timestamp mismatch. Original retained.")

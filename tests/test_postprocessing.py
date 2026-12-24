@@ -63,6 +63,48 @@ class PostProcessing(unittest.TestCase):
             with self.assertRaises(audio.InvalidAudio):
                 audio.inspect(path)
 
+    def test_multiple_playback_edits_preserve_stored_audio_and_timing(self):
+        from struct import pack, pack_into, unpack_from
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Orbit.m4b"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=7:sample_rate=32000",
+                            "-c:a", "aac", "-movie_timescale", "1000", "-f", "ipod", path], check=True)
+            self.assertIsNone(repair.multiple_edits(path))
+            data = bytearray(path.read_bytes())
+            # Split the edit at a packet boundary. The second segment replays
+            # AAC preroll, which a strict framehash muxer cannot timestamp.
+            self.assertLess(data.index(b"mdat"), data.index(b"moov"))
+            start = data.index(b"elst")
+            for atom in (b"moov", b"trak", b"edts", b"elst"):
+                pos = data.index(atom) - 4
+                pack_into(">I", data, pos, unpack_from(">I", data, pos)[0] + 12)
+            data[start+8:start+24] = pack(">7I", 2, 3200, 1024, 65536, 3800, 103424, 65536)
+            path.write_bytes(data)
+            timing = repair.multiple_edits(path)
+            self.assertTrue(timing)
+            before = audio.inspect(path)
+            with patch("preferences.settings", return_value=dict(audio.library.preferences.settings(),
+                                                                trashOriginals=False, trimSilence=False)):
+                result = repair.run(path)
+            self.assertEqual(result["status"], "verified")
+            backup = Path(result["backup"])
+            self.assertEqual(backup.read_bytes(), data)
+            self.assertEqual(repair.multiple_edits(path), timing)
+            self.assertEqual(repair.packet_hash(path), repair.packet_hash(backup))
+            self.assertEqual(audio.inspect(path)["duration"], before["duration"])
+            # Shift only an edit offset. The stored packet stream is identical.
+            changed = bytearray(path.read_bytes())
+            pack_into(">I", changed, changed.index(b"elst") + 28, 103423)
+            path.write_bytes(changed)
+            self.assertNotEqual(repair.packet_hash(path), repair.packet_hash(backup))
+            with self.assertRaisesRegex(Problem, "Playback edits changed"):
+                repair.verify(backup, path, {}, [], None, before, False)
+            # Conversely an unchanged edit list must not hide changed audio.
+            data[data.index(b"mdat") + 1024] ^= 1
+            path.write_bytes(data)
+            self.assertEqual(repair.multiple_edits(path), timing)
+            self.assertNotEqual(repair.packet_hash(path), repair.packet_hash(backup))
+
     def test_tags_are_consistent_and_idempotent(self):
         original = {"©nam": ["Orbit (read by Robin Day)"], "©alb": ["Orbit Vol. 1"],
                     "©ART": ["Ann Li, Robin Day"], "aART": ["Ann Li"], "©wrt": ["Robin Day"],
@@ -195,6 +237,29 @@ class PostProcessing(unittest.TestCase):
             native.return_value = Mock(side_effect=["en", "en", "en", first, last])
             result = speech_check.analyze("sample", 600, labels, False, "Orbit", closing, "Lynne Day")
             self.assertEqual(result, dict(language="eng", credits=dict(narrator="Lynne Day", publisher="Recorded Books")))
+
+    def test_numbered_outro_requires_matching_author_edition_and_reader(self):
+        import speech_check
+        intro = ("Random House Audio presents Nightflight, 20th Anniversary Edition by Sam Li, "
+                 "with an introduction by the author. Read for you by Jo Ward.")
+        end = ("This is Jo Ward. We hope you have enjoyed this unabridged production of "
+               "Night Flight, 20th Anniversary Edition by Sam Li.")
+        label = dict(title="2-12 Outro", start=560)
+        self.assertEqual(speech_check.credit_start(dict(duration=600, chapters=[label])), 560)
+        def credits(a, b):
+            return speech_check.random_house_credits("Nightflight", "Sam Li", a, b)
+        expected = dict(narrator="Jo Ward", publisher="Random House Audio")
+        self.assertEqual(credits(intro, end), expected)
+        self.assertEqual(credits(intro, end.replace("Night Flight", "Night Flights")), expected)
+        for field in ("Jo Ward", "Night Flight", "20th", "Sam Li"):
+            self.assertIsNone(credits(intro, end.replace(field, "Other")))
+        for field in ("Jo Ward", "Nightflight", "20th", "Sam Li"):
+            self.assertIsNone(credits(intro.replace(field, "Other"), end))
+        with patch("speech_check.BUNDLED", True), patch("speech_check.native_recognizer") as native, \
+                patch("speech_check.subprocess.run", return_value=Mock(stdout=b"sample")):
+            native.return_value = Mock(side_effect=["en", "en", "en", intro[:45], intro, end])
+            result = speech_check.analyze("sample", 600, [label], False, "Nightflight", 560, author="Sam Li")
+            self.assertEqual(result["credits"], expected)
 
     def test_no_second_pass_for_an_accepted_plan_or_no_spoken_headings(self):
         for cues in (["Chapter one", "Chapter 2", "Chapter III", "Chapter four"], ["Music"] * 4):
