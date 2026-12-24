@@ -156,7 +156,7 @@ When a downloaded M4B has no markers or just one placeholder, the app can also l
 
 If the app hears headings but cannot confirm their order, it retries with shorter clips. This can separate a disc announcement from the chapter that follows. A shorter pass must confirm all earlier headings and form a complete sequence. Overlapping clips can identify the same heading twice. An epilogue needs confirmation from two clip lengths.
 
-During that check, an unchaptered English recording from Recorded Books can also supply missing credits. Both the opening and closing announcements must identify the same book and narrator. A confirmed closing announcement can get an End Credits marker.
+For English recordings from Recorded Books, the app can fill in missing credits when both the opening and closing announcements identify the same book, author and narrator. On books with chapters it checks a marker named The End, End Credits or Closing Credits in the last three minutes. When both readings support a spelling in Composer, the app can use that spelling. Composer alone is insufficient. On an unchaptered recording, a confirmed closing announcement can get an End Credits marker.
 
 The Mac app includes multilingual Whisper base and checks speech offline. The app never uploads audio or saves transcripts. The [terminal](terminal.md) still uses a local Python installation of `openai-whisper` with `~/.cache/whisper/base.pt`. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 
@@ -165,6 +165,8 @@ The Mac app includes multilingual Whisper base and checks speech offline. The ap
 The app, CLI and TUI check every join for identical decoded tracks. For tracks at least 45 seconds long, they also compare loudness patterns at several points to spot repeated excerpts, even at slightly different speeds. A match stops the join and identifies the tracks. Review the originals before choosing another edition. A repeated track can mean part of the book is missing.
 
 If an MP3 fails to decode, the engine checks for a repeated byte block, an incomplete trailing header or damaged frame sync bits that agree with both neighboring frames once restored. It also recognizes a four-byte shift between block boundaries when an embedded VBRI seek table confirms the affected span. Two decoders must recover the expected sample count for this reconstruction. A clean decode cannot guarantee every original syllable survived.
+
+A valid Lyrics3v2 text tag after the last MP3 frame can also cause a decode error. The app checks the tag's position and field lengths before removing it from a temporary copy. Retry the failed join to use the saved tracks.
 
 Repairs run on temporary copies before the join. The engine scans all frames and requires a clean decode. If it cannot verify a repair, it stops the join. After any audio repair the original tracks stay in **M4B Originals** even when automatic cleanup is on. Routine tagging still follows your cleanup setting.
 

@@ -48,6 +48,10 @@ def verify(app, home):
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
                         f"sine=frequency={n*350}:duration=2", "-metadata", "publisher=Orbit Press",
                         "-metadata", "genre=Science Fiction", "-f", "mp3", str(path)], check=True)
+    # A Lyrics3v2 block between the last frame and ID3v1 used to break joins.
+    body = b"LYRICSBEGININD0000210LYR00000ETT00005Orbit"
+    with tracks[0].open("ab") as output:
+        output.write(body + b"%06d" % len(body) + b"LYRICS200TAG" + bytes(125))
     digest = join_audio.fingerprint(tracks)
     marker = sources/"source.sha256"
     marker.write_text("wrong")
@@ -74,6 +78,7 @@ def verify(app, home):
     marker.write_text(digest)
     result = run("get", id=0, ticket=ticket)
     assert result.get("path") == str(dest), result.get("error")
+    assert join_audio.fingerprint(tracks) == digest
     assert result["facts"]["Published"] == "1981" and result["facts"]["Comments"] == line
     assert result["facts"]["Title"] == "Orbit" and result["facts"]["Publisher"] == "Orbit Press"
     joined = MP4(dest)

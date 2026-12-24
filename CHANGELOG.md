@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.3 · 2026-12-24
+
+- Retry joins when a valid Lyrics3v2 text tag at the end of an MP3 trips the decoder. The app keeps the originals, checks every frame and decodes the temporary copies strictly. It also recognizes JPEG covers labeled image/jpg.
+- Check opening and closing credits on chaptered Recorded Books titles with a named ending. When both announcements support the Composer spelling, the app can fill in missing narrator and publisher credits without changing chapter times.
+
 ## 1.19.2 · 2026-12-24
 
 - Preserve the playback length of older QuickTime audiobooks when rewriting chapter labels exposes padding in the last AAC frame. Choose **Retry Repair** on a previously skipped download. The app still checks the exact duration, audio packets and timestamps before replacing the file.

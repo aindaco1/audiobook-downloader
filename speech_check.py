@@ -164,15 +164,37 @@ def discover_plan(starts, duration, language, cue):
     return plan
 
 
-def spoken_credits(title, opening, closing):
+def credit_start(report):
+    """Use a named closing marker, never a guessed offset inside the story."""
+    return next((c["start"] for c in reversed(report["chapters"])
+                 if 0 < report["duration"] - c["start"] <= 180
+                 and re.fullmatch(r"(?:the end|end credits|closing credits)", c["title"].strip(), re.I)), None)
+
+
+def spoken_credits(title, opening, closing, composer=""):
     """Require the same title and named reader in two explicit production credits."""
     if not title:
         return
-    credit = re.escape(title) + r" by [^.!?]{2,80}?[, ]+narrated by ([\w’'-]+(?: [\w’'-]+){1,3})[.!?]"
-    first = re.match(r"Recorded Books presents an unabridged recording of " + credit, opening, re.I)
+    credit = (r'["“]?' + re.escape(title) + r'["”]? by ([\w’., \x27-]{2,80}?)[, ]+narrated by '
+              r"([\w’'-]+(?: [\w’'-]+){1,3})[.!?]")
+    intro = r"Recorded Books(?: Incorporated|,? Inc\.?)? presents an unabridged recording of "
+    first = re.match(intro + credit, opening, re.I)
     last = re.match(r"The end[.! ,]+you(?:['’]ve| have) been listening to " + credit, closing, re.I)
-    if first and last and first[1] == last[1]:
-        return {"narrator": first[1], "publisher": "Recorded Books"}
+    if not first or not last or first[1].casefold() != last[1].casefold():
+        return
+    reader = first[2]
+    if reader != last[2]:
+        # Two spoken credits can differ in the spelling of a given name.
+        # Require an identical surname and use only the file's actual spelling.
+        def spelling(name):
+            given, rest = name.casefold().split(" ", 1)
+            given = re.sub(r"([bcdfghjklmnpqrstvwxyz])\1e?$", r"\1", given.replace("y", "i"))
+            return given, rest
+        if (not re.fullmatch(r"[\w’'-]{3,}(?: [\w’'-]+){1,3}", composer)
+                or not spelling(reader) == spelling(last[2]) == spelling(composer)):
+            return
+        reader = composer
+    return {"narrator": reader, "publisher": "Recorded Books"}
 
 
 def native_recognizer():
@@ -214,7 +236,7 @@ def numbered(labels):
         re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I) for c in labels)
 
 
-def analyze(path, duration, labels, discover, title=""):
+def analyze(path, duration, labels, discover, title="", closing=None, composer=""):
     recognize = native_recognizer() if BUNDLED else python_recognizer()
 
     def clip(start, length):
@@ -254,12 +276,16 @@ def analyze(path, duration, labels, discover, title=""):
                     break
     elif numbered(labels):
         plan = infer_chapters([c["title"] for c in labels], [cue(c["start"]) for c in labels])
+    if closing is not None and lang == "en" and "credits" not in changes:
+        match = spoken_credits(title, cue(0, 24, 80), cue(closing, 24, 80), composer)
+        if match:
+            changes["credits"] = match
     if plan:
         changes["chapters"] = plan
     return changes
 
 
-def suggest(path, report, *, check_numbers=True, discover=False):
+def suggest(path, report, *, check_numbers=True, discover=False, closing=None, composer=""):
     from net import Problem
     if report["duration"] < 300:
         return {}
@@ -270,7 +296,7 @@ def suggest(path, report, *, check_numbers=True, discover=False):
             raise Problem("Local Whisper base.pt is unavailable. No model was downloaded.")
         python = sys.executable if importlib.util.find_spec("whisper") else "/opt/homebrew/bin/python3.11"
         command = [python, "-I", str(Path(__file__))]
-    request = dict(path=str(path), duration=report["duration"], discover=discover,
+    request = dict(path=str(path), duration=report["duration"], discover=discover, closing=closing, composer=composer,
                    title=report["metadata"].get("title"), labels=report["chapters"] if check_numbers else [])
     try:
         result = subprocess.run(command,

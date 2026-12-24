@@ -302,7 +302,8 @@ def tags_for(book, tracks, rule, cover=None):
         tags["covr"] = [MP4Cover(cover, imageformat=MP4Cover.FORMAT_JPEG)]
     else:
         for pic in first.tags.getall("APIC") if first.tags else ():
-            if pic.mime in ("image/jpeg", "image/png"):
+            if pic.mime in ("image/jpeg", "image/png") or (
+                    pic.mime.lower() == "image/jpg" and pic.data.startswith(b"\xff\xd8\xff")):
                 fmt = MP4Cover.FORMAT_PNG if pic.mime == "image/png" else MP4Cover.FORMAT_JPEG
                 tags["covr"] = [MP4Cover(pic.data, imageformat=fmt)]
                 break

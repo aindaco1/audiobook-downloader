@@ -177,6 +177,25 @@ class PostProcessing(unittest.TestCase):
             self.assertIsNone(spoken_credits("Orbit", opening, bad))
         self.assertIsNone(spoken_credits("Other", opening, end))
 
+    def test_named_closing_credits_confirm_an_embedded_spelling_without_retiming(self):
+        import speech_check
+        first = 'Recorded Books Incorporated presents an unabridged recording of "Orbit" by A. Li, narrated by Lin Day.'
+        last = "The End You've been listening to Orbit by A. Li, narrated by Lynn Day."
+        labels = [dict(title="Chapter 1", start=0), dict(title="The End", start=550)]
+        closing = speech_check.credit_start(dict(duration=600, chapters=labels))
+        self.assertEqual(closing, 550)
+        self.assertIsNone(speech_check.credit_start(dict(duration=900, chapters=labels)))
+        self.assertIsNone(speech_check.credit_start(dict(duration=600, chapters=[dict(title="Chapter 2", start=550)])))
+        for composer in ("", "Lynne May", "Anne Day", "Lynne Day, John Day"):
+            self.assertIsNone(spoken_credits("Orbit", first, last, composer))
+        for bad in ("", last.replace("Day", "May"), last.replace("A. Li", "Ann Lee")):
+            self.assertIsNone(spoken_credits("Orbit", first, bad, "Lynne Day"))
+        with patch("speech_check.BUNDLED", True), patch("speech_check.native_recognizer") as native, \
+                patch("speech_check.subprocess.run", return_value=Mock(stdout=b"sample")):
+            native.return_value = Mock(side_effect=["en", "en", "en", first, last])
+            result = speech_check.analyze("sample", 600, labels, False, "Orbit", closing, "Lynne Day")
+            self.assertEqual(result, dict(language="eng", credits=dict(narrator="Lynne Day", publisher="Recorded Books")))
+
     def test_no_second_pass_for_an_accepted_plan_or_no_spoken_headings(self):
         for cues in (["Chapter one", "Chapter 2", "Chapter III", "Chapter four"], ["Music"] * 4):
             cue = Mock(side_effect=cues)

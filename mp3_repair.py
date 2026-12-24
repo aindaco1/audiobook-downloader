@@ -118,6 +118,23 @@ def _displaced(raw, info, end):
         return raw[:a] + raw[a+4:b] + raw[a:a+4] + raw[b:], index.frames
 
 
+def _lyrics3(raw, start, end):
+    """Validate a Lyrics3v2 tag starting exactly after the last MPEG frame."""
+    if end - start < 34 or not raw.startswith(b"LYRICSBEGIN", start) or raw[end-9:end] != b"LYRICS200":
+        return False
+    size = raw[end-15:end-9]
+    stop = end - 15
+    if not size.isdigit() or int(size) != stop - start:
+        return False
+    pos = start + 11
+    while pos < stop:
+        field, length = raw[pos:pos+3], raw[pos+3:pos+8]
+        if not field.isalpha() or not field.isupper() or not length.isdigit():
+            return False
+        pos += 8 + int(length)
+    return pos == stop
+
+
 def scan(path, info, *, restored=None):
     """Return (complete frame count, optional single cut). Refuse ambiguous damage."""
     if info.layer != 3 or not 0 < path.stat().st_size <= 128 * 1024**2:
@@ -129,6 +146,13 @@ def scan(path, info, *, restored=None):
         frames, pos, fragment = _walk(data, info, end, restore=restored is not None)
         if frames < 8:
             return 0, None
+        if restored is not None and _lyrics3(raw, pos, end):
+            # FFmpeg can send these trailing text fields to the audio decoder.
+            # Keep any ID3v1 tag. The caller rechecks frames and decodes strictly.
+            with restored.open("xb") as output:
+                output.write(data.getbuffer()[:pos])
+                output.write(raw[end:])
+            return frames, None
         if pos == end:
             if restored is not None and data.getvalue() != raw:
                 with restored.open("xb") as output:

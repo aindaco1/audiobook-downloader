@@ -168,6 +168,44 @@ class Join(unittest.TestCase):
         self.assertTrue(path.is_file())
         trash.assert_called_once()
 
+    def test_lyrics3_trailer_preserves_audio_and_id3(self):
+        source, other = (self.root / name for name in ("1.mp3", "2.mp3"))
+        data, second = self.mp3
+        source.write_bytes(data)
+        other.write_bytes(second)
+        reference = self.root / "clean.pcm"
+        join.decode([source, other], reference, str)
+        body = b"LYRICSBEGININD0000210LYR00000ETT00005Orbit"
+        trailer = body + b"%06d" % len(body) + b"LYRICS200"
+        tag = b"TAG" + bytes(125)
+        for i, suffix in enumerate((b"", tag)):
+            source.write_bytes(data + trailer + suffix)
+            copy = self.root / f"clean-{i}.mp3"
+            count, cut = join.mp3_repair.scan(source, join.MP3(source).info, restored=copy)
+            self.assertGreater(count, 8)
+            self.assertIsNone(cut)
+            self.assertEqual(copy.read_bytes(), data + suffix)
+        actual = self.root / "actual.pcm"
+        join.decode([source, other], actual, str)
+        self.assertEqual(actual.read_bytes(), reference.read_bytes())
+        self.assertEqual(source.read_bytes(), data + trailer + tag)
+        for malformed in (trailer[:-1], b"x" + trailer, trailer.replace(b"00005", b"00006"),
+                          trailer.replace(b"LYRICSBEGIN", b"LYRICSBEGUN"), trailer[:-15] + b"000011LYRICS200"):
+            source.write_bytes(data + malformed + tag)
+            copy = self.root / "refused.mp3"
+            self.assertEqual(join.mp3_repair.scan(source, join.MP3(source).info, restored=copy), (0, None))
+            self.assertFalse(copy.exists())
+
+    def test_join_accepts_jpg_alias_only_for_jpeg(self):
+        from mutagen.id3 import APIC
+        source = self.root / "1.mp3"
+        source.write_bytes(self.mp3[0])
+        track = join.MP3(source)
+        for data in (b"not a JPEG", b"\xff\xd8\xff\xe0payload"):
+            track.tags.setall("APIC", [APIC(mime="image/jpg", data=data)])
+            tags = join.tags_for(self.book, [track], {})
+            self.assertEqual(bool(tags.get("covr")), data.startswith(b"\xff"))
+
     def test_generic_mp3_recovery_restores_exact_pcm_and_keeps_sources(self):
         clean = [self.root / f"{i}.mp3" for i in (1, 2)]
         for path, data in zip(clean, self.mp3):

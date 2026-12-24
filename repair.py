@@ -583,12 +583,16 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         if plan:
             rule = dict(rule, chapters=plan)
     discover = names and missing and not rule.get("chapters")
+    closing = None
+    if not book_metadata.first(tags, "©nrt") or not book_metadata.first(tags, "©pub"):
+        closing = speech_check.credit_start(before)
     automatic = speech_check.BUNDLED and names and (
-        not before["metadata"].get("language") or speech_check.numbered(before["chapters"]))
+        closing is not None or not before["metadata"].get("language") or speech_check.numbered(before["chapters"]))
     if listen or discover or automatic:
         progress("Checking spoken language and chapter headings locally…")
         try:
-            speech = speech_check.suggest(path, before, check_numbers=not rule.get("chapters"), discover=discover)
+            speech = speech_check.suggest(path, before, check_numbers=not rule.get("chapters"), discover=discover,
+                                          closing=closing, composer=book_metadata.first(tags, "©wrt"))
             credits = speech.pop("credits", None)
             if credits and book_metadata.first(tags, "©nrt") in ("", credits["narrator"]):
                 book_metadata.standardize(tags, [credits["narrator"]])
