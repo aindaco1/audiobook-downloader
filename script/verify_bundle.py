@@ -127,6 +127,12 @@ def verify(app, home):
     tags = MP4(tone)
     tags["©pub"] = ["Orbit Press"]
     tags.save()
+    # Exercise actual inference with no access to a user's Python or model cache.
+    request = dict(path=str(tone), duration=40, labels=[], discover=False)
+    speech = subprocess.run([engine, "--speech-check"], env=dict(env, HOME=str(home)),
+                            input=json.dumps(request), text=True, capture_output=True, check=True, timeout=60)
+    assert json.loads(speech.stdout) == {}
+    print("Verified offline speech worker rejects a non-speech fixture.")
     raw = bytearray(tone.read_bytes())
     pos = raw.index(b"mdat")
     raw[pos-4:pos] = bytes(4)

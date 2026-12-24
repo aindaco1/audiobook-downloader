@@ -13,7 +13,7 @@ python3.11 -m venv .venv
 swift build --package-path macos -c release
 ~~~
 
-A Swift build alone lacks the bundled engine, media tools and app resources. To assemble a development app without launching it, run `./script/build_and_run.sh --build`. The default build creates its own Python environment in `dist`. The first build downloads dependencies and the pinned media runtime. Use a separate macOS account for full app experiments when a real library is present.
+A Swift build alone lacks the bundled engine, media tools and app resources. To assemble a development app without launching it, run `./script/build_and_run.sh --build`. The default build creates its own Python environment in `dist`. Install CMake for the bundled speech worker. The first build downloads dependencies, the pinned media runtime, whisper.cpp and the multilingual base model. The build verifies the model checksum before packaging. Use a separate macOS account for full app experiments when a real library is present.
 
 ## Make a change
 

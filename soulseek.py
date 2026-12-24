@@ -191,6 +191,10 @@ async def register():
     ENABLED.touch(mode=0o600)
 
 
+class Refused(Stalled):
+    """An alternate may work, but a network change won't lift a peer refusal."""
+
+
 async def receive(client, book, target, progress):
     """Write one selected file under a local name, ignoring the peer's folder layout."""
     if not allowed(book.soul, book.path, book.size):
@@ -211,8 +215,10 @@ async def receive(client, book, target, progress):
 
 
 async def watch(item, book, target, progress, offset):
-    item.local_path = str(target.resolve())
+    # aioslsk reuses the previous transfer in a persistent session. Queuing
+    # a COMPLETE item clears local_path. Bind it before yielding to the writer.
     await item.state.queue()
+    item.local_path = str(target.resolve())
     last, updated, retries = offset, time.monotonic(), 0
     while True:
         count, state = item.bytes_transferred, item.state.VALUE.name
@@ -222,6 +228,11 @@ async def watch(item, book, target, progress, offset):
             if target.is_symlink() or not target.is_file() or target.stat().st_size != book.size:
                 raise Stalled("Incomplete Soulseek file.")
             return
+        if state == "FAILED" and getattr(item, "fail_reason", None) not in (None, "", "Cancelled"):
+            # Peer-supplied reasons can contain private data.
+            if item.fail_reason == "File read error.":
+                raise Problem("Could not write the Soulseek file. Check storage and permissions.")
+            raise Refused("Peer refused this file. Try another source.")
         if state == "FAILED" and offset < count < book.size and retries < 2:
             retries += 1
             offset = count

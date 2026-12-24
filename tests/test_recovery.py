@@ -169,6 +169,16 @@ class Recovery(unittest.TestCase):
         self.assertFalse(self.dest.exists())
         self.assertEqual((self.folder / "unverified.part").read_bytes(), self.raw[:len(self.raw)//2])
 
+    def test_explicit_refusal_allows_fallback_but_not_a_network_retry(self):
+        import soulseek
+        with patch("soulseek.download", side_effect=soulseek.Refused("Peer refused this file.")), \
+                patch("finder.find", return_value=([], 0, False)) as alternatives:
+            result = engine.run(dict(self.req, action="get"))
+        alternatives.assert_called_once()
+        self.assertFalse(result["networkStall"])
+        self.assertIn("refused", result["error"])
+        self.assertFalse(self.dest.exists())
+
     def test_transfer_interruption_never_creates_a_recovery(self):
         with patch("soulseek.download", side_effect=Stalled("No peers")):
             result = engine.run(dict(self.req, action="get", force=True))

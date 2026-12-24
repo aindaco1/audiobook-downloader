@@ -491,7 +491,7 @@ class Transfer(unittest.TestCase):
             markers = [dict(start_time=str(first / 44100), end_time=str(end / 44100))]
             self.assertEqual(audio.playback_timing(stream, tags, 46080/44100, markers), (1, 0))
 
-    def test_rebuild_damaged_nero_index_only_for_exact_recording(self):
+    def test_damaged_nero_only_index_requires_exact_recording(self):
         from mutagen.mp4 import MP4FreeForm
         path = self.dest / "Orbit.m4b"
         path.write_bytes(self.media)
@@ -499,7 +499,17 @@ class Transfer(unittest.TestCase):
         tags["----:com.apple.iTunes:publisher"] = [MP4FreeForm(b"Print")]
         tags.save()
         with path.open("r+b") as stream:
-            atom = repair.Atoms(stream)[b"moov", b"udta", b"chpl"]
+            atoms = repair.Atoms(stream)
+            # Remove the independent QuickTime chapter track. With only the
+            # broken Nero table remaining, a fingerprint must supply the times.
+            for track in atoms[b"moov"].findall(b"trak"):
+                if track[b"mdia", b"hdlr"].read(stream)[1][8:12] == b"text":
+                    stream.seek(track.offset + 4)
+                    stream.write(b"free")
+                else:
+                    stream.seek(track[b"tref",].offset + 4)
+                    stream.write(b"free")
+            atom = atoms[b"moov", b"udta", b"chpl"]
             stream.seek(atom.offset + 8 + 9 + 9)
             stream.write(b"\xff")
         self.assertRaises(Problem, repair.run, path)

@@ -17,6 +17,15 @@ from select_books import Book
 
 
 class PostProcessing(unittest.TestCase):
+    def test_bundled_speech_requires_three_matching_samples(self):
+        import speech_check
+        with patch("speech_check.BUNDLED", True), patch("speech_check.native_recognizer") as native, \
+                patch("speech_check.subprocess.run", return_value=Mock(stdout=b"sample")):
+            for samples, expected in [(("en", "en", "es"), {}), (("en", "", "en"), {}),
+                                      (("es", "es", "es"), {"language": "spa"})]:
+                native.return_value = Mock(side_effect=samples)
+                self.assertEqual(speech_check.analyze("sample", 600, [], False), expected)
+
     def test_clock_change_requires_identical_packets_and_exact_timing(self):
         left = [b"#tb 0: 1/11025", b"#sample_rate 0: 22050", b"0, -1024, 1024, 1024, 32, hash"]
         right = [b"#tb 0: 1/22050", left[1], b"0, -2048, 2048, 2048, 32, hash"]
@@ -208,6 +217,36 @@ class PostProcessing(unittest.TestCase):
             self.assertEqual(backup.read_bytes(), original)
             self.assertEqual(repair.packet_hash(path), repair.packet_hash(backup))
             self.assertEqual(repair.nero_titles(path, audio.inspect(path)["chapters"]), plan["titles"])
+
+    def test_bad_nero_index_needs_an_independent_complete_table(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "Orbit.m4b"
+            markers = repair.timed_chapters([(0, "Opening"), (2, "North")], 4)
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=4",
+                            "-f", "ffmetadata", "-i", "pipe:0", "-map_chapters", "1",
+                            "-metadata", "title=Orbit", "-c:a", "aac", "-f", "ipod", path],
+                           input=repair.chapter_metadata(markers), check=True)
+            with path.open("r+b") as stream:
+                index = repair.Atoms(stream)[b"moov.udta.chpl"]
+                stream.seek(index.offset + 8 + 9 + 9)
+                stream.write(b"\xff")
+            raw = path.read_bytes()
+            before = audio.inspect(path)
+            self.assertEqual(before["chapters"], markers)
+            with patch("audio.inspect", side_effect=[before, dict(before, chapters=markers[:1])]):
+                with self.assertRaisesRegex(Problem, "Unreadable M4B metadata"):
+                    repair.run(path)
+            self.assertEqual(path.read_bytes(), raw)
+            with patch("preferences.settings", return_value=dict(audio.library.preferences.settings(),
+                                                                trashOriginals=False, trimSilence=False)):
+                result = repair.run(path)
+            self.assertEqual(result["status"], "verified")
+            backup = Path(result["backup"])
+            self.assertEqual(backup.read_bytes(), raw)
+            self.assertEqual(repair.packet_hash(path), repair.packet_hash(backup))
+            self.assertEqual(audio.inspect(path)["chapters"], markers)
+            self.assertEqual(repair.nero_titles(path, markers), ["Opening", "North"])
+            self.assertEqual(MP4(path)["©nam"], ["Orbit"])
 
     def test_chapter_repair_keeps_the_last_playback_tick(self):
         with tempfile.TemporaryDirectory() as d:

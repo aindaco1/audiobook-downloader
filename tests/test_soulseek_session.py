@@ -88,6 +88,20 @@ class AppSessionTests(IsolatedAsyncioTestCase):
         self.assertFalse(list(self.root.glob("*.sock")))
         self.assertIn("signed out", await soulseek.session_status())
 
+    async def test_refusal_survives_the_pool_without_echoing_peer_text(self):
+        await self.start_session()
+        book = Book("One", soul="reader", path="one.m4b", size=6)
+        partial = soulseek.partial_path(book, self.root)
+        partial.write_bytes(b"abc")
+        item = Obj(state=Obj(VALUE=Obj(name="FAILED"), queue=AsyncMock()), bytes_transferred=3,
+                   fail_reason="private peer message", filesize=6, is_finalized=lambda: True)
+        self.client.transfers = Obj(download=AsyncMock(return_value=item))
+        with self.assertRaises(soulseek.Refused) as error:
+            await pool.request(book, Mock())
+        self.assertNotIn("private", str(error.exception))
+        self.assertEqual(partial.read_bytes(), b"abc")
+        item.state.queue.assert_awaited_once()
+
     async def test_parent_exit_and_sharing_changes_close_previous_session(self):
         with patch("os.getppid", return_value=123) as parent:
             task = await self.start_session()

@@ -13,6 +13,7 @@ mkdir -p "$out/Media/bin"
 cp "$FFMPEG_ROOT/bin/"{ffmpeg,ffprobe} "$out/Media/bin/"
 ditto "$FFMPEG_ROOT/lib" "$out/Media/lib"
 cp "$FFMPEG_ROOT/COPYING.LGPLv2.1" "$out/Media/"
+script/speech.sh
 chmod -R a+rX "$out/Media"
 xattr -cr "$out/Media"
 python3 script/sign.py "$out/Media"

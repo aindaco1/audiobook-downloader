@@ -309,6 +309,26 @@ class Providers(unittest.TestCase):
         self.assertEqual(item.state.queue.await_count, 2)
         self.assertEqual(path.read_bytes(), b"abcdef")
 
+    def test_requeued_completed_transfer_keeps_the_private_target(self):
+        from aioslsk.transfer.model import Transfer, TransferDirection
+        from aioslsk.transfer.state import CompleteState
+        book = soulseek.parse(public_peer(), file(size=6), "", "Skinny Dip")
+        path = self.root / "stage"
+        path.write_bytes(b"abc")
+        item = Transfer(book.soul, book.path, TransferDirection.DOWNLOAD)
+        item.state = CompleteState(item)
+        item.local_path = "stale"
+
+        async def write_remaining(delay):
+            self.assertEqual(item.local_path, str(path.resolve()))
+            with path.open("ab") as stream:
+                stream.write(b"def")
+            item.state = CompleteState(item)
+
+        with patch("soulseek.asyncio.sleep", write_remaining):
+            asyncio.run(soulseek.watch(item, book, path, Mock(), 3))
+        self.assertEqual(path.read_bytes(), b"abcdef")
+
     def test_concurrent_downloads_share_login_and_pause_independently(self):
         import soulseek_pool
         self.enterContext(patch("preferences.settings", return_value={

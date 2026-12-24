@@ -1,4 +1,4 @@
-"""Optional on-device speech checks. Only structured marker plans leave the worker."""
+"""On-device speech checks. Only structured marker plans leave the worker."""
 import importlib.util
 import json
 from pathlib import Path
@@ -6,6 +6,10 @@ import re
 import subprocess
 import sys
 
+BUNDLED = getattr(sys, "frozen", False)
+MEDIA = Path(sys.executable).parent.parent / "Media"
+MODEL = MEDIA / "ggml-base.bin"
+SPEECH = MEDIA / "lib/libSpeech.dylib"
 WEIGHTS = Path.home() / ".cache/whisper/base.pt"
 HEADING = re.compile(r"^\s*(?:(?:book|libro)\s+(\w+)[\s.,:–—-]+)?(chapter|cap[ií]tulo)[\s.:–—-]+(\w+(?:[- ]\w+)?)", re.I)
 WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
@@ -171,7 +175,21 @@ def spoken_credits(title, opening, closing):
         return {"narrator": first[1], "publisher": "Recorded Books"}
 
 
-def analyze(path, duration, labels, discover, title=""):
+def native_recognizer():
+    import ctypes as c
+    recognize = c.CDLL(str(SPEECH)).recognize
+    recognize.argtypes = (c.c_char_p, c.c_char_p, c.c_int, c.c_char_p, c.c_int)
+    recognize.restype = c.c_char_p
+
+    def read(samples, language=None, limit=15):
+        text = recognize(bytes(MODEL), samples, len(samples) // 4, language and language.encode(), limit)
+        if text is None:
+            raise RuntimeError("Local speech inference failed.")
+        return text.decode().strip()
+    return read
+
+
+def python_recognizer():
     import numpy as np
     import torch
     import whisper
@@ -179,50 +197,62 @@ def analyze(path, duration, labels, discover, title=""):
     torch.set_num_threads(min(torch.get_num_threads(), 4))
     model = whisper.load_model(str(WEIGHTS), device="cpu")
 
-    def mel(start, length):
-        result = subprocess.run(["ffmpeg","-v","error","-nostdin","-ss",str(start),
-                                 "-protocol_whitelist","file","-i",str(path),"-t",str(length),
-                                 "-map","0:a:0","-ar","16000","-ac","1","-f","s16le","-"],
-                                capture_output=True, check=True, timeout=20)
-        samples = np.frombuffer(result.stdout, dtype="<i2").astype(np.float32) / 32768.
-        return whisper.log_mel_spectrogram(whisper.pad_or_trim(samples))
+    def read(samples, language=None, limit=15):
+        mel = whisper.log_mel_spectrogram(whisper.pad_or_trim(np.frombuffer(samples, dtype="<f4").copy()))
+        if language is None:
+            _, scores = model.detect_language(mel)
+            lang = max(scores, key=scores.get)
+            return lang if scores[lang] >= .95 else ""
+        options = whisper.DecodingOptions(language=language, without_timestamps=True, fp16=False, sample_len=limit)
+        result = model.decode(mel, options)
+        return result.text if result.avg_logprob >= -.8 and result.no_speech_prob < .5 else ""
+    return read
+
+
+def numbered(labels):
+    return 5 <= len(labels) <= 255 and all(
+        re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I) for c in labels)
+
+
+def analyze(path, duration, labels, discover, title=""):
+    recognize = native_recognizer() if BUNDLED else python_recognizer()
+
+    def clip(start, length):
+        return subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", str(start),
+                               "-protocol_whitelist", "file", "-i", str(path), "-t", str(length),
+                               "-map", "0:a:0", "-ar", "16000", "-ac", "1", "-f", "f32le", "-"],
+                              capture_output=True, check=True, timeout=20).stdout
 
     languages = []
     for fraction in (.11, .51, .89):
-        _, scores = model.detect_language(mel(duration * fraction, 30))
-        lang = max(scores, key=scores.get)
-        if lang not in ("en","es") or scores[lang] < .95:
+        lang = recognize(clip(duration * fraction, 30))
+        if lang not in ("en", "es"):
             return {}
         languages.append(lang)
     if len(set(languages)) != 1:
         return {}
     changes = {"language": {"en":"eng", "es":"spa"}[lang]}
-    options = whisper.DecodingOptions(language=lang, without_timestamps=True, fp16=False, sample_len=15)
 
-    def cue(start, length=14, settings=options):
-        result = model.decode(mel(start, length), settings)
-        return result.text if result.avg_logprob >= -.8 and result.no_speech_prob < .5 else ""
+    def cue(start, length=14, limit=15):
+        return recognize(clip(start, length), lang, limit)
 
     plan = None
     if discover:
         starts = candidates(path, duration)
         plan = discover_plan(starts, duration, lang, cue)
         if title and lang == "en" and starts:
-            from dataclasses import replace
-            credits = replace(options, sample_len=50)
-            opening = cue(0, 14, credits)
+            opening = cue(0, 14, 50)
             for t in starts[-5:]:
                 if t < duration - 180:
                     continue
-                match = spoken_credits(title, opening, cue(t, 22, credits))
+                match = spoken_credits(title, opening, cue(t, 22, 50))
                 if match:
                     changes["credits"] = match
                     if plan and len(plan["starts"]) < 255 and t > plan["starts"][-1] + 15:
                         plan["starts"].append(t)
                         plan["titles"].append("End Credits")
                     break
-    elif 5 <= len(labels) <= 255 and all(re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I)
-                                       for c in labels):
+    elif numbered(labels):
         plan = infer_chapters([c["title"] for c in labels], [cue(c["start"]) for c in labels])
     if plan:
         changes["chapters"] = plan
@@ -233,20 +263,21 @@ def suggest(path, report, *, check_numbers=True, discover=False):
     from net import Problem
     if report["duration"] < 300:
         return {}
-    if not WEIGHTS.is_file():
-        raise Problem("Local Whisper base.pt is unavailable. No model was downloaded.")
-    # The frozen engine excludes Torch. Use the local Python environment in isolation.
-    python = "/opt/homebrew/bin/python3.11"
-    if not getattr(sys, "frozen", False) and importlib.util.find_spec("whisper"):
-        python = sys.executable
+    if BUNDLED:
+        command = [sys.executable, "--speech-check"]
+    else:
+        if not WEIGHTS.is_file():
+            raise Problem("Local Whisper base.pt is unavailable. No model was downloaded.")
+        python = sys.executable if importlib.util.find_spec("whisper") else "/opt/homebrew/bin/python3.11"
+        command = [python, "-I", str(Path(__file__))]
     request = dict(path=str(path), duration=report["duration"], discover=discover,
                    title=report["metadata"].get("title"), labels=report["chapters"] if check_numbers else [])
     try:
-        result = subprocess.run([python, "-I", str(Path(__file__).with_suffix(".py"))],
+        result = subprocess.run(command,
             input=json.dumps(request), text=True, capture_output=True, check=True, timeout=900)
         changes = json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
-        raise Problem("Local speech analysis unavailable. Check the Whisper installation.") from None
+        raise Problem("Local speech analysis unavailable.") from None
     if report["metadata"].get("language"):
         changes.pop("language", None)
     return changes

@@ -54,7 +54,7 @@ Import merges into **Active**. It skips duplicates anywhere in the file or eithe
 
 ### Check for books
 
-- **Check & queue now** searches active wishes with authors, one at a time, using the networks selected in Search. Books already in the library or Downloads are skipped. You can keep using Search. **Stop check** leaves existing downloads alone.
+- **Find & queue all**, beside **Clear Active**, searches active wishes with authors, one at a time, using the networks selected in Search. Books already in the library or Downloads are skipped. You can keep using Search. **Stop check** leaves existing downloads alone.
 - **Check and queue every** is off until you enable it. Set a whole number of hours, initially 12. The first check runs one interval after enabling. Changing the interval or finishing a manual or scheduled check resets the countdown. Keep the Mac app open. After sleep or relaunch, one overdue check runs when a selected network is available. Network selections reset at launch.
 - **Find editions** lets you compare results for one wish. The clock button shows old saved listings. **Find & queue** applies the same selection rules to one book. A blank author requires an individual search and only qualifies for automatic selection when the matching author is unambiguous.
 
@@ -86,7 +86,7 @@ New BitTorrent downloads check for peers first. Resuming checks saved pieces eve
 
 For manually selected editions with fallback enabled, a stall triggers a search for the same work. After 15 seconds without peer progress, a waiting book can yield its slot to a new one. A direct transfer resumes only if the server confirms the same version and byte range. A paused join may repeat decoding, encoding and verification.
 
-Keep the Mac app open to retry stalled Soulseek jobs after a network change. The app waits for the route to settle, then uses the existing job and partial file. **Settings → Search and transfers** controls this separately from alternate sources. Paused jobs, sign-in rejections and storage failures require your attention.
+Keep the Mac app open to retry stalled Soulseek jobs after a network change. The app waits for the route to settle, then uses the existing job and partial file. **Settings → Search and transfers** controls this separately from alternate sources. Explicit peer refusals wait for a manual retry or a different edition after fallback. Paused jobs, sign-in rejections and storage failures require your attention. Each job skips alternatives that already failed file or recording verification. To reconsider one, select it in a fresh search.
 
 In **Network**, **Audible metadata** checks for one catalog result using *Pride and Prejudice* by Jane Austen. It tries the US catalog first and falls back to the UK when needed. It stops on a rate limit. No title from your library or searches is used.
 
@@ -156,7 +156,7 @@ If the app hears headings but cannot confirm their order, it retries with shorte
 
 During that check, an unchaptered English recording from Recorded Books can also supply missing credits. Both the opening and closing announcements must identify the same book and narrator. A confirmed closing announcement can get an End Credits marker.
 
-This check runs locally with `openai-whisper` installed for `/opt/homebrew/bin/python3.11` and the multilingual model at `~/.cache/whisper/base.pt`. The app never downloads a model, uploads audio or saves transcripts. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
+The Mac app includes multilingual Whisper base and checks speech offline. The app never uploads audio or saves transcripts. The [terminal](terminal.md) still uses a local Python installation of `openai-whisper` with `~/.cache/whisper/base.pt`. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 
 **Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine saves the tracks in **M4B Originals** before conversion, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter.
 

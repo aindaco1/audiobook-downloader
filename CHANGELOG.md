@@ -2,6 +2,13 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.1 · 2026-12-24
+
+- Use **Find & queue all** beside **Clear Active** in Wishlist to check eligible books immediately.
+- Check speech offline with the multilingual Whisper base model included in the Mac app. No separate Python installation or model download is needed.
+- Rebuild a damaged Nero chapter index when the same complete QuickTime chapters can be verified independently. Preserve the original and check the audio packets before replacement.
+- Keep repeat Soulseek transfers in their private staging files. Stop retrying explicit peer refusals on network changes and skip alternatives that already failed verification for the same download.
+
 ## 1.19.0 · 2026-12-24
 
 - Import a CSV of titles and authors into [Wishlist](https://github.com/aindaco1/audiobook-downloader/blob/v1.19.0/docs/user-guide.md#keep-a-wishlist) and export active wishes. Imports skip duplicates across Active and Completed.

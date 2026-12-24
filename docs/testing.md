@@ -50,7 +50,7 @@ After assembling the bundle, run the [offline scenario](../script/verify_bundle.
 .venv/bin/python script/verify_bundle.py "${BUILD_DIR:-dist}/Audiobook Downloader.app"
 ~~~
 
-Expect the helper to reject changed sources and identical audio while preserving three wishes. With valid sources it should create one two-chapter book, move the matching author and title-only wishes to Completed, retain the other author, and leave the originals unchanged. Re-adding a wish and inspecting the output must keep the wish.
+The isolated speech worker must reject a non-speech clip with no user model cache. Expect the helper to reject changed sources and identical audio while preserving three wishes. With valid sources it should create one two-chapter book, move the matching author and title-only wishes to Completed, retain the other author, and leave the originals unchanged. Re-adding a wish and inspecting the output must keep the wish.
 
 ## Manual acceptance
 

@@ -20,6 +20,7 @@ import library_records
 import library
 import preferences
 import silence
+import speech_check
 import chapters as chapter_names
 from net import Problem
 from select_books import Book, edition_title, filename_text, has_subtitle, norm, separate_byline
@@ -362,6 +363,32 @@ def nero_titles(path, markers):
         return
 
 
+def tags_without_nero(path, before):
+    """Prove that the same complete chapter table survives without the damaged index."""
+    markers = before["chapters"]
+    if (not 2 <= len(markers) <= 255 or markers[0]["start"] != 0
+            or abs(markers[-1]["end"] - before["duration"]) > .1
+            or any(not c["title"].isprintable() or not c["title"] or c["start"] >= c["end"]
+                   or (i and c["start"] != markers[i-1]["end"]) for i, c in enumerate(markers))):
+        return
+    with path.open("rb") as stream:
+        atoms = Atoms(stream)
+        if b"moov.udta.chpl" not in atoms:
+            return
+        index = atoms[b"moov.udta.chpl"]
+    # A corrupt chpl can itself produce plausible FFprobe results. Hide just
+    # that box on a disposable copy, leaving all other offsets unchanged.
+    with tempfile.TemporaryDirectory(prefix=".m4b-index-") as folder:
+        probe = Path(folder) / "chapters.m4b"
+        shutil.copyfile(path, probe)
+        with probe.open("r+b") as stream:
+            stream.seek(index.offset + 4)
+            stream.write(b"free")
+        book = MP4(probe)
+        if book.chapters is None and audio.inspect(probe)["chapters"] == markers:
+            return dict(book.tags or {})
+
+
 def verify(source, target, tags, chapters, language, before, remux, *, trim=None):
     current = MP4(target)
     after = audio.inspect(target, full=bool(trim))
@@ -483,11 +510,17 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         rule = chapter_names.unmarked(before, RECIPES.values(), lambda: packet_hash(path)) or {}
     rebuild = bool((rule.get("chapters") or {}).get("starts"))
     try:
-        # Only a fingerprint-matched timeline can replace an unreadable index.
         reader = SourceTags if rebuild else MP4
         tags = dict(reader(path).tags or {})
     except MutagenError as exc:
-        raise Problem("Unreadable M4B metadata. Original retained.") from exc
+        try:
+            tags = None if rebuild else tags_without_nero(path, before)
+        except (MutagenError, audio.InvalidAudio):
+            tags = None
+        if tags is None:
+            raise Problem("Unreadable M4B metadata. Original retained.") from exc
+        progress("Rebuilding the damaged index from the embedded QuickTime chapters…")
+        rebuild = True
     initial = dict(tags)
     if not rule:
         progress("Matching story and chapter titles to this recording…")
@@ -523,16 +556,17 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         if plan:
             rule = dict(rule, chapters=plan)
     discover = names and missing and not rule.get("chapters")
-    if listen or discover:
-        from speech_check import suggest
+    automatic = speech_check.BUNDLED and names and (
+        not before["metadata"].get("language") or speech_check.numbered(before["chapters"]))
+    if listen or discover or automatic:
         progress("Checking spoken language and chapter headings locally…")
         try:
-            speech = suggest(path, before, check_numbers=not rule.get("chapters"), discover=discover)
+            speech = speech_check.suggest(path, before, check_numbers=not rule.get("chapters"), discover=discover)
             credits = speech.pop("credits", None)
             if credits and book_metadata.first(tags, "©nrt") in ("", credits["narrator"]):
                 book_metadata.standardize(tags, [credits["narrator"]])
                 tags.setdefault("©pub", [credits["publisher"]])
-            if not listen:
+            if not (listen or automatic):
                 speech.pop("language", None)
             rule = {**speech, **rule}
         except Problem as exc:

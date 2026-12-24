@@ -32,11 +32,6 @@ struct WishlistView: View {
                     Spacer()
                     if store.wishlistCheck != nil {
                         Button("Stop check") { store.cancelWishlistCheck() }
-                    } else {
-                        Button("Check & queue now") { store.checkWishlist() }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(store.wishes.isEmpty || store.selectedSources.isEmpty || store.foregroundBusy ||
-                                      store.activities[.wishlistCheck] != nil)
                     }
                 }
                 VStack(alignment: .leading, spacing: 4) {
@@ -63,6 +58,10 @@ struct WishlistView: View {
                 HStack {
                     Text("Wishes without an author need an individual search.").font(.callout).foregroundStyle(.secondary)
                     Spacer()
+                    Button("Find & queue all") { store.checkWishlist() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.selectedSources.isEmpty || store.wishlistCheck != nil ||
+                                  store.activities[.wishlistCheck] != nil)
                     Button("Clear Active…") { clearing = true }
                 }
                 LazyVStack(spacing: 12) {

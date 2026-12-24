@@ -55,6 +55,8 @@ async def request(book, progress):
                 raise Stalled("Soulseek disconnected. Retry to resume.")
             message = json.loads(line)
             if "error" in message:
+                if message.get("refused"):
+                    raise soulseek.Refused(message["error"])
                 error = Stalled if message.get("stalled", True) else Problem
                 raise error(message["error"])
             if message.get("complete") is True:
@@ -243,7 +245,7 @@ async def serve(idle_seconds=4, *, online=None):
                     closed.cancel()
                     await asyncio.gather(transfer, closed, return_exceptions=True)
             except Problem as exc:
-                send({"error": str(exc), "stalled": isinstance(exc, Stalled)})
+                send({"error": str(exc), "stalled": isinstance(exc, Stalled), "refused": isinstance(exc, soulseek.Refused)})
             except (ConnectionError, TimeoutError):
                 send({"error": "Soulseek connection interrupted.", "stalled": True})
             except OSError:

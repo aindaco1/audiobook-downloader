@@ -11,6 +11,5 @@ fi
   --distpath "$out" --workpath "$out/py" --specpath "$out" --paths "$PWD" \
   --hidden-import keyring.backends.macOS --collect-all aioslsk --exclude-module torch \
   --exclude-module whisper --exclude-module numpy --exclude-module tkinter \
-  --add-data "$PWD/speech_check.py:." \
   --add-data "$PWD/catalog.json:." --add-data "$PWD/joins.json:." \
   --add-data "$PWD/covers.json:." --add-data "$PWD/repairs.json:." engine.py

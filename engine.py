@@ -122,6 +122,10 @@ def run(request):
                 await c.stop()
         asyncio.run(local())
         audio.require_probe()
+        if getattr(sys, "frozen", False):
+            import speech_check
+            if not speech_check.MODEL.is_file() or not speech_check.SPEECH.is_file():
+                raise Problem("Missing bundled speech checker.")
         return dict(message="Ready", torrent=peer.library().version, imaging=Image.__version__)
     if action == "migrate-login":
         # Local upgrade over an anonymous stdin pipe only. No credential output.
@@ -260,7 +264,7 @@ def run(request):
         return dict(error=str(exc), retained=True)
     except Stalled as exc:
         if b.soul:
-            return dict(error=str(exc), provider="Soulseek", networkStall=True)
+            return dict(error=str(exc), provider="Soulseek", networkStall=not isinstance(exc, soulseek.Refused))
         raise
     return finish_download(client, b, path, info, transfer_progress, prefs["repair"])
 
@@ -282,6 +286,10 @@ def finish_download(client, b, path, info, transfer_progress, fix):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--speech-check"]:
+        from speech_check import analyze
+        print(json.dumps(analyze(**json.load(sys.stdin))))
+        sys.exit(0)
     if sys.argv[1:] == ["--soulseek-pool"]:
         import asyncio
         from soulseek_pool import serve

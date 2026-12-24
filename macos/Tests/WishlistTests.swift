@@ -95,6 +95,18 @@ import XCTest
         XCTAssertEqual(store.downloads.first?.stage, .completed)
     }
 
+    func testRefusedPeerWaitsForManualRetryAndBlocksDuplicateWish() async {
+        let store = scheduledStore()
+        store.enqueue(edition, ticket: "peer")
+        replies[0](Event(error: "Peer refused this file.", networkStall: false))
+        store.networkChanged()
+        XCTAssertEqual(store.downloads.first?.stage, .failed)
+        XCTAssertTrue(store.hasDownload(wish))
+        XCTAssertEqual(requests.filter { $0["action"] as? String == "get" }.count, 1)
+        store.resume(store.downloads[0].id)
+        XCTAssertEqual(requests.last?["ticket"] as? String, "peer")
+    }
+
     func testRetryReusesJobAndHonorsPauseRemoveAndSettings() async {
         let store = makeStore()
         store.enqueue(edition, ticket: "peer")

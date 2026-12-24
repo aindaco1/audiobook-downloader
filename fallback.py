@@ -1,5 +1,6 @@
 """Bounded failover for one selected work. Never reuse bytes between sources."""
 from dataclasses import replace
+import hashlib
 import re
 
 import audio
@@ -82,7 +83,14 @@ def verify(book, path, report):
         raise Mismatch("Could not confirm English or Spanish.")
 
 
-def alternatives(client, book, directory=None, progress=lambda line: None):
+def rejection_marker(client, book):
+    """Remember rejected editions for this job without storing a peer path or URL."""
+    if client.workspace:
+        key = f"{source(book)}\0{book.release}\0{book.size}"
+        return client.workspace / ("rejected-" + hashlib.sha256(key.encode()).hexdigest())
+
+
+def alternatives(client, book, directory=None, progress=lambda line: None, *, rejected=None):
     if not book.author or (book.collection and not book.published):
         return
     author = library.author_name(book.author)
@@ -96,7 +104,16 @@ def alternatives(client, book, directory=None, progress=lambda line: None):
             offers.extend(b for group in groups for b in group)
     finally:
         client.notify = previous
-    choices = candidates(book, offers)[:4]
+    choices = []
+    for candidate in candidates(book, offers):
+        marker = rejection_marker(client, candidate)
+        if marker and marker.exists():
+            if rejected is not None:
+                rejected.append("Skipped a previously rejected edition.")
+            continue
+        choices.append(candidate)
+        if len(choices) == 4:
+            break
     for i, b in enumerate(choices, 1):
         progress(f"Alternative {i}/{len(choices)} · {source(b)} · {b.title}")
         try:
@@ -105,8 +122,15 @@ def alternatives(client, book, directory=None, progress=lambda line: None):
             title = next((t for t in titles(book) if norm(t) == norm(name)), titles(book)[0])
             choice = replace(b, title=title, author=book.author, inferred=False)
             return audio.download(client, choice, directory, progress, validate=lambda p, r: verify(book, p, r))
-        except (Stalled, Mismatch, audio.InvalidAudio) as exc:
+        except Stalled as exc:
             progress(f"{source(b)} · {exc}")
+        except (Mismatch, audio.InvalidAudio) as exc:
+            progress(f"{source(b)} · {exc}")
+            if rejected is not None:
+                rejected.append(str(exc))
+            if marker := rejection_marker(client, b):
+                marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                marker.touch(mode=0o600, exist_ok=False)
     progress("No suitable alternate M4B found")
 
 
@@ -119,7 +143,9 @@ def download(client, book, directory=None, progress=lambda line: None, *, auto=T
         if not auto or not book.author:
             raise
         progress(f"{exc} Checking other sources…")
-        result = alternatives(client, book, directory, progress)
+        rejected = []
+        result = alternatives(client, book, directory, progress, rejected=rejected)
         if result:
             return result
-        raise Stalled(f"{exc} No verified alternative available.") from None
+        detail = f" {rejected[0]}" if rejected else ""
+        raise type(exc)(f"{exc} No verified alternative available.{detail}") from None

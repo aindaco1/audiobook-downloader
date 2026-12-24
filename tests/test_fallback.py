@@ -74,6 +74,31 @@ class Fallback(unittest.TestCase):
             self.assertEqual(fallback.download(self.client, self.book)[0], "saved")
         self.assertEqual(seen, [self.book.release, "0", "1"])
 
+    def test_retry_skips_rejected_alternatives_but_keeps_interrupted_peers(self):
+        self.client.workspace = self.root / "job"
+        offers = [offer("invalid", soul="a"), offer("mismatch", soul="b"), offer("idle", soul="c")]
+        seen = []
+
+        def attempt(client, book, directory, progress, validate=None):
+            seen.append(book.release)
+            if book.release == "mismatch":
+                validate(None, report("Wrong title"))
+            if book.release == "invalid":
+                raise audio.InvalidAudio("Bad container")
+            raise net.Stalled("Interrupted")
+
+        with patch("audio.download", side_effect=attempt), patch("finder.find", return_value=([offers], 0, False)):
+            with self.assertRaisesRegex(net.Stalled, "Bad container"):
+                fallback.download(self.client, self.book)
+            self.assertCountEqual(seen, [self.book.release, "invalid", "mismatch", "idle"])
+            seen.clear()
+            with self.assertRaisesRegex(net.Stalled, "previously rejected"):
+                fallback.download(self.client, self.book)
+            self.assertEqual(seen, [self.book.release, "idle"])
+            self.client.workspace = self.root / "new-job"
+            self.assertRaises(net.Stalled, fallback.download, self.client, self.book)
+            self.assertIn("invalid", seen)
+
     def test_no_recursion_or_unbounded_attempts(self):
         offers = [offer(str(n), soul="test") for n in range(10)]
         with patch("audio.download", side_effect=net.Stalled("Idle")) as save, \
