@@ -32,5 +32,32 @@
       "The Feast of the Goat",
       "La fiesta del chivo"
     ]
+  ],
+  "recordings": [
+    {
+      "title": "Look to Windward",
+      "author": "Iain M. Banks",
+      "year": "2000",
+      "narrator": "Robert Lister",
+      "publisher": "W. F. Howes",
+      "source": "Opening recording credit and https://www.kirkusreviews.com/audiobook-reviews/iain-m-banks/look-to-windward/",
+      "duration": 53385.312993,
+      "packet_sha256": "e528163a877500dadc717931150231265c8f78d1bcdd43d9ab2e5e8ea980f650",
+      "alternative_packet_sha256": "aa6c4eec4eacfd9e1ace1690ccfb57806135794c456337f2de95392c6debf884"
+    },
+    {
+      "title": "The Brothers Karamazov",
+      "author": "Fyodor Dostoyevsky",
+      "aliases": ["Fyodor Dostoevsky"],
+      "year": "1879",
+      "narrator": "Salomon Bryant",
+      "publisher": "Author's Republic",
+      "source": "https://www.overdrive.com/media/4200620/the-brothers-karamazov",
+      "chapter_count": 97,
+      "timeline_sha256": "40b0203bd8eae4770434024b413fb1cb1ccd17d8a9a5270b44f62ab4c457e3a9",
+      "duration": 166252.355079,
+      "packet_sha256": "f0024c8975b7d37d5f48e87fa5655c30c8591430cb040ac4afd3b9fb61721363",
+      "alternative_packet_sha256": "21d22efff6ad18481d20431be67429c37f2fe1412262e2c7e172afa91e3325fc"
+    }
   ]
 }

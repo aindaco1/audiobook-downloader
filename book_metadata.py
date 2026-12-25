@@ -198,7 +198,8 @@ def wikidata_year(title, author, *, check_publication=False):
             continue
         description = text(row.get("description"))
         if check_publication and re.fullmatch(r"Q\d+", text(row.get("id"))):
-            byline = re.fullmatch(r"(?:novel|novella|book|short story|memoir|play) by (.+)", description, re.I)
+            byline = re.fullmatch(r"(?:(?:science fiction )?novel|novella|book|short story|memoir|play) by (.+)",
+                                  description, re.I)
             if byline and norm(byline[1]) == norm(author):
                 works.add(row["id"])
         description = re.sub(r"^(.+?) by (?:the \w+ author )?(.+), first published in (\d{4})$",
@@ -246,7 +247,8 @@ def published_work(title, author):
     matches = [r for r in rows if isinstance(r, dict) and norm(text(r.get("title"))) == norm(title)
                and work_author(r, author)]
     years = {year(r.get("first_publish_year")) for r in matches} - {None}
-    published = next(iter(years)) if len(years) == 1 else wikidata_year(title, author)
+    published = (next(iter(years)) if len(years) == 1
+                 else wikidata_year(title, author, check_publication=bool(years)))
     info = {"year": published if not years or published in years else None}
     # Conflicting publication dates don't invalidate a matching work description.
     if not matches:
@@ -297,7 +299,7 @@ def apply_credits(tags, credits, *, online):
     return True
 
 
-def apply(tags, seconds, *, online=False, listed_title=""):
+def apply(tags, seconds, *, online=False, listed_title="", recording=None):
     """Enrich a normalized copy. Never derive a first publication from an audio release."""
     tags = dict(tags)
     title, author = first(tags, "©nam"), first(tags, "©ART")
@@ -309,6 +311,11 @@ def apply(tags, seconds, *, online=False, listed_title=""):
             del tags[key]
     known = norm(title) and norm(author) not in ("", "unknown author")
     info = dict(work(title, author) or {}) if known else {}
+    if recording:
+        if not year(info.get("year")):
+            info["year"] = recording["year"]
+        if first(tags, "©pub") in ("", recording["publisher"]):
+            apply_credits(tags, recording, online=online)
     curated_year = year(info.get("year"))
     local = bool(text(info.get("logline")))
     edition = {}
@@ -325,9 +332,15 @@ def apply(tags, seconds, *, online=False, listed_title=""):
         if not info.get("logline") or not narrator or not first(tags, "©pub"):
             asin = chapters.identifier(tags)
             if asin or not any(tags.get(key) for key in chapters.ID_FIELDS):
-                edition = covers.catalog_product(title, author, seconds, narrator, asin=asin) or {}
+                composer = first(tags, "©wrt") if len(tags.get("©wrt", [])) == 1 else ""
+                edition = covers.catalog_product(title, author, seconds, narrator, asin=asin, composer=composer) or {}
             main = text(edition.get("title"))
-            if main and not year(info.get("year")):
+            original = covers.original_title(edition)
+            if original and norm(original) == norm(title):
+                # Keep the work's title and year. The reissue can restore lost punctuation.
+                if original.casefold() == title.casefold() + "?":
+                    tags["©nam"] = tags["©alb"] = [title + "?"]
+            elif main and not year(info.get("year")):
                 if norm(main) != norm(title):
                     info["year"] = wikidata_year(main, author)
                 elif has_subtitle(main, listed_title):

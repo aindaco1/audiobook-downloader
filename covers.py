@@ -158,7 +158,22 @@ def credited_reader(asin, title, author, publisher, reader):
     return False
 
 
-def catalog_product(title, author, seconds, narrator="", *, asin=None):
+def original_title(row):
+    subtitle = row.get("subtitle")
+    if not isinstance(subtitle, str):
+        return ""
+    match = re.fullmatch(r"Originally published as (.+)", subtitle, re.I)
+    return match[1] if match else ""
+
+
+def reissue(row, title, author, reader):
+    """Only an explicit original title and a confirmed solo reader link a retitled edition."""
+    return (norm(row.get("title")) and norm(reader) and norm(title) and norm(original_title(row)) == norm(title)
+            and [norm(a["name"]) for a in row.get("authors", [])] == [norm(author)]
+            and [norm(n["name"]) for n in row.get("narrators", [])] == [norm(reader)])
+
+
+def catalog_product(title, author, seconds, narrator="", *, asin=None, composer=""):
     """An embedded ID selects the edition to check. Never substitute another recording."""
     if not title or not author or norm(author) == "unknown author":
         return
@@ -171,8 +186,9 @@ def catalog_product(title, author, seconds, narrator="", *, asin=None):
         else:
             products = lookup(url, **params).get("products", [])
         try:
-            results = [r for r in products if (not asin or r.get("asin") == asin) and matches(r, title, author)
+            results = [r for r in products if (not asin or r.get("asin") == asin)
                        and r.get("runtime_length_min") and abs(int(r["runtime_length_min"])*60-seconds) <= 90
+                       and (matches(r, title, author) or reissue(r, title, author, narrator or composer))
                        and (not narrator or norm(narrator) ==
                             norm(", ".join(n["name"] for n in r.get("narrators", []))))]
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
@@ -194,11 +210,12 @@ def discover(tags, book, title, author, seconds):
         if (data.get("asin") == asin and matches(data, title, author)
                 and url.startswith("https://m.media-amazon.com/images/I/")):
             yield url, None
+    from book_metadata import work_author
     data = lookup("https://openlibrary.org/search.json", title=title, author=author,
-                  fields="title,author_name,cover_i", limit=5)
+                  fields="title,author_name,author_alternative_name,cover_i", limit=5)
     for row in data.get("docs", []):
         number = row.get("cover_i")
         if (type(number) is int and number > 0 and norm(row.get("title")) == norm(title)
-                and any(author_matches(a, author) for a in row.get("author_name", []))):
+                and (work_author(row, author) or any(author_matches(a, author) for a in row.get("author_name", [])))):
             yield f"https://covers.openlibrary.org/b/id/{number}-L.jpg", None
             break

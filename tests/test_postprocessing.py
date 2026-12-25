@@ -131,6 +131,26 @@ class PostProcessing(unittest.TestCase):
         self.assertEqual(facts["Channels"], "Stereo")
         self.assertNotIn("Edition", facts)
 
+    def test_recording_credits_and_chapter_labels_have_separate_checks(self):
+        tags = {"©nam": ["Orbit"], "©ART": ["Ann Li"]}
+        report = dict(duration=600, chapters=[dict(title=f"Chapter {i+1}", start=i*100) for i in range(6)])
+        row = dict(title="Orbit", author="Ann Li", aliases=["Ann Lee"], duration=600, packet_sha256="audio",
+                   timeline_sha256=chapters.timeline(report), chapter_count=4)
+        with patch.dict(repair.CATALOG, recordings=[row]):
+            self.assertEqual(repair.recording_credits(tags, report, lambda: "audio"), row)
+            alias = {**tags, "©ART": ["Ann Lee"]}
+            self.assertEqual(repair.recording_credits(alias, report, lambda: "audio"), row)
+            self.assertIsNone(repair.recording_credits(tags, report, lambda: "other"))
+            self.assertIsNone(repair.recording_credits(tags, dict(report, duration=601), self.fail))
+            self.assertIsNone(repair.recording_credits({**tags, "©ART": ["A. Li"]}, report, self.fail))
+        plan = repair.recording_labels(row, report)
+        self.assertEqual(plan, dict(before=["Opening Credits"], count=4, after=["End Credits"]))
+        report["chapters"][2]["title"] = "An Existing Name"
+        self.assertIsNone(repair.recording_labels(row, report))
+        report["chapters"][2].update(title="Chapter 3", start=190)
+        self.assertIsNone(repair.recording_labels(row, report))
+        self.assertEqual(repair.normalize({"©nam": ["Orbit?"]}, title="Orbit")["©nam"], ["Orbit?"])
+
     def test_retagged_recording_requires_exact_audio_and_runtime(self):
         candidates = list(repair.RECIPES.values())
         rule = next(r for r in candidates if r.get("title") == "Children of Dune" and r.get("duration"))

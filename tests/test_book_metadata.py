@@ -128,6 +128,51 @@ class Metadata(unittest.TestCase):
                     dict(work, author_alternative_name="Ann Li"), dict(work, author_alternative_name=["Ann Lin"])):
             self.assertFalse(meta.work_author(bad, "Ann Li"))
 
+    def test_reissue_needs_original_title_reader_author_and_runtime(self):
+        row = dict(title="Voyage", subtitle="Originally published as Orbit?", authors=[dict(name="Ann Li")],
+                   narrators=[dict(name="Jo Day")], runtime_length_min=60, publisher_name="Audio Press",
+                   asin="B012345678")
+        tags = {**self.tags, "©wrt": ["Jo Day"]}
+        with patch("covers.lookup", return_value={"products": [row]}), \
+                patch("book_metadata.published_work", return_value={"year": "1981", "logline": LINE}):
+            result = meta.apply(tags, 3600, online=True)
+            self.assertEqual(result["©nam"], ["Orbit?"])
+            self.assertEqual(result["©pub"], ["Audio Press"])
+            self.assertEqual(result["©nrt"], ["Jo Day"])
+            self.assertEqual(result["©day"], ["1981"])
+            self.assertIsNone(covers.catalog_product("Orbit", "Ann Li", 3600))
+            self.assertIsNone(covers.catalog_product("Orbit", "Ann Li", 3600, "Another Reader", composer="Jo Day"))
+            self.assertIsNone(covers.catalog_product("Orbit", "Ann Li", 3700, composer="Jo Day"))
+        for other in (dict(subtitle="Based on Orbit"), dict(subtitle="Originally published as Orbit Two"),
+                      dict(authors=[dict(name="Ann Li Jones")]), dict(narrators=[dict(name="Jo")]),
+                      dict(narrators=row["narrators"] * 2), dict(subtitle=None)):
+            with patch("covers.lookup", return_value={"products": [dict(row, **other)]}):
+                self.assertIsNone(covers.catalog_product("Orbit", "Ann Li", 3600, composer="Jo Day"))
+        with patch("covers.lookup", return_value={"products": [row, row]}):
+            self.assertIsNone(covers.catalog_product("Orbit", "Ann Li", 3600, composer="Jo Day"))
+
+    def test_publication_claim_resolves_only_a_matching_conflict(self):
+        rows = [{"title": "Orbit", "author_name": ["Ann Li"], "first_publish_year": y} for y in (1981, 2020)]
+        work = dict(label="Orbit?", id="Q123", description="science fiction novel by Ann Li")
+        for y, expected in [(1981, "1981"), (1972, None)]:
+            value = dict(time=f"+{y}-00-00T00:00:00Z", precision=9)
+            claims = {"P577": [dict(mainsnak=dict(datavalue=dict(value=value)))]}
+            with patch("covers.lookup", side_effect=[dict(docs=rows), dict(search=[work]), dict(claims=claims)]):
+                self.assertEqual(meta.published_work("Orbit", "Ann Li")["year"], expected)
+
+    def test_recording_preserves_conflicting_credits_and_private_year(self):
+        recording = dict(narrator="Jo Day", publisher="Audio Press", year="1981")
+        tags = {**self.tags, "©wrt": ["Wrong Reader"]}
+        result = meta.apply(tags, 3600, recording=recording)
+        self.assertEqual(result["©nrt"], ["Jo Day"])
+        self.assertEqual(result["©wrt"], ["Jo Day"])
+        self.assertEqual(result[meta.YEAR], [b"1981"])
+        for field in ("©pub", "©nrt"):
+            result = meta.apply({**tags, field: ["Other"]}, 3600, recording=recording)
+            self.assertEqual(result[field], ["Other"])
+        with patch("book_metadata.work", return_value=dict(year="1967")):
+            self.assertEqual(meta.apply(tags, 3600, recording=recording)["©day"], ["1967"])
+
     def test_conflicts_unavailable_service_and_unsafe_descriptions(self):
         work = dict(title="Orbit", author_name=["Ann Li"], first_publish_year=1981)
         for value in ({}, {"docs": "bad data"}, {"docs": [dict(work, title="Orbit Two")]},

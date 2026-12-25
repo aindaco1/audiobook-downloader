@@ -46,7 +46,7 @@ The [app–engine contract](cli-app-contract.md) documents requests, events, set
 | Tag a book | [book_metadata.py](../book_metadata.py) | Match first publication and descriptions by work. Require recording evidence for missing narrator and publisher credits. |
 | Match chapters and covers | [chapters.py](../chapters.py), [covers.py](../covers.py), [speech_check.py](../speech_check.py) | Preserve names and timing when a recording match is uncertain. When fingerprints and catalog timing are unavailable, the local Whisper worker can return a sequence of spoken headings. [The Mac build](../script/speech.sh) bundles the CPU runtime and multilingual base model. The terminal uses Python Whisper. Both use the same chapter rules. |
 
-Recording rules live in [repairs.json](../repairs.json), [joins.json](../joins.json) and [covers.json](../covers.json). A matching title alone cannot justify reusing another recording's timing or edits.
+Recording rules live in [repairs.json](../repairs.json), [joins.json](../joins.json) and [covers.json](../covers.json). The recordings in [catalog.json](../catalog.json) require an exact audio packet fingerprint for credits and a separate timeline match for track labels. A matching title alone cannot justify reusing another recording's timing or edits.
 
 ## Verified completion
 

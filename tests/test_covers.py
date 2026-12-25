@@ -69,6 +69,13 @@ class Covers(unittest.TestCase):
         with patch("covers.fetch", side_effect=requests.Timeout):
             self.assertIsNone(covers.upgrade(self.tags,6000))
 
+    def test_jacket_alias_must_belong_to_a_single_author(self):
+        row = dict(title="Orbit", author_name=["Z. Quinn"], author_alternative_name=["Zoë Quinn"], cover_i=7)
+        with patch("covers.lookup", return_value={"docs": [row]}), patch("covers.fetch", return_value=self.pic):
+            self.assertEqual(covers.upgrade(self.tags, 6000), self.pic)
+            row["author_name"].append("A. Lee")
+            self.assertIsNone(covers.upgrade(self.tags, 6000))
+
     def test_redirect_limit_and_untrusted_hosts(self):
         with patch("covers.requests.get") as get:
             self.assertFalse(covers.fetch("https://example.com/cover"))

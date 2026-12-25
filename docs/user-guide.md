@@ -144,6 +144,10 @@ The **Year** field uses the original publication year from the private catalog o
 
 Missing fields are looked up even if the private catalog already supplies some details. For recording credits, the app checks the Audible edition ID when present, the title (including a separately listed subtitle), author, duration and any named narrator. An uncertain credit stays blank. **Inspect** refreshes the title and other details shown under **Completed** from the saved file.
 
+When a catalog lists a recording under a new title, the app can use an explicit “Originally published as” subtitle. The original title, author, runtime and single reader must match. A verified author alias on a single-author Open Library record can also supply a missing jacket.
+
+For known recordings, the app can confirm credits by checking the audio packets even after someone has edited the tags. A matching chapter timeline lets it relabel numbered tracks that include opening and closing credits. It keeps named chapters and their start times.
+
 **Standardize metadata** and **Join** write the book’s **Language** tag and fill in missing audio-track language codes. The recording’s own metadata takes priority, followed by verified recording details and the selected edition’s language. If none is available, the completed book gets English (`eng`). Search and read-only checks never assume English.
 
 **Standardize metadata** also renames numbered fragments such as “Fragment 01” to “Chapter 1” at the same position. It keeps named stories, subtitles and credits.

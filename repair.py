@@ -23,7 +23,7 @@ import silence
 import speech_check
 import chapters as chapter_names
 from net import Problem
-from select_books import Book, edition_title, filename_text, has_subtitle, norm, separate_byline
+from select_books import CATALOG, Book, edition_title, filename_text, has_subtitle, norm, separate_byline
 
 RECIPES = json.loads(Path(__file__).with_name("repairs.json").read_text(encoding="utf-8"))
 TRIM_SKIPPED = "Could not verify the silence trim. Kept the full audio."
@@ -159,6 +159,29 @@ def chapter_plan(report, rule):
     if "titles" not in rule and 0 < report["duration"] - chapters[-1]["end"] < .1:
         chapters[-1]["end"] = report["duration"]
     return chapters
+
+
+def recording_credits(tags, report, fingerprint):
+    """Match a cataloged performance even after a tag or jacket edit."""
+    title, author = (norm(book_metadata.first(tags, key)) for key in ("©nam", "©ART"))
+    candidates = [r for r in CATALOG["recordings"]
+                  if abs(r["duration"] - report["duration"]) < .001 and norm(r["title"]) == title
+                  and any(norm(name) == author for name in [r["author"], *r.get("aliases", [])])]
+    if candidates:
+        key = fingerprint()
+        matches = [r for r in candidates if chapter_names.same_recording(r, key)]
+        if len(matches) == 1:
+            return matches[0]
+
+
+def recording_labels(recording, report):
+    """Only relabel a verified sequence of tracks with its original boundaries."""
+    markers = report["chapters"]
+    if (recording.get("timeline_sha256") == chapter_names.timeline(report)
+            and len(markers) == recording["chapter_count"] + 2
+            and (chapter_names.track_list(markers) or all(
+                c["title"] == f"Chapter {i}" for i, c in enumerate(markers, 1)))):
+        return dict(before=["Opening Credits"], count=recording["chapter_count"], after=["End Credits"])
 
 
 def chapter_metadata(chapters):
@@ -540,6 +563,7 @@ def normalize(tags, *, title="", author="", reader=""):
         use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
         title = first("©alb") if use_album and first("©alb") else raw
     if raw and (library.component(raw, "").casefold() == title.casefold()
+                or raw.casefold() == title.casefold() + "?"
                 or (":" in raw and norm(raw) == norm(title))):
         title = raw  # retain punctuation that cannot appear in a filename
     title, author = separate_byline(title, author)
@@ -625,7 +649,11 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     author = path.parent.name if managed else ""
     tags = normalize(tags, title=title, author=author,
                      reader=(source and source.narrator) or before["metadata"].get("narrator"))
-    tags = book_metadata.apply(tags, before["duration"], online=lookup, listed_title=title)
+    recording = recording_credits(tags, before, lambda: packet_hash(path))
+    if recording and names and not rule.get("chapters"):
+        if plan := recording_labels(recording, before):
+            rule = dict(rule, chapters=plan)
+    tags = book_metadata.apply(tags, before["duration"], online=lookup, listed_title=title, recording=recording)
     missing = chapter_names.missing(before)
     if names and (tracks or missing) and not rule.get("chapters"):
         import covers

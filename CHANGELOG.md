@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.6 · 2026-12-25
+
+- Recover missing credits on retitled audiobooks when the catalog confirms the original title, author, reader and runtime. Check conflicting publication dates against the work’s publication record and use verified author aliases to find missing covers.
+- Recognize two more recordings by their audio, even after tag edits. Restore their narrator and publisher credits and distinguish opening and closing credits from numbered chapters on a verified track list.
+
 ## 1.19.5 · 2026-12-24
 
 - Recover a missing narrator from matching Penguin Random House Audio announcements and the embedded Composer credit. An uncertain spelling also needs confirmation from the exact catalog ID. A longer listing cannot supply extra readers.
