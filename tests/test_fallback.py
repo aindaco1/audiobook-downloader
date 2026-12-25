@@ -12,6 +12,7 @@ import finder
 import net
 import peer
 import tui
+import wishlist
 from select_books import Book
 
 
@@ -50,6 +51,18 @@ class Fallback(unittest.TestCase):
         self.book.direct = "fresh"
         choices = fallback.candidates(self.book, [self.book, self.book])
         self.assertEqual([fallback.source(b) for b in choices], ["BitTorrent"])
+
+    def test_separate_subtitles_still_require_an_exact_edition(self):
+        info = report()
+        info["metadata"]["subtitle"] = "The Return"
+        book = offer("peer", "Orbit: The Return")
+        fallback.verify(book, None, info)
+        wishlist.check_recording(book, info)
+        for wrong in (self.book, offer("peer", "Orbit: Another Story")):
+            with self.assertRaises(fallback.Mismatch):
+                fallback.verify(wrong, None, info)
+            with self.assertRaises(net.Problem):
+                wishlist.check_recording(wrong, info)
 
     def test_known_translation_and_published_collection(self):
         novel = Book("Harsh Times", "Mario Vargas Llosa")

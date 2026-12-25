@@ -10,6 +10,7 @@ from mutagen.mp4 import MP4, Atoms
 
 import audio
 import book_metadata as meta
+import engine
 import repair
 from select_books import Book, edition_title
 
@@ -63,13 +64,32 @@ class TagPolicy(unittest.TestCase):
             report = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format_tags",
                                               "-of", "json", path])
             tags = {k.lower(): v for k, v in json.loads(report)["format"]["tags"].items()}
-            expected = dict(title="Orbit: A Journey of Discovery", album="Orbit", subtitle="A Journey of Discovery",
+            expected = dict(title="Orbit", album="Orbit", subtitle="A Journey of Discovery",
                             artist="Jo Day", album_artist="Jo Day", composer="Sam Lee, Robin Day",
                             publisher="Music Press", date="1981", year="1981", genre="Fantasy; Fiction",
                             comment=line, description=line, series="Up in the Air", language="English",
                             asin="B123456789", isbn="9780306406157")
             expected["series-part"] = "1.5"
             self.assertEqual({key: tags.get(key) for key in expected}, expected)
+            facts = engine.report(path)["facts"]
+            self.assertEqual(facts["Title"], "Orbit")
+            self.assertEqual(facts["Subtitle"], expected["subtitle"])
+
+    def test_split_once_and_restore_the_full_title_for_matching(self):
+        for main in ("Orbit?", "Run!", "At 12:30"):
+            title = main + ": A Journey: Book 5"
+            tags = {"©nam": [title], "sonm": [title], "soal": [title], "©ART": ["Jo Day"]}
+            meta.audiobookshelf(tags)
+            for key in ("©nam", "©alb", "sonm", "soal"):
+                self.assertEqual(tags[key], [main])
+            self.assertEqual(tags[meta.FREE+"SUBTITLE"], [b"A Journey: Book 5"])
+            for filename in (main, main + " - A Journey - Book 5"):
+                restored = repair.normalize(tags, title=filename, author="Jo Day")
+                self.assertEqual(restored["©nam"], [title])
+        tags = {"©nam": ["Orbit: The Return"], meta.FREE+"SUBTITLE": [b"A Space Story"]}
+        original = dict(tags)
+        meta.audiobookshelf(tags)
+        self.assertEqual(tags, original)
 
     def test_join_maps_id3_book_fields_without_copying_track_comments(self):
         from mutagen.id3 import ID3, TCON, TIT3, TXXX, COMM

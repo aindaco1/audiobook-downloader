@@ -325,7 +325,7 @@ def main():
     elif args.command == "check":
         report = audio.inspect(args.file)
         m = report["metadata"]
-        evidence = library_records.review(m.get("title"), m.get("author"), m.get("date") if m.get("published") else None)
+        evidence = library_records.review(audio.recording_title(m), m.get("author"), m.get("date") if m.get("published") else None)
         if evidence:
             report["library_evidence"] = evidence
         if args.json:

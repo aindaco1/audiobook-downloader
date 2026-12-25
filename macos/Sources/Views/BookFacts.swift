@@ -7,7 +7,7 @@ struct BookFacts: View {
     var listing = false
     @State private var expanded = false
 
-    private static let fields = ["Author", "Narrator", "Language", "Edition", "Version", "Files", "Output",
+    private static let fields = ["Subtitle", "Author", "Narrator", "Language", "Edition", "Version", "Files", "Output",
                                  "Chapters", "Duration", "Audio", "Channels", "Sample rate", "Bit depth", "Bitrate mode",
                                  "Size", "Source size", "Joined size", "Torrent total", "Metadata", "Artwork", "Category", "Shelf rating",
                                  "Peer average", "Torrent created", "Publisher",

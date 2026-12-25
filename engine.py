@@ -63,7 +63,8 @@ def report(path, info=None, status="Checked", *, downloaded=None):
     count = len(r["chapters"])
     hours, minutes = divmod(round(r["duration"]/60), 60)
     facts = {"Duration": f"{hours}h {minutes:02d}m", "Size": f"{path.stat().st_size / 1e6:.1f} MB",
-             "Title": m.get("title"), "Author": m.get("author"), "Narrator": m.get("narrator"),
+             "Title": m.get("title"), "Subtitle": m.get("subtitle"),
+             "Author": m.get("author"), "Narrator": m.get("narrator"),
              "Language": language(m.get("language")),
              "Audio": f'{r["codec"].upper()} {r["kbps"] or "?"} kb/s',
              "Chapters": f"{count} chapters" if count != 1 else "1 chapter",
@@ -71,7 +72,7 @@ def report(path, info=None, status="Checked", *, downloaded=None):
              "Publisher": m.get("publisher"), "Comments": m.get("comment"),
              "Published" if m.get("published") else "Released": m.get("date")}
     facts = {k: str(v) for k, v in facts.items() if v}
-    evidence = library_records.review(m.get("title"), m.get("author"), m.get("date") if m.get("published") else None)
+    evidence = library_records.review(audio.recording_title(m), m.get("author"), m.get("date") if m.get("published") else None)
     if evidence:
         facts["Library evidence"] = evidence
     if r.get("originals"):

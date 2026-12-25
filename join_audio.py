@@ -506,11 +506,12 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
             progress("Checking publication and recording details…")
             tags = book_metadata.apply(tags, plan[-1]["end"], online=True, tracks_sha256=key)
             matched = chapter_names.enrich(tags, plan, plan[-1]["end"]) if names else None
-            book_metadata.audiobookshelf(tags, matched)
         if artwork:
             image = covers.upgrade(tags, plan[-1]["end"], progress)
             if image:
                 tags["covr"] = [image]
+        if metadata:
+            book_metadata.audiobookshelf(tags, matched)
         output_rate = encode(pcm, target, rate, channels, plan, code, progress)
         report = finalize(target, tags, plan, output_rate, channels, code, progress)
         if metadata and (trim := silence.plan(target, report, plan, progress)):

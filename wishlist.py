@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import time
 
+import audio
 import book_actions
 import finder
 import library
@@ -206,7 +207,7 @@ def pending(ident, title, author):
 def check_recording(book, info):
     """Reject contradictory embedded credits before publishing a Wishlist selection."""
     metadata = info["metadata"]
-    title = metadata.get("title") or metadata.get("album")
+    title = audio.recording_title(metadata)
     author = metadata.get("author")
     if author and key(library.author_name(author)) != key(library.author_name(book.author)):
         raise Problem("The embedded author differs from the Wishlist match. Review the edition.")

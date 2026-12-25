@@ -64,7 +64,7 @@ class Mismatch(Problem):
 def verify(book, path, report):
     """Check the actual file before audio.download can link it into the library."""
     m = report["metadata"]
-    item = Book(m.get("title") or m.get("album") or "", m.get("author") or "")
+    item = Book(audio.recording_title(m), m.get("author") or "")
     if (not item.title or not same_author(book, item.author)
             or not set(map(norm, titles(book))).intersection(map(norm, titles(item)))
             or re.search(r"\b(?:abridged|dramatized|dramatised)\b", item.title, re.I)):

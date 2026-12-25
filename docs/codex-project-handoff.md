@@ -4,7 +4,7 @@ Read [AGENTS.md](../AGENTS.md) first. This guide gives a new session enough cont
 
 ## Product decisions
 
-- Keep one M4B per work, under the author's name. Keep the full title and subtitle. Strip source numbering, narrator credits and release labels from filenames. Default to hiding the extension in Finder.
+- Keep one M4B per work, under the author's name. Match the full title and store the subtitle separately. Strip source numbering, narrator credits and release labels from filenames. Default to hiding the extension in Finder.
 - Prefer individual novels and novellas. Keep collections and alternate editions discoverable. Favor English, then Spanish, and chaptered single files. Prefer direct transfers when otherwise comparable. A multi-track join needs an explicit choice.
 - Keep Search usable while downloads wait. Downloads owns progress, source, pause, resume and removal. Network checks availability separately. Wishlist stores reading intent independently of a provider or peer.
 - Standardize metadata and chapters without re-encoding existing M4Bs. Use a single 128 kb/s AAC encode for joins. Keep source tracks after audio repairs and the uncut source after [silence trimming](../silence.py). Other new backups and track sets can qualify for [recoverable cleanup](user-guide.md#files-chapters-and-sound) after verification. Avoid invented chapter times or names.

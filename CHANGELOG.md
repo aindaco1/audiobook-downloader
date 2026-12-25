@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.9 · 2026-12-25
+
+- Store the main title in Title, Album and existing sort fields. Show the subtitle separately in file details. Keep punctuation and any further colons in the subtitle.
+- Use both fields for recording lookups, Wishlist checks and alternate downloads. Repeated repairs retain the subtitle without duplicating it.
+
 ## 1.19.8 · 2026-12-25
 
 - Let a queued Soulseek book wait while the same peer is sending another book. Once a transfer starts, only its own progress resets the timeout. Recognize numeric titles repeated in folder names when retrying saved selections.

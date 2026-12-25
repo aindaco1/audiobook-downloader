@@ -8,7 +8,7 @@ import chapters
 import covers
 import preferences
 import library_records
-from select_books import LANGUAGES, has_subtitle, language, norm, title_case
+from select_books import LANGUAGES, full_title, has_subtitle, language, norm, title_case
 
 FREE = "----:com.apple.iTunes:"
 WARNING = FREE + "SOURCE WARNING"
@@ -128,13 +128,21 @@ def standardize(tags, readers=()):
     return tags
 
 
+def set_title(tags, title):
+    tags["©nam"] = tags["©alb"] = [title]
+    for key in ("sonm", "soal"):
+        if key in tags:
+            tags[key] = [title]
+
+
 def audiobookshelf(tags, chapter_match=None):
     """Expose book fields to FFprobe while retaining the native M4B credits."""
     title = first(tags, "©nam")
     main, _, subtitle = title.partition(": ")
-    if main and subtitle:
-        # Audiobookshelf displays album and subtitle together. Keep the full player title.
-        tags["©alb"] = [main]
+    # Preserve conflicting source text until the edition can be resolved.
+    existing = first(tags, FREE+"SUBTITLE")
+    if main and subtitle and (not existing or existing.casefold() == subtitle.casefold()):
+        set_title(tags, main)
         tags[FREE+"SUBTITLE"] = [subtitle.encode()]
     if publisher := first(tags, "©pub"):
         tags[FREE+"PUBLISHER"] = [publisher.encode()]
@@ -401,12 +409,10 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
                 info.update(series=series, position=position)
     if tracks_sha256 and not recording:
         recording = private_credits(info, "tracks_sha256", lambda: tracks_sha256)
-    if recording and ": " not in title and (subtitle := text(recording.get("subtitle"))):
-        title += ": " + subtitle
+    if recording:
+        title = full_title(title, text(recording.get("subtitle")))
     if title != original_title:
-        for key in ("©nam", "©alb", "sonm", "soal"):
-            if key in tags:
-                tags[key] = [title]
+        set_title(tags, title)
     private_line = text(info.get("logline"))
     if recording:
         if not year(info.get("year")):
@@ -437,7 +443,7 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
             if original and norm(original) == norm(title):
                 # Keep the work's title and year. The reissue can restore lost punctuation.
                 if original.casefold() == title.casefold() + "?":
-                    tags["©nam"] = tags["©alb"] = [title + "?"]
+                    set_title(tags, title + "?")
             elif main and not year(info.get("year")):
                 if norm(main) != norm(title):
                     info["year"] = wikidata_year(main, author)

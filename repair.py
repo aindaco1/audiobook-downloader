@@ -24,7 +24,7 @@ import silence
 import speech_check
 import chapters as chapter_names
 from net import Problem
-from select_books import CATALOG, Book, edition_title, filename_text, has_subtitle, norm, separate_byline, without_sequence
+from select_books import CATALOG, Book, edition_title, filename_text, full_title, has_subtitle, norm, separate_byline, without_sequence
 
 RECIPES = json.loads(Path(__file__).with_name("repairs.json").read_text(encoding="utf-8"))
 TRIM_SKIPPED = "Could not verify the silence trim. Kept the full audio."
@@ -589,6 +589,7 @@ def normalize(tags, *, title="", author="", reader=""):
                 and norm(book_metadata.first(tags, book_metadata.FREE + "SERIES")) == norm(series)
                 and book_metadata.first(tags, book_metadata.FREE + "SERIES-PART") == position):
             title = raw
+    raw = full_title(raw, book_metadata.first(tags, book_metadata.FREE+"SUBTITLE"))
     if not title:
         use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
         title = first("©alb") if use_album and first("©alb") else raw
@@ -603,12 +604,14 @@ def normalize(tags, *, title="", author="", reader=""):
         title = edition_title(Book(raw, author, narrator))
     updated = dict(tags)
     updated.update({"stik": [2], "©gen": ["Audiobook"]})
-    for key, value in (("©nam", title), ("©alb", title), ("©ART", author), ("aART", author), ("©nrt", narrator)):
+    if title:
+        book_metadata.set_title(updated, title)
+    for key, value in (("©ART", author), ("aART", author), ("©nrt", narrator)):
         if value:
             updated[key] = [value]
-    for key, value in (("sonm", title), ("soal", title), ("soar", author), ("soaa", author)):
-        if key in tags and value:
-            updated[key] = [value]
+    for key in ("soar", "soaa"):
+        if key in tags and author:
+            updated[key] = [author]
     # Keep subject classifications available without allowing duplicate
     # freeform GENRE tags to override the standard iTunes musical genre.
     book_metadata.standardize(updated, [reader])
@@ -737,6 +740,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
             rule = dict(rule, chapters={**rule.get("chapters", {}), **matched})
     code = book_metadata.tag_language(tags, before["stream_language"], book_metadata.embedded_language(tags),
                                       before["metadata"]["language"], rule.get("language"), source and source.lang)
+    matched_title = book_metadata.first(tags, "©nam")
     book_metadata.audiobookshelf(tags, rule.get("chapters"))
     language = None if before["stream_language"] else code
     changes = {key: tags.get(key) for key in sorted(tags.keys() | initial.keys()) if tags.get(key) != initial.get(key)}
@@ -746,7 +750,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     summary = {"file": path.name, "original_sha256": original, "tags": list(changes),
                "language": language, "chapters": rule.get("chapters"), "status": "unchanged"}
     if dry_run:
-        evidence = library_records.review(book_metadata.first(tags, "©nam"), book_metadata.first(tags, "©ART"),
+        evidence = library_records.review(matched_title, book_metadata.first(tags, "©ART"),
                                           book_metadata.first(tags, book_metadata.YEAR))
         if evidence:
             summary["library_evidence"] = evidence

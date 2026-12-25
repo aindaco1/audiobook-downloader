@@ -159,7 +159,9 @@ def verify(app, home):
     stem = "The Sky of a City - A View from the Moon"
     assert Path(result["path"]).stem == stem
     recovered = MP4(result["path"])
-    assert result["facts"]["Title"] == title and recovered["©alb"] == ["The Sky of a City"]
+    assert result["facts"]["Title"] == "The Sky of a City"
+    assert result["facts"]["Subtitle"] == "A View from the Moon"
+    assert recovered["©nam"] == recovered["©alb"] == ["The Sky of a City"]
     assert recovered[FREE+"SUBTITLE"] == [b"A View from the Moon"]
     assert result["facts"]["Comments"] == line
     assert "Trimmed" in result["facts"]["Originals"] and 8 < MP4(result["path"]).info.length < 10

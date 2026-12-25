@@ -387,6 +387,7 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
 
 
 def suggest(path, report, *, check_numbers=True, discover=False, closing=None, composer=""):
+    from audio import recording_title
     from net import Problem
     if report["duration"] < 300:
         return {}
@@ -398,7 +399,7 @@ def suggest(path, report, *, check_numbers=True, discover=False, closing=None, c
         python = sys.executable if importlib.util.find_spec("whisper") else "/opt/homebrew/bin/python3.11"
         command = [python, "-I", str(Path(__file__))]
     request = dict(path=str(path), duration=report["duration"], discover=discover, closing=closing, composer=composer,
-                   title=report["metadata"].get("title"), author=report["metadata"].get("author"),
+                   title=recording_title(report["metadata"]), author=report["metadata"].get("author"),
                    labels=report["chapters"] if check_numbers else [])
     try:
         result = subprocess.run(command,

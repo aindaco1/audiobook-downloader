@@ -122,7 +122,7 @@ Turn off **Stay connected** and finish Soulseek activity before testing, changin
 
 The app reads underscores as spaces in Soulseek filenames and folders. For example, `Ann_Li__-_On_the_Road.m4b` saves as `Ann Li/On the Road.m4b`. It also strips release details such as `(Baker) 64k 06.20.10 {175mb}` before matching the title. A surname in parentheses alone stays in the title unless it matches a known narrator.
 
-New filenames use a plain hyphen between title and subtitle. **Orbit: The Return of the Moon** saves as `Orbit - The Return of the Moon.m4b` with the colon in the title and album tags. The app recognizes existing files with an en dash. If the embedded author and main title agree, the book tags keep the subtitle for recording lookups. When the recording matches, the app can also check the shorter filename for the original publication year.
+New filenames use a plain hyphen between title and subtitle. **Orbit: The Return of the Moon** saves as `Orbit - The Return of the Moon.m4b`. The app recognizes existing files with an en dash. Recording lookups use the full title even when the file stores its subtitle separately. When the recording matches, the app can also check the shorter filename for the original publication year.
 
 The **Library** button opens the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. The app strips padded series positions, one- or two-digit positions followed by a spaced dash, and trailing narrator credits. A listing called **8 - Orbit** becomes **Orbit.m4b**. Titles such as **12 Angry Men** keep their numbers. Finder's global extension setting takes precedence.
 
@@ -134,7 +134,9 @@ Existing backups and reused track sets stay in place. If the originals change, a
 
 If the folder is unavailable, reconnect the drive or choose another folder. Joins require a usable location. A downloaded M4B stays unchanged if its backup fails.
 
-**Standardize metadata** writes the full book title, sets Artist and Album Artist to the author, and keeps the Audiobook media kind. For a title such as *Orbit: The Return*, Album contains *Orbit* and Subtitle contains *The Return*. This lets [Audiobookshelf](https://audiobookshelf.org/docs/documentation/libraries/book-library/directory-structure/#file-metadata) display both once. Genre uses the book’s subject tags when available and falls back to Audiobook. Cover lookup can upgrade artwork when it finds a suitable match.
+**Standardize metadata** splits a book title at the first colon followed by a space. For *Orbit: The Return*, Title, Album and existing sort titles contain *Orbit*. Subtitle contains *The Return*, visible in **File details**. If an existing subtitle conflicts, the app keeps both original texts. This lets [Audiobookshelf](https://audiobookshelf.org/docs/documentation/libraries/book-library/directory-structure/#file-metadata) display the title and subtitle once.
+
+Artist and Album Artist hold the author. The media kind stays Audiobook. Genre uses the book’s subject tags when available and falls back to Audiobook. Cover lookup can upgrade artwork when it finds a suitable match.
 
 The engine reads ID3 book fields from MP3 tracks and writes native M4B tags. It exposes the publisher, publication year, language, description, series, sequence, ISBN and Audible ASIN when available. It keeps a supplied synopsis or uses the logline for Description. In Audiobookshelf, give file metadata priority to use these fields. Each book below the library root needs its own folder or Audiobookshelf can group several books together. Tagging leaves the download layout unchanged.
 

@@ -17,11 +17,16 @@ from progress import Transfer
 import golden
 import library
 from library import destination
+from select_books import full_title
 import shelf
 
 
 class InvalidAudio(Problem):
     pass
+
+
+def recording_title(metadata):
+    return full_title(metadata.get("title") or metadata.get("album") or "", metadata.get("subtitle"))
 
 
 def require_probe():
@@ -143,9 +148,11 @@ def inspect(path, *, full=False):
                 "language": stream_language or language(tags.get("language")) or None,
                 "cover": any(s["disposition"]["attached_pic"] for s in streams)}
     warnings = ["Unknown or missing " + name for name, value in metadata.items() if not value]
+    if tags.get("subtitle"):
+        metadata["subtitle"] = tags["subtitle"]
     comment = tags.get("comment")
     if comment and (comment == tags.get("logline") or
-                    comment == (work(metadata["title"], metadata["author"]) or {}).get("logline")):
+                    comment == (work(recording_title(metadata), metadata["author"]) or {}).get("logline")):
         metadata["comment"] = comment
     elif not comment:
         warnings.append("Unknown or missing comment")
