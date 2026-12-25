@@ -27,8 +27,11 @@ class Stage:
 @dataclass(frozen=True)
 class PeerWait:
     idle: int
+    busy: bool = False
 
     def __str__(self):
+        if self.busy:
+            return "Soulseek · waiting for peer to finish another book"
         return f"Soulseek · waiting for peer · {self.idle}s / 120s"
 
 

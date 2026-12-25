@@ -2,13 +2,13 @@
 from dataclasses import replace
 import errno
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import preferences
 
 from net import Problem
-from select_books import CATALOG, edition_title, norm
+from select_books import CATALOG, RIP_SUFFIX, edition_title, filename_text, norm
 
 DESKTOP = Path.home() / "Desktop"
 AUTHORS = {norm(name): name for name in CATALOG["authors"]}
@@ -48,6 +48,14 @@ def destination(book, directory=None, metadata=None):
               root() / author_name(author))
     title = title_name(book)
     dest = folder / (title + ".m4b")
+    if book.soul and book.single_m4b:
+        # An older download can still have the exact audio profile in its
+        # name. Keep that selection attached to its file after normalization.
+        suffix = RIP_SUFFIX.search(filename_text(PureWindowsPath(book.path).stem))
+        if suffix:
+            legacy = folder / (title + suffix[0] + ".m4b")
+            if legacy.is_file() and not legacy.is_symlink():
+                return legacy
     if " - " in title and not dest.exists():
         # Existing downloads used an en dash for colons.
         legacy = folder / (title_name(book, legacy=True) + ".m4b")

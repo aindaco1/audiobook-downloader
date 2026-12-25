@@ -2,6 +2,13 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.8 · 2026-12-25
+
+- Let a queued Soulseek book wait while the same peer is sending another book. Once a transfer starts, only its own progress resets the timeout. Recognize numeric titles repeated in folder names when retrying saved selections.
+- Remove technical labels from titles, keep genuine subtitles and recover series details and reader credits from matching track tags. Ignore Sound Check data in descriptions.
+- Match private catalog credits and subtitles to the individual recording. Support alternate titles and verified local covers.
+- Recover MP3 joins split across frames when the overlapping bytes, frame boundaries and decoded sample count agree. Support verified groups of tracks and keep the originals.
+
 ## 1.19.7 · 2026-12-25
 
 - Recognize filenames such as “Series Book 1 - Title” when the recording catalog confirms the series, position and book. Save the title and series separately without renaming the file.

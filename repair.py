@@ -1,5 +1,6 @@
 """Repair an M4B on a temporary copy. Install only after verifying tags, chapters and audio packets."""
 from contextlib import contextmanager
+from functools import cache
 import hashlib
 from itertools import zip_longest
 import json
@@ -23,7 +24,7 @@ import silence
 import speech_check
 import chapters as chapter_names
 from net import Problem
-from select_books import CATALOG, Book, edition_title, filename_text, has_subtitle, norm, separate_byline
+from select_books import CATALOG, Book, edition_title, filename_text, has_subtitle, norm, separate_byline, without_sequence
 
 RECIPES = json.loads(Path(__file__).with_name("repairs.json").read_text(encoding="utf-8"))
 TRIM_SKIPPED = "Could not verify the silence trim. Kept the full audio."
@@ -170,8 +171,10 @@ def recording_credits(tags, report, fingerprint):
     if candidates:
         key = fingerprint()
         matches = [r for r in candidates if chapter_names.same_recording(r, key)]
-        if len(matches) == 1:
-            return matches[0]
+        if matches:
+            return matches[0] if len(matches) == 1 else None
+    info = book_metadata.work(title, author) or {}
+    return book_metadata.private_credits(info, "packet_sha256", fingerprint)
 
 
 def reconcile_reader(tags, initial, recording, source):
@@ -183,8 +186,14 @@ def reconcile_reader(tags, initial, recording, source):
     # Normalization can copy Narrator to Composer. Check both original fields
     # before allowing apply_credits to replace a known misattribution.
     wrong = recording.get("misattributed_reader")
-    if (wrong and initial.get("©nrt") == initial.get("©wrt") == tags.get("©nrt") == [wrong]
-            and book_metadata.first(tags, "©pub") in ("", recording["publisher"])):
+    wrong_pub = recording.get("misattributed_publisher")
+    reader = tags.get("©nrt")
+    if not reader or initial.get("©nrt") != reader or initial.get("©wrt") != reader:
+        return
+    if (wrong_pub and reader in ([wrong], [recording["narrator"]])
+            and initial.get("©pub") == tags.get("©pub") == [wrong_pub]):
+        tags["©pub"] = [recording["publisher"]]
+    if wrong and reader == [wrong] and book_metadata.first(tags, "©pub") in ("", recording["publisher"]):
         del tags["©nrt"]
 
 
@@ -576,7 +585,7 @@ def normalize(tags, *, title="", author="", reader=""):
     # A managed filename can still contain the series after a verified repair.
     if prefix := book_metadata.SERIES_TITLE.fullmatch(title):
         series, position, short = prefix.groups()
-        if (raw and norm(raw) == norm(short)
+        if (book_metadata.series_title_matches(raw, short)
                 and norm(book_metadata.first(tags, book_metadata.FREE + "SERIES")) == norm(series)
                 and book_metadata.first(tags, book_metadata.FREE + "SERIES-PART") == position):
             title = raw
@@ -584,7 +593,7 @@ def normalize(tags, *, title="", author="", reader=""):
         use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
         title = first("©alb") if use_album and first("©alb") else raw
     if raw and (library.component(raw, "").casefold() == title.casefold()
-                or raw.casefold() == title.casefold() + "?"
+                or without_sequence(raw).casefold() == title.casefold() + "?"
                 or (":" in raw and norm(raw) == norm(title))):
         title = raw  # retain punctuation that cannot appear in a filename
     title, author = separate_byline(title, author)
@@ -622,6 +631,11 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         raise Problem("This is a backup. Choose the working copy.")
     if not shutil.which("ffmpeg"):
         raise Problem("Install FFmpeg before repairing files.")
+
+    @cache
+    def fingerprint():
+        return packet_hash(path)
+
     progress("Checking tags, edition and chapter timing…")
     original = file_hash(path)
     rule = RECIPES.get(original, {})
@@ -630,7 +644,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     if not names and tracks and rule.get("packet_sha256") and rule.get("chapters", {}).get("asin"):
         rule = {k: v for k, v in rule.items() if k != "chapters"}
     if not rule and names:
-        rule = chapter_names.unmarked(before, RECIPES.values(), lambda: packet_hash(path)) or {}
+        rule = chapter_names.unmarked(before, RECIPES.values(), fingerprint) or {}
     rebuild = bool((rule.get("chapters") or {}).get("starts"))
     try:
         reader = SourceTags if rebuild else MP4
@@ -647,7 +661,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     initial = dict(tags)
     if not rule:
         progress("Matching story and chapter titles to this recording…")
-        plan = None if tracks else chapter_names.recorded(before, RECIPES.values(), lambda: packet_hash(path))
+        plan = None if tracks else chapter_names.recorded(before, RECIPES.values(), fingerprint)
         markers = before["chapters"]
         if not plan and any(chapter_names.generic(c["title"]) for c in markers):
             plan = chapter_names.fill(markers, nero_titles(path, markers) or [])
@@ -669,7 +683,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         title = edition_title(source)  # Restore the listing's punctuation when the file lacks tags.
     author = path.parent.name if managed else ""
     tags = normalize(tags, title=title, author=author, reader=before["metadata"].get("narrator"))
-    recording = recording_credits(tags, before, lambda: packet_hash(path))
+    recording = recording_credits(tags, before, fingerprint)
     reconcile_reader(tags, initial, recording, source)
     if recording and names and not rule.get("chapters"):
         if plan := recording_labels(recording, before):

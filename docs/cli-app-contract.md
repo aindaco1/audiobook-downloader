@@ -52,6 +52,8 @@ The packaged engine also uses a private `--speech-check` subprocess for one loca
 
 ## Soulseek account
 
+The private pool can mark a peer wait as `busy` when another download from that peer is advancing. It defaults to false. The app receives the usual progress text and the waiting file’s own `peerIdle` time so slot rotation still works. Only the engine extends the timeout.
+
 The `command` defaults to `status`. Local status reads the shared Keychain entry and checks the active client over a private socket. All three clients use the existing app service with `scope` set to `Shared` in replies. `test` signs in with the saved login without indexing files. `login` takes a username and password through stdin only, verifies the login and server reply, then stores the credential. `import` performs the same check on the previous terminal item only when the shared item is empty. `forget` requires confirmation in the client and takes the login lock. It deletes the shared item and removes the enablement file. No command edits the legacy terminal item.
 
 `soulseek-session` runs for the lifetime of the opted-in Mac app. It requires the actual parent PID, `soulseek.on` and `stayConnected`. It uses the existing pool lock, login lock and private sockets. It never accepts credentials or local file paths from socket clients. The store handles these progress events separately from foreground operations and queue jobs. The helper stops on parent exit, disablement or a permanent login failure.

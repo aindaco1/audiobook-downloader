@@ -15,7 +15,7 @@ import golden
 import soulseek
 import tui
 from net import Client, GOLDEN, MEDIA, Problem
-from select_books import Book
+from select_books import Book, edition_title, work_key
 
 POST = GOLDEN + "/carl-hiaasen-razor-girl-audio-book/"
 URL = MEDIA + "/wp-content/uploads/GOLN/Razor%20Girl/"
@@ -82,7 +82,6 @@ class Providers(unittest.TestCase):
         self.assertEqual(audio.destination(book, self.root), self.root / name)
 
     def test_series_positions_are_not_part_of_the_title(self):
-        from select_books import edition_title, work_key
         from fallback import titles
         author, title = "Frank Herbert", "Heretics of Dune"
         plain = Book(title, author)
@@ -106,6 +105,49 @@ class Providers(unittest.TestCase):
             self.assertEqual(edition_title(Book(name)), name)
             self.assertEqual(soulseek.parse(public_peer(), file(name+".m4b"), "", name).title, name)
 
+    def test_numeric_title_repeated_in_soulseek_folder_is_not_part_of_the_author(self):
+        from dataclasses import asdict
+        import fallback
+        peer = public_peer()
+        path = r"Books\Ann_Li_2049\1990 - 2049.m4b"
+        book = soulseek.parse(peer, file(path), "Ann Li", "2049")
+        self.assertEqual((book.author, book.title, book.path), ("Ann Li", "2049", path))
+        saved = Book(**{**asdict(book), "author": "Ann Li 2049"})
+        self.assertEqual(saved, book)
+        self.assertEqual(audio.destination(saved).parts[-2:], ("Ann Li", "2049.m4b"))
+        info = dict(metadata=dict(title="2049", author="Ann Li", language="eng"), chapters=[{}, {}], warnings=[])
+        fallback.verify(saved, None, info)
+        for field, value in (("author", "Other Writer"), ("title", "2048")):
+            with self.assertRaises(fallback.Mismatch):
+                fallback.verify(saved, None, dict(info, metadata={**info["metadata"], field: value}))
+        for change in (dict(inferred=False), dict(path=r"Books\Ann Li 2049\Elsewhere.m4b"),
+                       dict(path=r"Books\Ann Li 1990\2049.m4b"), dict(title="204")):
+            self.assertEqual(Book(**{**asdict(book), "author": "Ann Li 2049", **change}).author, "Ann Li 2049")
+
+    def test_technical_suffix_requires_the_whole_audio_profile(self):
+        import repair
+        suffix = " B012345678 LC 64 22050 Stereo"
+        path = "Orbit!" + suffix
+        self.assertEqual(edition_title(Book(path)), "Orbit!")
+        raw = {"©nam": ["Orbit!: A Space Story (Unabridged)"], "©ART": ["Ann Li"]}
+        tags = repair.normalize(raw, title=path, author="Ann Li")
+        self.assertEqual(tags["©nam"], ["Orbit!: A Space Story"])
+        numbered = {"©nam": ["09 - Where In The World?"]}
+        self.assertEqual(repair.normalize(numbered, title="Where in the World")["©nam"], ["Where in the World?"])
+        for fragment in (" B012345678", " LC 64 22050 Stereo", suffix + " Edition"):
+            self.assertEqual(edition_title(Book("Orbit" + fragment)), "Orbit" + fragment)
+        fresh = soulseek.parse(public_peer(), file("Ann Li\\" + path + ".m4b"), "Ann Li", "Orbit")
+        clean = self.root/"Orbit!.m4b"
+        self.assertEqual(audio.destination(fresh, self.root), clean)
+        legacy = self.root/(path+".m4b")
+        legacy.touch()
+        self.assertEqual(audio.destination(fresh, self.root), legacy)
+        self.assertEqual(audio.destination(Book("Orbit!", "Ann Li"), self.root), clean)
+        legacy.unlink()
+        legacy.symlink_to(clean)
+        clean.touch()
+        self.assertEqual(audio.destination(fresh, self.root), clean)
+
     def test_underscored_soulseek_paths_keep_transfer_identity(self):
         peer = public_peer()
         for stem in ("Ann_Li__-_On_the_Road", "Ann_Li_-_8_-_On_the_Road",
@@ -127,7 +169,6 @@ class Providers(unittest.TestCase):
         self.assertEqual((book.author, book.title), ("Ann Li", "8-Bit Stories"))
 
     def test_release_suffix_is_removed_before_matching_and_naming(self):
-        from select_books import edition_title, work_key
         title = "The Edge of the World"
         plain = Book(title, "Ann Li")
         for suffix in (" (Baker) 64k 06.20.10 {175mb}", " 128 kbps 01-02-2020 {1.5 GB}"):
@@ -329,6 +370,29 @@ class Providers(unittest.TestCase):
             asyncio.run(soulseek.watch(item, book, path, Mock(), 3))
         self.assertEqual(path.read_bytes(), b"abcdef")
 
+    def test_only_a_moving_download_from_the_same_peer_extends_a_fresh_queue_wait(self):
+        from progress import PeerWait
+        book = Book("One", soul="peer", path="one.m4b", size=6)
+        path = self.root / "stage"
+        for peer, delta, partial, extended in (("peer", 1, 0, True), ("other", 1, 0, False),
+                                                ("peer", 0, 0, False), ("peer", 1, 2, False)):
+            sibling = Obj(username=peer, remote_path="two.m4b", bytes_transferred=1)
+            transfers = Obj(get_downloading=lambda: [sibling])
+            item = Obj(state=Obj(VALUE=Obj(name="QUEUED"), queue=AsyncMock()), bytes_transferred=partial,
+                       is_finalized=lambda: False, filesize=6, get_speed=lambda: 0)
+            seen = []
+            async def tick(delay):
+                if len(seen) == 1:
+                    sibling.bytes_transferred += delta
+            with patch("soulseek.time") as clock, patch("soulseek.asyncio.sleep", tick):
+                clock.monotonic.side_effect = [0, 0, 119, 120, 239]
+                with self.assertRaisesRegex(soulseek.Stalled, "two minutes"):
+                    asyncio.run(soulseek.watch(item, book, path, seen.append, partial, transfers))
+            self.assertEqual(len(seen), 3 if extended else 2)
+            if extended:
+                self.assertEqual(seen[-1], PeerWait(120, busy=True))
+                self.assertIn("another book", str(seen[-1]))
+
     def test_concurrent_downloads_share_login_and_pause_independently(self):
         import soulseek_pool
         self.enterContext(patch("preferences.settings", return_value={
@@ -350,7 +414,7 @@ class Providers(unittest.TestCase):
             both.append(book.path)
             if book.path == first.path:
                 try:
-                    progress(PeerWait(18))
+                    progress(PeerWait(18, busy=True))
                     await asyncio.Event().wait()
                 finally:
                     paused.set()
@@ -370,7 +434,7 @@ class Providers(unittest.TestCase):
                     break
                 await asyncio.sleep(.01)
             self.assertEqual(set(both), {"one.m4b", "two.m4b"})
-            self.assertEqual(seen[0][-1].idle, 18)
+            self.assertEqual(seen[0][-1], PeerWait(18, busy=True))
             self.assertEqual(seen[1][-1].fraction, .5)
             with self.assertRaisesRegex(Problem, "already downloading"):
                 await soulseek_pool.request(second, Mock())
@@ -396,7 +460,7 @@ class Providers(unittest.TestCase):
     def test_shared_writer_is_paused_on_disconnect(self):
         item = Obj(bytes_transferred=0, filesize=6, state=Obj(VALUE=Obj(name="QUEUED"),
                    queue=AsyncMock(), pause=AsyncMock()), is_finalized=lambda: False)
-        client = Obj(transfers=Obj(download=AsyncMock(return_value=item)))
+        client = Obj(transfers=Obj(download=AsyncMock(return_value=item), get_downloading=lambda: []))
         def stop(_):
             raise asyncio.CancelledError
         with self.assertRaises(asyncio.CancelledError):

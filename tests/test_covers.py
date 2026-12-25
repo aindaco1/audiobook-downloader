@@ -46,6 +46,19 @@ class Covers(unittest.TestCase):
                 with patch("covers.fetch",return_value=data):
                     self.assertIsNone(covers.upgrade(dict(self.tags,covr=[old]),6000))
 
+    def test_private_jacket_is_local_and_hash_checked(self):
+        digest = hashlib.sha256(self.pic).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp, patch("preferences.CACHE", Path(tmp)), \
+                patch("book_metadata.work", return_value=dict(cover_sha256=digest)), \
+                patch("covers.discover", return_value=[]), patch("covers.fetch") as fetch:
+            path = Path(tmp)/f"cover-{digest}.jpg"
+            self.assertIsNone(covers.upgrade(self.tags, 6000))
+            path.write_bytes(jpeg((1100, 1100)))
+            self.assertIsNone(covers.upgrade(self.tags, 6000))
+            path.write_bytes(self.pic)
+            self.assertEqual(covers.upgrade(self.tags, 6000), self.pic)
+            fetch.assert_not_called()
+
     def test_edition_search_checks_narrator_timing_and_tags(self):
         art = "https://m.media-amazon.com/images/I/x.jpg"
         row = dict(title="Orbit", authors=[dict(name="Zoë Quinn")], asin="B012345678",

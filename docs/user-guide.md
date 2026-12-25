@@ -90,6 +90,10 @@ Keep the Mac app open to retry stalled Soulseek jobs after a network change. The
 
 In **Network**, **Audible metadata** checks for one catalog result using *Pride and Prejudice* by Jane Austen. It tries the US catalog first and falls back to the UK when needed. It stops on a rate limit. No title from your library or searches is used.
 
+Some Soulseek peers send one book at a time. While another download from the same peer is receiving bytes, a queued book that hasn’t started can wait beyond two minutes. The app still gives other books a turn. Once a file starts, only its own progress resets the timeout.
+
+When a Soulseek folder ends in a number that the M4B filename repeats as the book title, the app can separate the number from the writer’s name. This also applies to saved selections on retry. An alternative still has to pass the title, author, language and chapter checks.
+
 ## Soulseek account
 
 The Mac app, [terminal menu and CLI](terminal.md#soulseek-account) use one Keychain login. Open **Manage Soulseek Account…** in Settings or Network to check the saved username. If you had two logins, the app login is now shared. The older terminal login stays in Keychain.
@@ -146,7 +150,9 @@ Missing fields are looked up even if the private catalog already supplies some d
 
 When a catalog lists a recording under a new title, the app can use an explicit “Originally published as” subtitle. The original title, author, runtime and single reader must match. A verified author alias on a single-author Open Library record can also supply a missing jacket.
 
-For filenames such as **Voyages Book 1 - Orbit**, the app can save **Orbit** as the title and **Voyages** and **1** as the series and position. The recording catalog must confirm the book, author, runtime, series and position. The filename stays the same.
+For listings such as **Voyages Book 1 - Orbit** or **Voyages Series 01 - Orbit**, the app can save **Orbit** as the title and **Voyages** and **1** as the series and position. It checks the recording catalog for a matching book, author, runtime, series and position. For MP3 joins, matching album and author tags on every track can also confirm the shorter title. The same check can remove a parenthesized year from the listing without treating it as a publication date. Existing filenames stay the same.
+
+The app can fill a missing narrator from a standalone credit like **Read by Jo Day** in an M4B description or repeated in every MP3 track’s comments. It keeps ordinary track comments and Sound Check numbers out of the book description. A complete audio profile appended to a title, such as **B012345678 LC 64 22050 Stereo**, is ignored during matching.
 
 For known recordings, the app can confirm credits by checking the audio packets even after someone has edited the tags. This match takes priority over the search result’s reader. It can also correct a known wrong reader copied into both Narrator and Composer. A matching chapter timeline lets it relabel numbered tracks that include opening and closing credits. It keeps named chapters and their start times.
 
@@ -177,6 +183,8 @@ The Mac app includes multilingual Whisper base and checks speech offline. The ap
 **Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine saves the tracks in **M4B Originals** before conversion, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter.
 
 The app, CLI and TUI check every join for identical decoded tracks. For tracks at least 45 seconds long, they also compare loudness patterns at several points to spot repeated excerpts, even at slightly different speeds. A match stops the join and identifies the tracks. Review the originals before choosing another edition. A repeated track can mean part of the book is missing.
+
+Some older MP3 sets split one recording partway through audio frames. **Retry** can rejoin a constant-rate MPEG-2 recording when each pair shares an exact block of bytes, all the frames line up and the decoded sample count matches. The app checks for digital silence before dropping a partial repeat of the final padding. It keeps the original files. For files that combine several original tracks, a [verified grouping](terminal.md#private-book-metadata) can explain gaps in the track numbers.
 
 If an MP3 fails to decode, the engine checks for a repeated byte block, an incomplete trailing header or damaged frame sync bits that agree with both neighboring frames once restored. It also recognizes a four-byte shift between block boundaries when an embedded VBRI seek table confirms the affected span. Two decoders must recover the expected sample count for this reconstruction. A clean decode cannot guarantee every original syllable survived.
 

@@ -206,7 +206,7 @@ async def receive(client, book, target, progress):
         raise Problem("Check the partial file and available disk space.")
     item = await client.transfers.download(book.soul, book.path, paused=True)
     try:
-        await watch(item, book, target, progress, offset)
+        await watch(item, book, target, progress, offset, client.transfers)
     finally:
         # Stopping one local job must stop its writer, even if the session
         # stays connected for other downloads. Aborting deletes the partial.
@@ -214,12 +214,13 @@ async def receive(client, book, target, progress):
             await item.state.pause()
 
 
-async def watch(item, book, target, progress, offset):
+async def watch(item, book, target, progress, offset, transfers=None):
     # aioslsk reuses the previous transfer in a persistent session. Queuing
     # a COMPLETE item clears local_path. Bind it before yielding to the writer.
     await item.state.queue()
     item.local_path = str(target.resolve())
     last, updated, retries = offset, time.monotonic(), 0
+    waiting_since, siblings = updated, {}
     while True:
         count, state = item.bytes_transferred, item.state.VALUE.name
         if item.filesize not in (None, 0, book.size) or count > book.size:
@@ -242,13 +243,25 @@ async def watch(item, book, target, progress, offset):
             continue
         if item.is_finalized():
             raise Stalled("Peer refused or interrupted the transfer. Try another source.")
+        now = time.monotonic()
         if count > last:
-            last, updated = count, time.monotonic()
-        idle = int(time.monotonic() - updated)
+            last, updated = count, now
+        # Some peers serve one file at a time. Only fresh bytes from that
+        # peer extend the wait for a queued file that hasn't started.
+        if not last and state == "QUEUED" and transfers is not None:
+            current = {t.remote_path: t.bytes_transferred for t in transfers.get_downloading()
+                       if t.username == book.soul and t.remote_path != book.path}
+            if any(size > siblings.get(path, size) for path, size in current.items()):
+                updated = now
+            siblings = current
+        idle = int(now - updated)
         if idle >= 120:
             raise Stalled("No Soulseek progress for two minutes. Try another peer.")
         if count:
             progress(Transfer(count, book.size, item.get_speed(), 1, idle))
+        elif not last and updated > waiting_since and idle < 2:
+            # Keep the file's own wait visible for the app's 15-second slot rotation.
+            progress(PeerWait(int(now - waiting_since), busy=True))
         else:
             progress(PeerWait(idle))
         await asyncio.sleep(.35)

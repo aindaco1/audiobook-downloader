@@ -168,6 +168,61 @@ class Join(unittest.TestCase):
         self.assertTrue(path.is_file())
         trash.assert_called_once()
 
+    def test_mid_frame_splits_recover_the_continuous_decode_only_with_exact_overlap(self):
+        from mutagen.id3 import ID3, TRCK
+        source = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=sample_rate=24000:duration=4:seed=1,apad=pad_dur=2",
+            "-b:a", "64k", "-reservoir", "0", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3", "-"])
+        expected = subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-f", "mp3",
+                                            "-i", "pipe:0", "-f", "s24le", "-"], input=source)
+        files = [self.root / f"{i}.mp3" for i in range(3)]
+        for path, chunk in zip(files, (source[:10301], source[9901:20907], source[20506:])):
+            tags = ID3()
+            tags.add(TRCK(text=["1"]))
+            tags.save(path)
+            with path.open("ab") as stream:
+                stream.write(chunk + b"TAG" + bytes(125))
+        before = [f.read_bytes() for f in files]
+        pcm = self.root/"test.pcm"
+        rate, channels, offsets, _, repaired = join.decode(files, pcm, str)
+        self.assertEqual((rate, channels, repaired), (24000, 1, [1, 2, 3]))
+        self.assertEqual(len(offsets), 4)
+        self.assertEqual(offsets[-1] * 3, len(expected))
+        self.assertEqual(pcm.read_bytes(), expected)
+        pcm.unlink()
+        join.decode(files, pcm, str)  # Retrying in the same workspace must be safe.
+        self.assertEqual(pcm.read_bytes(), expected)
+        self.assertEqual([f.read_bytes() for f in files], before)
+        # A partial copy of silent padding can be dropped. Repeating a
+        # non-silent audio frame the same way must fail the PCM check.
+        frame = 192  # MPEG-2, 64 kb/s at 24 kHz
+        for repeated in (source[-frame:], source[30*frame:31*frame]):
+            tail = repeated * 8 + repeated[:53]
+            files[-1].write_bytes(before[-1][:-128-8*frame] + tail + before[-1][-128:])
+            if repeated == source[-frame:]:
+                silent = self.root/"silent.pcm"
+                join.decode(files, silent, str)
+                self.assertEqual(silent.read_bytes(), expected)
+            else:
+                with self.assertRaisesRegex(Problem, "tail contains audio"):
+                    join.decode(files, self.root/"unsafe.pcm", str)
+        files[-1].write_bytes(before[-1])
+        with files[1].open("r+b") as stream:
+            stream.seek(join.MP3(files[1]).tags.size + 5)
+            byte = stream.read(1)[0]
+            stream.seek(-1, 1)
+            stream.write(bytes([byte ^ 1]))
+        with self.assertRaisesRegex(Problem, "order conflicts"):
+            join.decode(files, self.root/"bad.pcm", str)
+
+    def test_grouped_tracks_require_matching_start_numbers_totals_and_titles(self):
+        tracks = [dict(TRCK=n, TIT2=n+" - Orbit", TALB="Orbit") for n in ("01/08", "04/08", "07/08")]
+        self.assertTrue(join.grouped_numbers(tracks, [3, 3, 2]))
+        for wrong in (None, [3, 3], [3, 3, 3], [3, 2, 3], [0, 6, 2], [3, True, 4]):
+            self.assertFalse(join.grouped_numbers(tracks, wrong))
+        for change in (dict(TRCK="05/08"), dict(TIT2="04/08 - Other"), dict(TALB="")):
+            self.assertFalse(join.grouped_numbers([tracks[0], dict(tracks[1], **change), tracks[2]], [3, 3, 2]))
+
     def test_lyrics3_trailer_preserves_audio_and_id3(self):
         source, other = (self.root / name for name in ("1.mp3", "2.mp3"))
         data, second = self.mp3

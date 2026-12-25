@@ -97,8 +97,10 @@ def upgrade(tags, seconds, progress=lambda line: None):
                 if (expected and cached.is_file() and not cached.is_symlink()
                         and cached.stat().st_size <= LIMIT):
                     data = cached.read_bytes()
-                else:
+                elif url:
                     data = fetch(url)
+                else:
+                    continue
             except (requests.RequestException, OSError):
                 continue
             if expected and hashlib.sha256(data).hexdigest() != expected:
@@ -116,6 +118,10 @@ def upgrade(tags, seconds, progress=lambda line: None):
 
 
 def options(tags, book, title, author, seconds):
+    from book_metadata import SHA256, text, work
+    digest = text((work(book.title, book.author) or {}).get("cover_sha256"))
+    if SHA256.fullmatch(digest):
+        yield None, digest
     for ref in KNOWN:
         if (norm(ref["title"]) == norm(title) and norm(ref["author"]) == norm(author)
                 and abs(ref["seconds"]-seconds) < ref.get("tolerance", 2)

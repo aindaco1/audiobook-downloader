@@ -4,7 +4,7 @@ import preferences
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding="utf-8"))
 SAVED = preferences.read(preferences.HOME / "saved.json", dict(date="local library", editions=[], shelf=[]))
@@ -113,8 +113,9 @@ def separate_byline(title, author, query=""):
 # Some rips append a reader's surname, bitrate, date and file size. Require
 # the complete technical suffix before removing an otherwise ambiguous name.
 RIP_SUFFIX = re.compile(
-    r"(?:\s+\([A-Z][a-zA-Z'’-]+\))?\s+\d{2,3}\s*(?i:k(?:bps)?)"
-    r"\s+\d{1,2}[.-]\d{1,2}[.-](?:\d{2}|\d{4})\s+\{\d+(?:\.\d+)?\s*(?i:[mg]b)\}$")
+    r"(?:(?:\s+\([A-Z][a-zA-Z'’-]+\))?\s+\d{2,3}\s*(?i:k(?:bps)?)"
+    r"\s+\d{1,2}[.-]\d{1,2}[.-](?:\d{2}|\d{4})\s+\{\d+(?:\.\d+)?\s*(?i:[mg]b)\}"
+    r"|\s+B0[A-Z0-9]{8}\s+LC\s+\d{2,3}\s+\d{5}\s+(?:Stereo|Mono))$")
 
 
 def clean_title(title, author):
@@ -139,7 +140,7 @@ LANGUAGES = {"English": ("eng", "en"), "Spanish": ("spa", "es", "esp", "espanol"
 def language(label):
     label = (label or "").strip()
     value = norm(re.sub(r"^([a-z]{2,3})[-_][a-z]{2}$", r"\1", label, flags=re.I))
-    if value in ("", "unknown", "und", "undefined", "unspecified", "n a"):
+    if value in ("", "unknown", "und", "xxx", "undefined", "unspecified", "n a"):
         return ""
     return next((name for name, codes in LANGUAGES.items() if value == name.lower() or value in codes), label)
 
@@ -191,6 +192,15 @@ class Book:
     def __post_init__(self):
         if self.soul or self.inferred:  # Older selections and offline recovery records.
             self.title = filename_text(self.title)
+        if self.soul and self.inferred and self.single_m4b and self.title.isdecimal():
+            # A folder like "Ann Li 2049" can supply a byline for "1990 - 2049.m4b".
+            # Require the file to repeat the title independently of the folder.
+            path = PureWindowsPath(self.path)
+            folder = filename_text(path.parent.name)
+            by, _, number = folder.rpartition(" ")
+            if (number == self.title and norm(folder) == norm(self.author) and len(by.split()) >= 2
+                    and re.fullmatch(r"(?:(?:19|20)\d\d\s+[-–—]\s+)?" + number, filename_text(path.stem))):
+                self.author = by
         if "Audio copyright" in self.reported:  # Older saved listings.
             self.reported = {k: v for k, v in self.reported.items() if k != "Audio copyright"}
         # An exact release can have better credits than the public search listing.

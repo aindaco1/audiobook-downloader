@@ -24,6 +24,22 @@ def audible(values):
 
 
 class TagPolicy(unittest.TestCase):
+    def test_description_credit_and_sound_check_are_not_synopses(self):
+        credit = "Read by Jo Day"
+        sound_check = " 0000AB12" * 10
+        tags = {"©des": [credit], "desc": [credit], "ldes": [sound_check]}
+        clean = repair.normalize(tags)
+        self.assertEqual(clean["©nrt"], ["Jo Day"])
+        self.assertEqual(clean["©wrt"], ["Jo Day"])
+        self.assertFalse(set(meta.DESCRIPTIONS).intersection(clean))
+        self.assertEqual(repair.normalize(clean), clean)
+        for conflict in ({"©wrt": ["Pat Day"]}, {"desc": ["Read by Pat Day"]}):
+            result = repair.normalize({**tags, **conflict})
+            self.assertNotIn("©nrt", result)
+            self.assertEqual(result["©des"], [credit])
+        for prose in (credit + " in London.", sound_check + " notes"):
+            self.assertEqual(repair.normalize({"desc": [prose]})["desc"], [prose])
+
     def test_audiobookshelf_fields_visible_to_ffprobe_and_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"Orbit.m4b"
@@ -73,6 +89,35 @@ class TagPolicy(unittest.TestCase):
         for k, v in {"SUBTITLE":"Into the Night", "SERIES":"Out of Time", "SERIES-PART":"2.5",
                      "ISBN":"9780306406157", "ASIN":"B123456789"}.items():
             self.assertEqual(meta.first(tags, meta.FREE+k), v)
+
+    def test_join_confirms_listing_labels_and_reader_from_tracks(self):
+        from mutagen.id3 import ID3, COMM, TXXX
+        from join_audio import tags_for
+
+        class Track(dict):
+            def __init__(self, album="The Crossing", author="Ann Li", credit="Read by Jo Day;"):
+                super().__init__(TALB=album, TPE1=author)
+                self.tags = ID3()
+                self.tags.add(COMM(text=[credit]))
+
+        book = Book("Voyages Series 02 - Crossing", "Ann Li")
+        result = tags_for(book, [Track(), Track()], {})
+        self.assertEqual(result["©nam"], ["The Crossing"])
+        self.assertEqual(result[meta.FREE+"SERIES"], [b"Voyages"])
+        self.assertEqual(result[meta.FREE+"SERIES-PART"], [b"2"])
+        self.assertEqual(result["©wrt"], ["Jo Day"])
+        self.assertNotIn("©cmt", result)
+        self.assertEqual(repair.normalize(result, title=book.title), result)
+        dated = Book("The Crossing (1595)", "Ann Li")
+        self.assertEqual(tags_for(dated, [Track(), Track()], {})["©nam"], ["The Crossing"])
+        for other in (Track(""), Track("Other"), Track(author="Other")):
+            for listed in (book, dated):
+                self.assertEqual(tags_for(listed, [Track(), other], {})["©nam"], [listed.title])
+        for credit in ("Read by Pat Day", "Read by Jo Day on tape", "Read by the author", ""):
+            self.assertNotIn("©nrt", tags_for(book, [Track(), Track(credit=credit)], {}))
+        conflict = Track()
+        conflict.tags.add(TXXX(desc="SERIES", text=["Other"]))
+        self.assertEqual(tags_for(book, [conflict, Track()], {})["©nam"], [book.title])
 
     def test_generated_book_and_secondary_copyright(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,6 +169,7 @@ class TagPolicy(unittest.TestCase):
         for stream, tag, listing, name, code in [
             ("spa", None, "English", "Spanish", "spa"),
             ("deu", None, "Spanish", "German", "deu"),
+            ("xxx", "XXX", "English", "English", "eng"),
             ("und", "French", "English", "French", "fra"),
             ("und", "und", "es-MX", "Spanish", "spa"),
             ("und", None, "", "English", "eng"),

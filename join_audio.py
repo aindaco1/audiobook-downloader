@@ -112,8 +112,23 @@ def fingerprint(files):
     return hashlib.sha256(b"".join(bytes.fromhex(repair.file_hash(path)) for path in files)).hexdigest()
 
 
-def decode(files, pcm, progress, damaged=(), *, recover=True, reconstructed=None):
-    """Preserve track padding behavior by decoding each file independently."""
+def grouped_numbers(tracks, groups):
+    """A verified group retains the number of its first original track."""
+    if (not isinstance(groups, list) or len(groups) != len(tracks)
+            or not all(type(n) is int and n > 0 for n in groups)):
+        return False
+    start, total = 1, sum(groups)
+    for track, count in zip(tracks, groups):
+        number = str(track.get("TRCK"))
+        if (not re.fullmatch(rf"0*{start}/0*{total}", number) or not track.get("TALB")
+                or str(track.get("TIT2")) != f"{number} - {track['TALB']}"):
+            return False
+        start += count
+    return True
+
+
+def decode(files, pcm, progress, damaged=(), *, recover=True, reconstructed=None, groups=None):
+    """Decode independent tracks separately unless exact overlaps prove a continuous stream."""
     if not 2 <= len(files) <= 255 or not shutil.which("ffmpeg"):
         raise Problem("Joining requires FFmpeg and 2–255 ordered tracks.")
     reader, demuxer = {".mp3": (MP3, "mp3"), ".m4b": (MP4, "mov"),
@@ -132,21 +147,42 @@ def decode(files, pcm, progress, damaged=(), *, recover=True, reconstructed=None
     for key in ("©alb", "©ART") if reader is MP4 else ("TALB", "TPE1"):
         if len({norm(str(t[key])) for t in tracks if t.get(key)}) > 1:
             raise Problem("Conflicting album or artist tags. No files joined.")
-    for i, track in enumerate(tracks, 1):
-        if reader is MP4:
-            index, total = (track.get("trkn") or [(0, 0)])[0]
-        else:
-            match = re.fullmatch(r"(\d+)(?:/(\d+))?", str(track.get("TRCK")))
-            index, total = (int(match[1]), int(match[2] or 0)) if match else (0, 0)
-        if index not in (0, i) or total not in (0, len(tracks)):
-            raise Problem("File order conflicts with embedded track numbers.")
-    required = sum(t.info.length for t in tracks) * (channels * rate * 3 + 16_000)
-    if shutil.disk_usage(pcm.parent).free < required * 1.1 + 512_000_000:
-        raise Problem("Insufficient space for the temporary audio and AAC M4B.")
-    repeats = dict(duplicate_tracks.repeated(files, tracks, demuxer, progress))
-    if repeats:
-        pairs = ", ".join(f"{i} matches {j}" for i, j in sorted(repeats.items())[:10])
-        raise Problem(f"Possible repeated audio between tracks ({pairs}). No files joined. Originals retained.")
+    with tempfile.TemporaryDirectory(dir=pcm.parent) as scratch:
+        continuous = Path(scratch) / "continuous.mp3"
+        joined = None
+        if reader is MP3 and recover and not damaged and not reconstructed:
+            joined = mp3_repair.stitch(files, tracks, continuous)
+            if joined:
+                rate, channels = tracks[0].info.sample_rate, tracks[0].info.channels
+        grouped = reader is MP3 and grouped_numbers(tracks, groups)
+        for i, track in enumerate(tracks, 1):
+            if reader is MP4:
+                index, total = (track.get("trkn") or [(0, 0)])[0]
+            else:
+                match = re.fullmatch(r"(\d+)(?:/(\d+))?", str(track.get("TRCK")))
+                index, total = (int(match[1]), int(match[2] or 0)) if match else (0, 0)
+            if not grouped and not joined and (index not in (0, i) or total not in (0, len(tracks))):
+                raise Problem("File order conflicts with embedded track numbers.")
+        required = sum(t.info.length for t in tracks) * (channels * rate * 3 + 16_000)
+        if shutil.disk_usage(pcm.parent).free < required * 1.1 + 512_000_000:
+            raise Problem("Insufficient space for the temporary audio and AAC M4B.")
+        repeats = dict(duplicate_tracks.repeated(files, tracks, demuxer, progress))
+        if repeats:
+            pairs = ", ".join(f"{i} matches {j}" for i, j in sorted(repeats.items())[:10])
+            raise Problem(f"Possible repeated audio between tracks ({pairs}). No files joined. Originals retained.")
+        if joined:
+            offsets, padding = joined
+            run_ffmpeg(["-f", "mp3", "-i", str(continuous), "-map", "0:a:0", "-f", "s24le", str(pcm)],
+                       offsets[-1] / rate, "Decoding overlapping MP3 tracks", progress)
+            with pcm.open("rb") as stream:
+                if stream.seek(0, os.SEEK_END) != offsets[-1] * channels * 3:
+                    raise Problem("Rejoined MP3 sample count differs. Originals retained.")
+                if padding:
+                    stream.seek(-4 * 576 * channels * 3, os.SEEK_END)
+                    if any(stream.read()):
+                        raise Problem("Incomplete MP3 tail contains audio. Originals retained.")
+            duplicate_tracks.check_pcm(pcm, offsets, channels)
+            return rate, channels, offsets, tracks, list(range(1, len(files)+1))
     offsets = [0]
     repaired = []
     with pcm.open("xb", buffering=0) as stream:
@@ -267,6 +303,39 @@ def rules():
     return json.loads(Path(__file__).with_name("joins.json").read_text())
 
 
+def album_title(book, tracks, tags):
+    """Strip listing labels only when the source tracks corroborate the book."""
+    listed = edition_title(book)
+    album = book_metadata.first(tags, "©alb")
+    if not norm(album) or not norm(book.author) or not all(
+            norm(str(t.get("TALB") or "")) == norm(album)
+            and norm(str(t.get("TPE1") or t.get("TPE2") or "")) == norm(book.author) for t in tracks):
+        return listed
+    prefix = book_metadata.SERIES_TITLE.fullmatch(listed)
+    if prefix and book_metadata.compatible_series(tags, prefix):
+        series, position, short = prefix.groups()
+        if book_metadata.series_title_matches(album, short):
+            tags[book_metadata.FREE+"SERIES"] = [series.encode()]
+            tags[book_metadata.FREE+"SERIES-PART"] = [position.encode()]
+            return album
+    dated = re.fullmatch(r"(.+) \(\d{4}\)", listed)
+    return album if dated and norm(dated[1]) == norm(album) else listed
+
+
+def comment_reader(tracks):
+    """Some tape transfers repeat only a reading credit in the ID3 comment."""
+    reader = None
+    for track in tracks:
+        if not track.tags:
+            return
+        names = {m[1] for frame in track.tags.getall("COMM") for line in frame.text
+                 if (m := book_metadata.READ_BY.fullmatch(line.strip()))}
+        if len(names) != 1 or (reader and reader not in names):
+            return
+        reader = names.pop()
+    return reader
+
+
 def tags_for(book, tracks, rule, cover=None):
     first = tracks[0]
     if isinstance(first, MP4):
@@ -285,7 +354,8 @@ def tags_for(book, tracks, rule, cover=None):
     values = {"©nam": title, "©alb": title, "©ART": author, "aART": author,
               "©day": rule.get("year") or first.get("TDOR") or first.get("TDRC"),
               "©pub": rule.get("publisher") or first.get("TPUB"),
-              "©nrt": rule.get("narrator") or book.narrator or book_metadata.narrators(readers)}
+              "©nrt": rule.get("narrator") or book.narrator
+              or book_metadata.narrators(readers) or comment_reader(tracks)}
     tags = {key: [str(value)] for key, value in values.items() if value}
     if rule.get("genre") or first.get("TCON"):
         tags["©gen"] = [rule["genre"]] if rule.get("genre") else first["TCON"].genres
@@ -307,7 +377,7 @@ def tags_for(book, tracks, rule, cover=None):
                 fmt = MP4Cover.FORMAT_PNG if pic.mime == "image/png" else MP4Cover.FORMAT_JPEG
                 tags["covr"] = [MP4Cover(pic.data, imageformat=fmt)]
                 break
-    return repair.normalize(tags, title=edition_title(book), author=book.author or author)
+    return repair.normalize(tags, title=album_title(book, tracks, tags), author=book.author or author)
 
 
 def finalize(target, tags, chapters, rate, channels, language, progress):
@@ -412,9 +482,11 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         if rule.get("edits"):
             progress("Repairing verified source defects on temporary copies…")
         inputs = corrected_tracks(files, root, rule.get("edits", ()))
+        private = book_metadata.work(edition_title(book), book.author) or {}
+        groups = private.get("track_groups") if private.get("tracks_sha256") == key else None
         rate, channels, offsets, source_tags, repaired = decode(
             inputs, pcm, progress, rule.get("damaged", ()), recover=not rule,
-            reconstructed=rule.get("reconstructed"))
+            reconstructed=rule.get("reconstructed"), groups=groups)
         if fingerprint(files) != key:
             raise Problem("Tracks changed during processing. No files joined.")
         if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:
@@ -432,7 +504,7 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         code = book_metadata.tag_language(tags, recorded, rule.get("language"), book.lang) or "und"
         if metadata:
             progress("Checking publication and recording details…")
-            tags = book_metadata.apply(tags, plan[-1]["end"], online=True)
+            tags = book_metadata.apply(tags, plan[-1]["end"], online=True, tracks_sha256=key)
             matched = chapter_names.enrich(tags, plan, plan[-1]["end"]) if names else None
             book_metadata.audiobookshelf(tags, matched)
         if artwork:
@@ -462,7 +534,7 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         if repaired:
             label = "track" if len(repaired) == 1 else "tracks"
             keep = f"Kept source tracks · Repaired MP3 {label} " + ", ".join(map(str, repaired))
-        elif rule.get("edits") or rule.get("damaged"):
+        elif groups or rule.get("edits") or rule.get("damaged"):
             keep = "Kept source tracks after audio repair"
         library.finish_originals(backup, report, unchanged, keep=keep)
         return dest, report

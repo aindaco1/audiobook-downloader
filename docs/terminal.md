@@ -116,6 +116,14 @@ The app, CLI and TUI share an optional `book-metadata.json` in the [state direct
 ]
 ~~~
 
+Add `listed_title` for an alternate listing of the same work. Either title must match a single entry for that author. The app writes the preferred `title` to the book. For a local jacket, put its SHA-256 in `cover_sha256` and the image in `Cache/cover-<sha256>.jpg`. Normal image checks still apply.
+
+For a verified performance, supply both `narrator` and `publisher`. Repairs require a matching `packet_sha256` from the audio check. An optional `alternative_packet_sha256` covers a second FFmpeg version verified on the same audio. Joins require `tracks_sha256` from the retained tracks’ `source.sha256`. A file checksum cannot substitute for either. Conflicting credits stay in place unless `misattributed_reader` matches both existing reader fields on a verified M4B. Corrections to a conflicting publisher also require its exact old value in `misattributed_publisher`.
+
+For several performances of one work, put the fingerprints and credits in a `recordings` array within the same entry. Only a unique fingerprint match can supply a performance’s credits or optional `subtitle`. Keep the main title in `title` and use `listed_title` for a longer title already on the file.
+
+If an independently verified MP3 set combines several original tracks per file, `track_groups` lists the number in each file. For example, `[3, 3, 2]` requires the labels `01/08`, `04/08` and `07/08` in both the track numbers and the track titles. The album and ordered `tracks_sha256` must match. Check that the recording is complete before supplying a grouping.
+
 `repair` looks up missing metadata even during preview. `--no-names` disables online chapter matching. `--no-cover` skips artwork requests. Use `check` for a read-only local inspection.
 
 ## Optional library records

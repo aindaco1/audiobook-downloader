@@ -61,6 +61,59 @@ class Metadata(unittest.TestCase):
             other = meta.apply({**self.tags, "asin": ["B000000000"]}, 3600, online=True)
             self.assertNotIn("©pub", other)
 
+    def test_private_alias_and_credits_require_independent_matches(self):
+        import repair
+        listed = "Voyages Series 02 - The Return"
+        entry = dict(title="Orbit", listed_title=listed, author="Ann Li", series="Voyages", position=2,
+                     year=1981, logline=LINE, narrator="Jo Day", publisher="Audio Press",
+                     tracks_sha256="a"*64, packet_sha256="b"*64)
+        catalog = self.home/"book-metadata.json"
+        catalog.write_text(json.dumps([entry]))
+        tags = repair.normalize({**self.tags, "sonm": ["Old"]}, title=listed)
+        for key in ("", "a", "b"*64):
+            result = meta.apply(tags, 3600, tracks_sha256=key)
+            for field in ("©nam", "©alb", "sonm"):
+                self.assertEqual(result[field], ["Orbit"])
+            self.assertEqual(result[meta.FREE+"SERIES-PART"], [b"2"])
+            self.assertNotIn("©nrt", result)
+            self.assertNotIn("©pub", result)
+        with patch("covers.lookup") as lookup:
+            result = meta.apply(tags, 3600, online=True, tracks_sha256="a"*64)
+            lookup.assert_not_called()
+        self.assertEqual(result["©nrt"], ["Jo Day"])
+        self.assertEqual(result["©wrt"], ["Jo Day"])
+        self.assertEqual(result["©pub"], ["Audio Press"])
+        self.assertEqual(meta.apply(repair.normalize(result, title=listed), 3600), result)
+        report = dict(duration=3600)
+        self.assertIsNone(repair.recording_credits(tags, report, lambda: "a"*64))
+        match = repair.recording_credits(tags, report, lambda: "b"*64)
+        self.assertEqual(meta.apply(tags, 3600, recording=match), result)
+        catalog.write_text(json.dumps([dict(entry, alternative_packet_sha256="c"*64)]))
+        self.assertEqual(repair.recording_credits(tags, report, lambda: "c"*64), match)
+        self.assertNotIn("©nrt", meta.apply(tags, 3600, tracks_sha256="c"*64))
+        self.assertNotIn("©nrt", meta.apply({**tags, "©pub": ["Other"]}, 3600, recording=match))
+        self.assertIsNone(meta.work(listed, "Other Writer"))
+        catalog.write_text(json.dumps([dict(entry, packet_sha256="bad")]))
+        self.assertIsNone(repair.recording_credits(tags, report, self.fail))
+        catalog.write_text(json.dumps([entry, dict(entry, title=listed)]))
+        self.assertIsNone(meta.work(listed, "Ann Li"))
+
+    def test_private_performances_do_not_share_credits_or_add_each_others_subtitles(self):
+        first = dict(narrator="Jo Day", publisher="Audio Press", packet_sha256="a"*64, subtitle="A Space Story")
+        second = dict(narrator="Robin Day", publisher="Other Press", packet_sha256="b"*64)
+        entry = dict(title="Orbit?", author="Ann Li", listed_title="Orbit?: A Space Story",
+                     recordings=[first, second], year=1981)
+        with patch("book_metadata.work", return_value=entry):
+            for key, title, reader in (("a", entry["listed_title"], "Jo Day"), ("b", "Orbit?", "Robin Day"),
+                                       ("c", "Orbit?", "")):
+                match = meta.private_credits(entry, "packet_sha256", lambda: key*64)
+                result = meta.apply(self.tags, 3600, recording=match)
+                self.assertEqual(result["©nam"], [title])
+                self.assertEqual(meta.first(result, "©nrt"), reader)
+                self.assertEqual(result, meta.apply(result, 3600, recording=match))
+        entry["recordings"].append(dict(first, narrator="Other"))
+        self.assertIsNone(meta.private_credits(entry, "packet_sha256", lambda: "a"*64))
+
     def test_wrong_length_listing_only_confirms_the_spoken_composer_spelling(self):
         row = dict(asin="B123456789", title="Orbit", authors=[dict(name="Ann Li")],
                    publisher_name="Random House Audio", runtime_length_min=100,
@@ -217,11 +270,31 @@ class Metadata(unittest.TestCase):
             untouched = fix({**tags, key: ["Other"]})
             self.assertEqual(untouched["©nrt"], ["Pat Day"])
         self.assertEqual(fix({**tags, "desc": ["Longer text"]})["desc"], ["Longer text"])
+        both = dict(recording, misattributed_publisher="Audio Prss")
+        wrong = {**tags, "©pub": ["Audio Prss"]}
+        self.assertEqual(fix(wrong, both)["©pub"], ["Audio Press"])
+        self.assertEqual(fix({**wrong, "©wrt": ["Other"]}, both)["©pub"], ["Audio Prss"])
+        right_reader = {**wrong, "©wrt": ["Jo Day"], "©nrt": ["Jo Day"]}
+        self.assertEqual(fix(right_reader, both)["©pub"], ["Audio Press"])
+        self.assertEqual(fix({**right_reader, "©pub": ["Other"]}, both)["©pub"], ["Other"])
 
     def test_synopsis_does_not_split_a_name_at_an_initial(self):
         line = "A story about a mission to rescue Captain J. Smith from an abandoned station."
         self.assertEqual(meta.synopsis(line+" Something else."), line)
         self.assertEqual(meta.synopsis(line.split(" Smith")[0]), "")
+
+    def test_exact_edition_and_private_line_take_priority_over_a_translated_description(self):
+        other = "Deux pilotes sont bloqués en orbite et cherchent à rentrer chez eux."
+        with patch("book_metadata.published_work", return_value=dict(year=1981, logline=other)), \
+                patch("covers.catalog_product", return_value=dict(publisher_summary=LINE)), \
+                patch("library_records.match", return_value=None):
+            self.assertEqual(meta.apply(self.tags, 3600, online=True)["©cmt"], [LINE])
+        with patch("book_metadata.work", return_value=dict(logline=LINE)):
+            old = {**self.tags, meta.LOGLINE: [other.encode()], "desc": [other]}
+            updated = meta.apply(old, 3600)
+            self.assertEqual(updated["desc"], [LINE])
+            self.assertEqual(meta.apply(updated, 3600), updated)
+            self.assertEqual(meta.apply({**old, "desc": [other + " More."]}, 3600)["desc"], [other + " More."])
 
     def test_recording_preserves_conflicting_credits_and_private_year(self):
         recording = dict(narrator="Jo Day", publisher="Audio Press", year="1981")

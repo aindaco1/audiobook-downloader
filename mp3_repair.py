@@ -1,7 +1,67 @@
-"""Recover narrowly identifiable MP3 defects only after a strict decode fails."""
+"""Recover verifiable MP3 splits and narrowly identifiable frame defects."""
 from io import BytesIO
 
 from mutagen.mp3 import HeaderNotFoundError, MPEGFrame, VBRIHeader, VBRIHeaderError
+
+
+def stitch(files, tracks, target):
+    """Recover one constant-rate MPEG-2 stream split mid-frame with repeated bytes."""
+    info = tracks[0].info
+    if (info.version != 2 or info.layer != 3 or not tracks[0].tags
+            or info.frame_offset != tracks[0].tags.size):
+        return
+    frame = 72 * info.bitrate // info.sample_rate
+    boundaries = [0]
+    previous = b""
+    with target.open("xb") as output:
+        for path, track in zip(files, tracks):
+            if not track.tags or not 0 < path.stat().st_size <= 128 * 1024**2:
+                return
+            raw = path.read_bytes()
+            if not raw.startswith(b"ID3") or raw[-128:-125] != b"TAG":
+                return
+            data = raw[track.tags.size:-128]
+            if not previous:
+                header = data[:3]
+                if not frame or len(header) != 3 or header[2] & 2:  # padded frames vary in length
+                    return
+            else:
+                anchor = previous[-256:]
+                start = data.find(anchor, 0, 4096)
+                overlap = start + len(anchor)
+                if (start < 0 or len(set(anchor)) < 32 or data.find(anchor, start+1, 4096) >= 0
+                        or previous[-overlap:] != data[:overlap] or overlap >= len(data)):
+                    return
+                # A piece beginning inside the bit reservoir can produce a false
+                # sync word. Only use frame positions proved by the whole stream.
+                boundary = output.tell() - overlap
+                boundary += -boundary % frame
+                if boundary <= boundaries[-1]:
+                    return
+                boundaries.append(boundary)
+                data = data[overlap:]
+            # Every frame must start exactly on the recovered byte grid.
+            offset = -output.tell() % frame
+            for i, byte in enumerate(header):
+                column = data[(offset+i) % frame::frame]
+                if column.count(byte) != len(column):
+                    return
+            modes = data[(offset+3) % frame::frame]
+            if any((mode >= 192) != (info.channels == 1) for mode in modes):
+                return
+            output.write(data)
+            previous = data[-4096:]
+        end = output.tell()
+        tail = end % frame
+        if tail:
+            # Accept only a partial repeat of the final identical padding frames.
+            pad = previous[-tail-frame:-tail]
+            if len(pad) != frame or not previous.endswith(pad * 8 + pad[:tail]):
+                return
+            end -= tail
+            output.truncate(end)
+        if end > boundaries[-1]:
+            return [pos // frame * 576 for pos in [*boundaries, end]], bool(tail)
 
 
 def _restore_sync(data, previous, start, end):

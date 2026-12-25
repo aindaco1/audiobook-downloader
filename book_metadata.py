@@ -17,7 +17,10 @@ PREVIOUS = FREE + "PREVIOUS DATE"
 LOGLINE = FREE + "LOGLINE"
 LANGUAGE = FREE + "LANGUAGE"
 ORIGINAL_GENRE = FREE + "ORIGINAL GENRE"
-SERIES_TITLE = re.compile(r"(.+?)\s+Book\s+(\d+(?:\.\d+)?)\s+[-–—]\s+(.+)", re.I)
+SHA256 = re.compile(r"[0-9a-f]{64}")
+READ_BY = re.compile(r"(?i:read|narrated) by ([A-Z][a-z]+(?: [A-Z][a-z]+){1,3});?")
+DESCRIPTIONS = ("ldes", "desc", "©des")
+SERIES_TITLE = re.compile(r"(.+?)\s+(?:Book|Series)\s+0*(\d+(?:\.\d+)?)\s+[-–—]\s+(.+)", re.I)
 # Accept the same book-level aliases from MP3 TXXX and MP4 freeform tags.
 BOOK_FIELDS = {
     "series": "SERIES", "mvnm": "SERIES", "series part": "SERIES-PART", "mvin": "SERIES-PART",
@@ -98,6 +101,24 @@ def standardize(tags, readers=()):
     name = narrators(values)
     if name in ("", "Various"):
         name = narrators(readers) or name
+    # Older conversions put a standalone reader credit or ten Sound Check
+    # words in the description. Preserve real prose and conflicting credits.
+    credits = {}
+    for key in DESCRIPTIONS:
+        if len(tags.get(key, [])) != 1:
+            continue
+        line = first(tags, key)
+        if match := READ_BY.fullmatch(line):
+            credits[key] = match[1]
+        elif re.fullmatch(r"[0-9A-Fa-f]{8}(?: [0-9A-Fa-f]{8}){9}", line):
+            del tags[key]
+    if len(set(credits.values())) == 1:
+        reader = next(iter(credits.values()))
+        if not name and first(tags, "©wrt") in ("", reader):
+            name = reader
+        if name == reader:
+            for key in credits:
+                del tags[key]
     if name:
         tags["©nrt"] = [name]
         tags["©wrt"] = [name]
@@ -181,11 +202,31 @@ def work(title, author):
         rows = preferences.read(preferences.HOME / "book-metadata.json", [])
     except (OSError, RecursionError):
         return
-    if isinstance(rows, list):
-        matches = [r for r in rows if isinstance(r, dict) and norm(text(r.get("title"))) == norm(title)
+    if isinstance(rows, list) and norm(title) and norm(author):
+        matches = [r for r in rows if isinstance(r, dict) and norm(text(r.get("title")))
+                   and norm(title) in (norm(text(r["title"])), norm(text(r.get("listed_title"))))
                    and norm(text(r.get("author"))) == norm(author)]
         if len(matches) == 1:
             return matches[0]
+
+
+def private_credits(info, field, fingerprint):
+    """A work match alone cannot identify the reader or publisher."""
+    rows = info.get("recordings", [info])
+    if not isinstance(rows, list):
+        return
+    candidates = [r for r in rows if isinstance(r, dict) and SHA256.fullmatch(text(r.get(field)))
+                  and text(r.get("narrator")) and text(r.get("publisher"))]
+    if not candidates:
+        return
+    key = fingerprint()
+    if field == "packet_sha256":
+        matches = [r for r in candidates if chapters.same_recording(r, key)]
+    else:
+        matches = [r for r in candidates if key == r[field]]
+    if len(matches) == 1 and SHA256.fullmatch(key):
+        return {k: text(matches[0].get(k)) for k in (
+            "narrator", "publisher", "subtitle", "misattributed_reader", "misattributed_publisher")}
 
 
 def wikidata_year(title, author, *, check_publication=False):
@@ -302,15 +343,24 @@ def apply_credits(tags, credits, *, online):
     return True
 
 
+def series_title_matches(album, short):
+    return bool(norm(short)) and norm(album) in (norm(short), norm("The " + short))
+
+
+def compatible_series(tags, prefix):
+    series, position, title = prefix.groups()
+    return (norm(series) and norm(title)
+            and norm(first(tags, FREE+"SERIES")) in ("", norm(series))
+            and first(tags, FREE+"SERIES-PART") in ("", position))
+
+
 def series_edition(tags, prefix, author, seconds):
     """Require the catalog to confirm the entire series prefix before splitting it."""
     series, position, title = prefix.groups()
     asin = chapters.identifier(tags)
     if not asin and any(tags.get(key) for key in chapters.ID_FIELDS):
         return
-    if (not norm(series) or not norm(title)
-            or norm(first(tags, FREE+"SERIES")) not in ("", norm(series))
-            or first(tags, FREE+"SERIES-PART") not in ("", position)):
+    if not compatible_series(tags, prefix):
         return
     reader = first(tags, "©nrt") or first(tags, "©wrt")
     row = covers.catalog_product(title, author, seconds, reader, asin=asin) or {}
@@ -326,7 +376,7 @@ def series_edition(tags, prefix, author, seconds):
         return row
 
 
-def apply(tags, seconds, *, online=False, listed_title="", recording=None):
+def apply(tags, seconds, *, online=False, listed_title="", recording=None, tracks_sha256=""):
     """Enrich a normalized copy. Never derive a first publication from an audio release."""
     tags = dict(tags)
     title, author = first(tags, "©nam"), first(tags, "©ART")
@@ -339,20 +389,28 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None):
     known = norm(title) and norm(author) not in ("", "unknown author")
     info = dict(work(title, author) or {}) if known else {}
     edition = {}
+    original_title = title
+    if text(info.get("listed_title")) and not has_subtitle(title, text(info["title"])):
+        title = text(info["title"])
     if known and online and not info and not recording and (prefix := SERIES_TITLE.fullmatch(title)):
         edition = series_edition(tags, prefix, author, seconds) or {}
         if edition:
             series, position, title = prefix.groups()
-            for key in ("©nam", "©alb", "sonm", "soal"):
-                if key in tags:
-                    tags[key] = [title]
             info = dict(work(title, author) or {})
             if not info.get("series"):
                 info.update(series=series, position=position)
+    if tracks_sha256 and not recording:
+        recording = private_credits(info, "tracks_sha256", lambda: tracks_sha256)
+    if recording and ": " not in title and (subtitle := text(recording.get("subtitle"))):
+        title += ": " + subtitle
+    if title != original_title:
+        for key in ("©nam", "©alb", "sonm", "soal"):
+            if key in tags:
+                tags[key] = [title]
     private_line = text(info.get("logline"))
     if recording:
         if not year(info.get("year")):
-            info["year"] = recording["year"]
+            info["year"] = recording.get("year")
         if not private_line:
             info["logline"] = recording.get("logline")
         if first(tags, "©pub") in ("", recording["publisher"]):
@@ -410,17 +468,20 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None):
     names = [r.get("name") if isinstance(r, dict) else r for r in readers] if isinstance(readers, list) else []
     if not first(tags, "©pub") and text(edition.get("publisher_name")):
         tags["©pub"] = [text(edition["publisher_name"])]
-    line = (text(info.get("logline")) or synopsis(edition.get("publisher_summary"))
-            or synopsis(edition.get("merchandising_summary")))
+    # An exact edition can supply a synopsis in the recording's language
+    # even when the work catalog describes a translation.
+    line = (text(info.get("logline")) if local else
+            synopsis(edition.get("publisher_summary")) or synopsis(edition.get("merchandising_summary"))
+            or text(info.get("logline")))
     # Keep our own short description across an offline repair. Never reuse a source comment.
     if not local:
         line = line or synopsis(first(tags, LOGLINE))
-    for key in ("ldes", "desc", "©des"):
+    for key in DESCRIPTIONS:
         line = line or synopsis(first(tags, key))
     if line:
         tags["©cmt"] = [line]
         previous = first(tags, LOGLINE)
-        if previous and re.search(r"\b[A-Z]\.$", previous):
+        if previous and previous != line and (private_line or re.search(r"\b[A-Z]\.$", previous)):
             if first(tags, "desc") == previous:
                 tags["desc"] = [line]
             tags.pop(LOGLINE, None)
