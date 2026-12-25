@@ -160,6 +160,69 @@ class Metadata(unittest.TestCase):
             with patch("covers.lookup", side_effect=[dict(docs=rows), dict(search=[work]), dict(claims=claims)]):
                 self.assertEqual(meta.published_work("Orbit", "Ann Li")["year"], expected)
 
+    def test_series_filename_requires_a_single_matching_recording_and_position(self):
+        import repair
+        long = "Voyages Book 1 - Orbit"
+        tags = repair.normalize({**self.tags, "©wrt": ["Jo Day"], "©pub": ["Audio Press"]}, title=long)
+        row = dict(title="Orbit", authors=[dict(name="Ann Li")], narrators=[dict(name="Jo Day")],
+                   runtime_length_min=60, asin="B123456789", publisher_name="Audio Press",
+                   series=[dict(title="Voyages", sequence="1")])
+        def check(*products, source=tags):
+            with patch("covers.lookup", return_value={"products": products}), \
+                    patch("book_metadata.published_work", return_value=dict(year="1981", logline=LINE)):
+                return meta.apply(source, 3600, online=True)
+        result = check(row)
+        self.assertEqual(result["©nam"], ["Orbit"])
+        self.assertEqual(result["©alb"], ["Orbit"])
+        self.assertEqual(result[meta.FREE+"SERIES"], [b"Voyages"])
+        self.assertEqual(result[meta.FREE+"SERIES-PART"], [b"1"])
+        self.assertEqual(result["©nrt"], ["Jo Day"])
+        self.assertEqual(chapters.identifier(result), row["asin"])
+        self.assertEqual(meta.apply(repair.normalize(result, title=long), 3600), result)
+        for change in (dict(series=[]), dict(series=[None]), dict(series=row["series"]*2),
+                       dict(series=[dict(title="Voyages", sequence="2")]),
+                       dict(series=[dict(title="Other", sequence="1")]),
+                       dict(authors=[dict(name="Ann Li Jones")]), dict(runtime_length_min=65),
+                       dict(narrators=[dict(name="Pat Day")]), dict(publisher_name="Other Press")):
+            rejected = check(dict(row, **change))
+            self.assertEqual(rejected["©nam"], [long])
+            self.assertNotIn("©nrt", rejected)
+        self.assertEqual(check(row, row)["©nam"], [long])
+        for key, value in (("SERIES", b"Other"), ("SERIES-PART", b"2"), ("ASIN", b"invalid")):
+            self.assertEqual(check(row, source={**tags, meta.FREE+key: [value]})["©nam"], [long])
+
+    def test_only_a_cataloged_misattribution_replaces_paired_reader_fields(self):
+        import repair
+        from select_books import Book
+        recording = dict(narrator="Jo Day", publisher="Audio Press", year="1981",
+                         misattributed_reader="Pat Day", logline=LINE)
+        def fix(initial, match=recording):
+            tags = repair.normalize(initial)
+            repair.reconcile_reader(tags, initial, match, Book("Orbit", "Ann Li", "Search Reader"))
+            return meta.apply(tags, 3600, recording=match)
+        self.assertEqual(fix(self.tags)["©nrt"], ["Jo Day"])
+        self.assertEqual(fix(self.tags, None)["©nrt"], ["Search Reader"])
+        old = "A story about a mission to rescue Captain J."
+        tags = {**self.tags, "©nrt": ["Pat Day"], "©wrt": ["Pat Day"],
+                "desc": [old], meta.LOGLINE: [old.encode()]}
+        result = fix(tags)
+        self.assertEqual(result["©nrt"], ["Jo Day"])
+        self.assertEqual(result["©wrt"], ["Jo Day"])
+        self.assertEqual(result["desc"], [LINE])
+        self.assertEqual(result["©cmt"], [LINE])
+        self.assertEqual(result[meta.LOGLINE], [LINE.encode()])
+        self.assertEqual(fix(result), result)
+        self.assertEqual(fix(tags, None)["©nrt"], ["Pat Day"])
+        for key in ("©pub", "©wrt"):
+            untouched = fix({**tags, key: ["Other"]})
+            self.assertEqual(untouched["©nrt"], ["Pat Day"])
+        self.assertEqual(fix({**tags, "desc": ["Longer text"]})["desc"], ["Longer text"])
+
+    def test_synopsis_does_not_split_a_name_at_an_initial(self):
+        line = "A story about a mission to rescue Captain J. Smith from an abandoned station."
+        self.assertEqual(meta.synopsis(line+" Something else."), line)
+        self.assertEqual(meta.synopsis(line.split(" Smith")[0]), "")
+
     def test_recording_preserves_conflicting_credits_and_private_year(self):
         recording = dict(narrator="Jo Day", publisher="Audio Press", year="1981")
         tags = {**self.tags, "©wrt": ["Wrong Reader"]}

@@ -35,6 +35,31 @@
   ],
   "recordings": [
     {
+      "title": "Ubik",
+      "author": "Philip K. Dick",
+      "year": "1969",
+      "narrator": "Luke Daniels",
+      "misattributed_reader": "Edoardo Ballerini",
+      "publisher": "Brilliance Audio",
+      "logline": "After a mission on the Moon goes wrong, a team of anti-psychics finds the world around them slipping backward in time.",
+      "source": "Opening and closing credits and https://audiobookstore.com/audiobooks/ubik-unabridged",
+      "duration": 28588.361723,
+      "packet_sha256": "7b7b77da5df77543e46194f0c98d1f188b9da5cf2e383d5b2ce44d8c7cc9f108"
+    },
+    {
+      "title": "VALIS",
+      "author": "Philip K. Dick",
+      "aliases": ["Dick, Philip K."],
+      "year": "1981",
+      "narrator": "Phil Gigante",
+      "publisher": "Brilliance Audio",
+      "logline": "A beam of pink light sends Horselover Fat and his friends on a search for the source of a mysterious intelligence.",
+      "source": "Opening and closing credits and https://audiobookstore.com/audiobooks/valis-unabridged",
+      "duration": 32504.209705,
+      "packet_sha256": "d93efc8178b18c0e581b57a2487ed2e587a54885b7bc39fa5ba5cacffc98e4b7",
+      "alternative_packet_sha256": "a28a7f7e32194b6a785c618b136cbcd846381a9bbcdf16791ad5ff62ac5978dd"
+    },
+    {
       "title": "Look to Windward",
       "author": "Iain M. Banks",
       "year": "2000",

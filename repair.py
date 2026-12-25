@@ -174,6 +174,20 @@ def recording_credits(tags, report, fingerprint):
             return matches[0]
 
 
+def reconcile_reader(tags, initial, recording, source):
+    """Prefer a verified performance to a search result for another edition."""
+    if not recording:
+        if source and source.narrator:
+            book_metadata.standardize(tags, [source.narrator])
+        return
+    # Normalization can copy Narrator to Composer. Check both original fields
+    # before allowing apply_credits to replace a known misattribution.
+    wrong = recording.get("misattributed_reader")
+    if (wrong and initial.get("©nrt") == initial.get("©wrt") == tags.get("©nrt") == [wrong]
+            and book_metadata.first(tags, "©pub") in ("", recording["publisher"])):
+        del tags["©nrt"]
+
+
 def recording_labels(recording, report):
     """Only relabel a verified sequence of tracks with its original boundaries."""
     markers = report["chapters"]
@@ -559,6 +573,13 @@ def normalize(tags, *, title="", author="", reader=""):
             author, narrator = album_artist, narrator or rest
     raw = first("©nam")
     title = filename_text(title)
+    # A managed filename can still contain the series after a verified repair.
+    if prefix := book_metadata.SERIES_TITLE.fullmatch(title):
+        series, position, short = prefix.groups()
+        if (raw and norm(raw) == norm(short)
+                and norm(book_metadata.first(tags, book_metadata.FREE + "SERIES")) == norm(series)
+                and book_metadata.first(tags, book_metadata.FREE + "SERIES-PART") == position):
+            title = raw
     if not title:
         use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
         title = first("©alb") if use_album and first("©alb") else raw
@@ -647,9 +668,9 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     if source and title == library.title_name(source):
         title = edition_title(source)  # Restore the listing's punctuation when the file lacks tags.
     author = path.parent.name if managed else ""
-    tags = normalize(tags, title=title, author=author,
-                     reader=(source and source.narrator) or before["metadata"].get("narrator"))
+    tags = normalize(tags, title=title, author=author, reader=before["metadata"].get("narrator"))
     recording = recording_credits(tags, before, lambda: packet_hash(path))
+    reconcile_reader(tags, initial, recording, source)
     if recording and names and not rule.get("chapters"):
         if plan := recording_labels(recording, before):
             rule = dict(rule, chapters=plan)

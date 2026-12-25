@@ -179,7 +179,7 @@ def catalog_product(title, author, seconds, narrator="", *, asin=None, composer=
         return
     for url in AUDIBLE_CATALOGS.values():
         params = catalog_params(title, author)
-        params["response_groups"] += ",product_desc,product_extended_attrs"
+        params["response_groups"] += ",product_desc,product_extended_attrs,series"
         if asin:
             data = lookup(url + "/" + asin, response_groups=params["response_groups"])
             products = [data.get("product") or {}]

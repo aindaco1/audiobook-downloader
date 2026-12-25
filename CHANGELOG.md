@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.7 · 2026-12-25
+
+- Recognize filenames such as “Series Book 1 - Title” when the recording catalog confirms the series, position and book. Save the title and series separately without renaming the file.
+- Prefer a verified recording over a conflicting search result. Restore credits for two more recordings, correct a known narrator mix-up and keep author initials from cutting descriptions short.
+
 ## 1.19.6 · 2026-12-25
 
 - Recover missing credits on retitled audiobooks when the catalog confirms the original title, author, reader and runtime. Check conflicting publication dates against the work’s publication record and use verified author aliases to find missing covers.

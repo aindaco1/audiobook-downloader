@@ -17,6 +17,7 @@ PREVIOUS = FREE + "PREVIOUS DATE"
 LOGLINE = FREE + "LOGLINE"
 LANGUAGE = FREE + "LANGUAGE"
 ORIGINAL_GENRE = FREE + "ORIGINAL GENRE"
+SERIES_TITLE = re.compile(r"(.+?)\s+Book\s+(\d+(?:\.\d+)?)\s+[-–—]\s+(.+)", re.I)
 # Accept the same book-level aliases from MP3 TXXX and MP4 freeform tags.
 BOOK_FIELDS = {
     "series": "SERIES", "mvnm": "SERIES", "series part": "SERIES-PART", "mvin": "SERIES-PART",
@@ -158,12 +159,14 @@ def synopsis(value):
         return ""
     blocks = re.sub(r"<(?:br\b[^>]*|/p)>", "\n", html.unescape(value[:8192]), flags=re.I)
     clean = re.sub(r"<[^>]*>", " ", blocks)
-    boundary = r'(?<!\bMr\.)(?<!Mrs\.)(?<!\bDr\.)(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|[\r\n]+'
+    boundary = (r'(?<!\bMr\.)(?<!Mrs\.)(?<!\bDr\.)(?<!\b[A-Z]\.)'
+                r'(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|[\r\n]+')
     for sentence in re.split(boundary, clean):
         line = re.sub(r" +([,.!?])", r"\1", text(sentence))
         ending = line.rstrip('"”')
         if (35 <= len(line) <= 240 and line.isprintable() and ending.endswith((".", "!", "?"))
-                and not ending.endswith("..") and not line.startswith(('"', '“'))
+                and not ending.endswith("..") and not re.search(r"\b[A-Z]\.$", ending)
+                and not line.startswith(('"', '“'))
                 and not re.search(r"https?://|www\.|@|\[|\]|©|\b(?:download|audiobook|narrated|"
                                   r"unabridged|copyright|bestseller|praise for|read by|performed by|torrent|"
                                   r"one of the most (?:important|acclaimed|celebrated)|^the (?:novel|title) (?:is|was)|"
@@ -299,6 +302,30 @@ def apply_credits(tags, credits, *, online):
     return True
 
 
+def series_edition(tags, prefix, author, seconds):
+    """Require the catalog to confirm the entire series prefix before splitting it."""
+    series, position, title = prefix.groups()
+    asin = chapters.identifier(tags)
+    if not asin and any(tags.get(key) for key in chapters.ID_FIELDS):
+        return
+    if (not norm(series) or not norm(title)
+            or norm(first(tags, FREE+"SERIES")) not in ("", norm(series))
+            or first(tags, FREE+"SERIES-PART") not in ("", position)):
+        return
+    reader = first(tags, "©nrt") or first(tags, "©wrt")
+    row = covers.catalog_product(title, author, seconds, reader, asin=asin) or {}
+    links = row.get("series")
+    authors = row.get("authors")
+    if (isinstance(links, list) and len(links) == 1 and isinstance(links[0], dict)
+            and isinstance(authors, list) and len(authors) == 1 and isinstance(authors[0], dict)
+            and norm(text(authors[0].get("name"))) == norm(author)
+            and norm(text(links[0].get("title"))) == norm(series)
+            and text(links[0].get("sequence")) == position
+            and norm(text(row.get("title"))) == norm(title)
+            and norm(first(tags, "©pub")) in ("", norm(text(row.get("publisher_name"))))):
+        return row
+
+
 def apply(tags, seconds, *, online=False, listed_title="", recording=None):
     """Enrich a normalized copy. Never derive a first publication from an audio release."""
     tags = dict(tags)
@@ -311,14 +338,27 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None):
             del tags[key]
     known = norm(title) and norm(author) not in ("", "unknown author")
     info = dict(work(title, author) or {}) if known else {}
+    edition = {}
+    if known and online and not info and not recording and (prefix := SERIES_TITLE.fullmatch(title)):
+        edition = series_edition(tags, prefix, author, seconds) or {}
+        if edition:
+            series, position, title = prefix.groups()
+            for key in ("©nam", "©alb", "sonm", "soal"):
+                if key in tags:
+                    tags[key] = [title]
+            info = dict(work(title, author) or {})
+            if not info.get("series"):
+                info.update(series=series, position=position)
+    private_line = text(info.get("logline"))
     if recording:
         if not year(info.get("year")):
             info["year"] = recording["year"]
+        if not private_line:
+            info["logline"] = recording.get("logline")
         if first(tags, "©pub") in ("", recording["publisher"]):
             apply_credits(tags, recording, online=online)
     curated_year = year(info.get("year"))
     local = bool(text(info.get("logline")))
-    edition = {}
     if known and online:
         narrator = first(tags, "©nrt")
         if narrator == "Various":
@@ -329,7 +369,7 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None):
                 info["year"] = found.get("year")
             if not local:
                 info["logline"] = found.get("logline")
-        if not info.get("logline") or not narrator or not first(tags, "©pub"):
+        if not edition and (not info.get("logline") or not narrator or not first(tags, "©pub")):
             asin = chapters.identifier(tags)
             if asin or not any(tags.get(key) for key in chapters.ID_FIELDS):
                 composer = first(tags, "©wrt") if len(tags.get("©wrt", [])) == 1 else ""
@@ -379,6 +419,11 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None):
         line = line or synopsis(first(tags, key))
     if line:
         tags["©cmt"] = [line]
-        if not local:
+        previous = first(tags, LOGLINE)
+        if previous and re.search(r"\b[A-Z]\.$", previous):
+            if first(tags, "desc") == previous:
+                tags["desc"] = [line]
+            tags.pop(LOGLINE, None)
+        if not private_line:
             tags[LOGLINE] = [line.encode()]
     return standardize(tags, names)
