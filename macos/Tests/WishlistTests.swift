@@ -88,11 +88,14 @@ import XCTest
         replies[0](Event(error: "Stalled", networkStall: true))
         XCTAssertEqual(store.wishes.count, 2)
         store.resume(store.downloads[0].id)
-        let data = Data(#"{"path":"/books/First.m4b","removedWishIDs":["1"]}"#.utf8)
+        let data = Data(#"{"path":"/books/First.m4b","removedWishIDs":["1"],"verifiedBytes":5000000000}"#.utf8)
         replies[1](try JSONDecoder().decode(Event.self, from: data))
         XCTAssertEqual(store.wishes.map(\.id), [other.id])
         XCTAssertEqual(store.tab, .wishlist)
         XCTAssertEqual(store.downloads.first?.stage, .completed)
+        store.refreshCompleted(Event(path: "/books/First.m4b", facts: ["Title": "First"]))
+        let saved = try JSONEncoder().encode(store.downloads)
+        XCTAssertEqual(try JSONDecoder().decode([Download].self, from: saved).first?.verifiedBytes, 5000000000)
     }
 
     func testRefusedPeerWaitsForManualRetryAndBlocksDuplicateWish() async {

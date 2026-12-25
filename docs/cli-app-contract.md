@@ -74,8 +74,8 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 | --- | --- |
 | `settings.json` | Swift writes preferences atomically. Python validates types and absolute paths. |
 | `book-metadata.json` | Optional private array of work overrides. See [terminal guide](terminal.md#private-book-metadata). |
-| `wishlist.json` and `wishlist.lock` | Shared locked edit path. Optional `completedAt` in Unix seconds marks completed wishes. `saved.json` can supply the initial shortlist. |
-| `downloads.json` and `Transfers/<UUID>/` | Swift jobs and private engine checkpoints, including pending repair state |
+| `wishlist.json` and `wishlist.lock` | Shared locked edit path. Optional `completedAt` in Unix seconds marks completed wishes. An internal `reopened` flag exempts a reactivated wish from historical completion. `saved.json` can supply the initial shortlist. |
+| `downloads.json` and `Transfers/<UUID>/` | Swift jobs and private engine checkpoints, including pending repair state. A final file report supplies optional `verifiedBytes`, the exact size of a verified transfer or zero for any other report. Swift saves it on the job only at transfer completion. Inspect refreshes file details without changing this value. Older jobs omit the field. |
 | `Recovery/<ID>/` | Retained terminal transfers and local verification details |
 | `queue.json` and `batch-actions.json` | Legacy batch status and saved controls |
 | `Cache/` | Provider results, window tickets and share eligibility fingerprints |

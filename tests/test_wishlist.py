@@ -1,5 +1,6 @@
 import csv
 import json
+import subprocess
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -7,7 +8,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
+from mutagen.mp4 import MP4
 
+import book_metadata
 import cli
 import engine
 import finder
@@ -179,6 +182,84 @@ class Wishlist(unittest.TestCase):
         self.assertEqual([(w["title"], w["author"]) for w in wishlist.edit()],
                          [("Orbit", "Another Writer"), ("Orbit II", "A Writer")])
 
+    def tagged_file(self, name="Series Book 2 - Old Title.m4b"):
+        path = self.home / self.book.author / name
+        path.parent.mkdir(exist_ok=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                        "-metadata", "title=Orbit", "-metadata", "artist=A. Writer",
+                        "-f", "ipod", path], check=True)
+        return path
+
+    def test_saved_title_fulfills_a_series_listing_and_respects_author_and_subtitle(self):
+        wishlist.edit("add", title="Orbit", author="Other")
+        wishlist.edit("add", title="Orbit: Second Flight", author=self.book.author)
+        selected = replace(self.book, title="Series Book 2 - Old Title")
+        report = dict(metadata=dict(title="Orbit", author="A Writer"), warnings=[])
+        self.assertEqual(wishlist.fulfill(selected, report), [wishlist.edition_entry(self.book)["id"]])
+        self.assertEqual(wishlist.fulfill(selected, report), [])
+        self.assertEqual(len(wishlist.edit()), 2)
+
+    def test_history_needs_an_existing_verified_file_and_matches_its_tags(self):
+        path = self.tagged_file()
+        record = engine.report(path)
+        self.assertEqual(record["verifiedBytes"], 0)
+        job = dict(record, stage="completed", edition=dict(title="Old Title", author=self.book.author))
+        def apply(**fields):
+            (self.home/"downloads.json").write_text(json.dumps([dict(job, **fields)]))
+            return wishlist.update()
+        active, = apply()["wishes"]
+        self.assertTrue(active["owned"])
+        self.assertFalse(wishlist.pending(active["id"], active["title"], active["author"]))
+        size = path.stat().st_size
+        for change in (dict(stage="failed"), dict(stage="running", fraction=1), dict(verifiedBytes=size+1),
+                       dict(warnings=["Repair skipped. Test"]), dict(path=str(path.parent/"missing.m4b")),
+                       dict(facts=dict(job["facts"], Title="Elsewhere")), dict(edition=dict(author="Other")),
+                       dict(recovery="verify"), dict(edition=dict(author=None))):
+            self.assertEqual(apply(**dict({"verifiedBytes": size}, **change))["wishes"], [active])
+        wishlist.edit("add", title="Orbit", author="Someone Else")
+        wishlist.edit("add", title="Orbit")
+        result = apply(verifiedBytes=size)
+        self.assertEqual([w["author"] for w in result["wishes"]], ["Someone Else"])
+        self.assertEqual(len(result["completedWishes"]), 2)
+        self.assertEqual(wishlist.update(), result)
+        wishlist.edit("add", title="Orbit", author=self.book.author)
+        self.assertEqual(len(wishlist.edit()), 2)  # Reopening survives the next history refresh.
+        self.assertEqual(len(wishlist.fulfill(self.book, {"metadata": {}})), 1)
+
+    def test_old_join_after_inspect_and_separate_subtitle(self):
+        path = self.tagged_file()
+        tag = MP4(path)
+        tag[book_metadata.FREE+"SUBTITLE"] = [b"The Return"]
+        tag.save()
+        wishlist.edit("add", title="Orbit: The Return", author=self.book.author)
+        event = engine.report(path)
+        job = dict(stage="completed", path=str(path), facts=event["facts"], message=event["detail"],
+                   edition=dict(author=self.book.author, route="Join", singleM4B=False))
+        history = self.home/"downloads.json"
+        for fields in ({}, dict(provider="Soulseek", verifiedBytes=0),
+                       dict(provider="Soulseek", message="Checked"), dict(provider="Soulseek", stage="failed")):
+            history.write_text(json.dumps([dict(job, **fields)]))
+            self.assertEqual(len(wishlist.edit()), 2)
+        history.write_text(json.dumps([dict(job, provider="Soulseek")]))
+        result = wishlist.update()
+        self.assertEqual([w["title"] for w in result["wishes"]], ["Orbit"])
+        self.assertEqual(result["completedWishes"][0]["title"], "Orbit: The Return")
+
+    def test_history_skips_temporary_symlinked_and_unreadable_files(self):
+        path = self.tagged_file("Orbit.partial.m4b")
+        link = path.with_name("link.m4b")
+        link.symlink_to(path)
+        bad = path.with_name("broken.m4b")
+        bad.write_bytes(b"bad")
+        job = dict(stage="completed", edition=dict(author=self.book.author), facts=engine.report(path)["facts"],
+                   message="Saved and verified · Orbit")
+        history = self.home/"downloads.json"
+        history.write_text(json.dumps([dict(job, path=str(p)) for p in (path, link, bad)]))
+        self.assertFalse(wishlist.edit()[0]["owned"])
+        file = path.rename(path.with_name("book.m4b"))
+        history.write_text(json.dumps([dict(job, path=str(file))]))
+        self.assertEqual(wishlist.edit(), [])
+
     def test_simultaneous_completions_do_not_restore_or_drop_other_wishes(self):
         books = [Book(f"Book {i}", "Writer") for i in range(8)]
         for book in books:
@@ -225,7 +306,9 @@ class Wishlist(unittest.TestCase):
         request = dict(action="get", id=0, ticket=self.page([self.book])["ticket"])
         with patch("fallback.download", return_value=(path, report)), patch("book_actions.fix") as fix:
             fix.side_effect = Problem("repair skipped")
-            self.assertFalse(engine.run(request)["removedWishIDs"])
+            skipped = engine.run(request)
+            self.assertFalse(skipped["removedWishIDs"])
+            self.assertEqual(skipped["verifiedBytes"], 0)
             self.assertTrue(wishlist.edit())
             fix.side_effect = None
             with patch("audio.inspect", side_effect=Problem("incomplete")):
@@ -234,7 +317,9 @@ class Wishlist(unittest.TestCase):
             with patch("audio.inspect", return_value=report):
                 self.assertFalse(engine.run(dict(action="check", path=str(path)))["removedWishIDs"])
                 self.assertTrue(wishlist.edit())
-                self.assertEqual(engine.run(request)["removedWishIDs"], [item["id"]])
+                verified = engine.run(request)
+                self.assertEqual(verified["removedWishIDs"], [item["id"]])
+                self.assertEqual(verified["verifiedBytes"], path.stat().st_size)
         self.assertFalse(wishlist.edit())
 
     def test_cli_join_and_tui_reinspection(self):

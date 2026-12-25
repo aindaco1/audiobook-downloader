@@ -15,7 +15,7 @@ import finder
 import library
 import preferences
 from net import Client, Problem
-from select_books import Book, norm, preferred_files
+from select_books import Book, full_title, norm, preferred_files
 
 
 def key(value):
@@ -58,6 +58,8 @@ def _locked(seeds):
                     if type(stamp) not in (int, float) or not 0 < stamp < 253402300800:
                         raise ValueError
                     item["completedAt"] = stamp
+                elif row.get("reopened") is True:
+                    item["reopened"] = True
                 items.setdefault(item["id"], item)
         except (ValueError, TypeError, AttributeError, KeyError, Problem) as exc:
             raise Problem("Cannot read the wishlist. The original list was left untouched.") from exc
@@ -67,14 +69,22 @@ def _locked(seeds):
             Client(home).store(path, list(items.values()))
 
 
-def _complete_matches(items, book, metadata):
-    title = key(library.title_name(book))
+def _by(author):
+    return key(library.author_name(author)) if isinstance(author, str) and author else ""
+
+
+def _complete_matches(items, book, metadata, *, history=False):
+    titles = {key(library.title_name(book))}
     author = book.author
     if not author or book.inferred:
         author = metadata.get("author") or author
-    by = key(library.author_name(author)) if author else ""
-    matched = [ident for ident, row in items.items() if "completedAt" not in row and key(row["title"]) == title
-               and (not row["author"] or key(library.author_name(row["author"])) == by)]
+    by = _by(author)
+    # A verified recording can have a corrected title after catalog matching.
+    if by and _by(metadata.get("author")) == by and metadata.get("title") and not book.collection:
+        titles.add(key(audio.recording_title(metadata)))
+    matched = [ident for ident, row in items.items() if "completedAt" not in row
+               and not (history and row.get("reopened")) and key(row["title"]) in titles
+               and (not row["author"] or _by(row["author"]) == by)]
     now = time.time()
     for ident in matched:
         items[ident] = dict(items[ident], completedAt=now)
@@ -104,7 +114,58 @@ def _completed_batch(items, seeds):
         if book.release and book.release in verified:
             path = library.destination(book)
             if verified[book.release] == str(path) and not path.is_symlink() and path.is_file():
-                _complete_matches(items, book, {})
+                _complete_matches(items, book, {}, history=True)
+
+
+def _verified_download(job, book, size):
+    """A completed row can also be a local check or a skipped repair."""
+    facts, edition = job.get("facts"), job.get("edition")
+    if (job.get("stage") != "completed" or job.get("recovery") or job.get("error") or not isinstance(facts, dict)
+            or not isinstance(edition, dict) or edition.get("collection") or not size):
+        return False
+    warnings = job.get("warnings", [])
+    if not isinstance(warnings, list) or any(str(w).startswith("Repair skipped") for w in warnings):
+        return False
+    title, subtitle, author = (facts.get(k, "") for k in ("Title", "Subtitle", "Author"))
+    if (not all(isinstance(s, str) for s in (title, subtitle, author)) or not title or not author
+            or key(full_title(title, subtitle)) != key(book.title) or _by(author) != _by(book.author)
+            or _by(edition.get("author")) != _by(book.author)):
+        return False
+    if "verifiedBytes" in job:
+        return type(job["verifiedBytes"]) is int and job["verifiedBytes"] == size
+    # Older versions lost the success message on Inspect. A provider-backed
+    # join only published a path after verifying the assembled recording.
+    message = job.get("message")
+    if not isinstance(message, str) or facts.get("Size") != f"{size / 1e6:.1f} MB":
+        return False
+    if message.partition(" · ")[0] == "Saved and verified":
+        return True
+    duration = facts.get("Duration")
+    return (edition.get("route") == "Join" and edition.get("singleM4B") is False
+            and job.get("provider") in finder.SOURCES.values() and isinstance(duration, str)
+            and bool(duration) and message.startswith(f"{duration} · {facts['Size']} · "))
+
+
+def _library_matches(items, *, reconcile=False):
+    """Match tagged files for ownership. Only verified jobs can move history."""
+    wanted = {(key(r["title"]), _by(r["author"])): r["id"] for r in items.values() if "completedAt" not in r}
+    owned, verified = set(), []
+    if not wanted:
+        return owned, verified
+    authors = {author for _, author in wanted}
+    rows = preferences.read(preferences.HOME / "downloads.json", []) if reconcile else []
+    if not isinstance(rows, list):
+        rows = []
+    jobs = {r["path"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("path"), str)}
+    for path, stamp, book in library.tagged_books(lambda name: "" in authors or _by(name) in authors):
+        title, author = key(library.title_name(book)), _by(book.author)
+        matches = {wanted[t] for t in ((title, author), (title, "")) if t in wanted}
+        if not matches:
+            continue
+        owned.update(matches)
+        if _verified_download(jobs.get(str(path), {}), book, stamp[2]):
+            verified.append((path, stamp, book))
+    return owned, verified
 
 
 def _read_csv(path):
@@ -155,6 +216,8 @@ def update(command="list", *, title="", author="", ident="", path=""):
             row = entry(title, author)
             # An explicit add can reopen a wish. Bulk imports never do.
             if row["id"] not in items or "completedAt" in items[row["id"]]:
+                if row["id"] in items:
+                    row["reopened"] = True
                 items[row["id"]] = row
         elif command == "import":
             before = len(items)
@@ -172,11 +235,24 @@ def update(command="list", *, title="", author="", ident="", path=""):
                     del items[k]
         else:
             raise Problem("Unknown wishlist action.")
+    # Read tags outside the lock. Re-read the list and recheck the file before
+    # applying history so a simultaneous edit or transfer cannot be lost.
+    in_library, verified = _library_matches(items, reconcile=command in ("list", "export", "add", "import"))
+    if verified:
+        with _locked(seeds) as items:
+            for file, stamp, book in verified:
+                try:
+                    if library.media_stamp(file) == stamp:
+                        _complete_matches(items, book, {}, history=True)
+                except OSError:
+                    continue
     active, completed = [], []
     for row in items.values():
         done = "completedAt" in row
+        row.pop("reopened", None)
         try:
-            owned = not done and library.destination(Book(row["title"], row["author"])).is_file()
+            owned = not done and (row["id"] in in_library
+                                  or library.destination(Book(row["title"], row["author"])).is_file())
         except OSError as exc:
             # A valid CSV title can exceed the filesystem's limit for a single filename.
             if exc.errno != errno.ENAMETOOLONG:
@@ -198,10 +274,13 @@ def edit(command="list", **kwargs):
 
 def pending(ident, title, author):
     """Recheck a specific wish without holding the lock during a provider search."""
-    if ident != entry(title, author)["id"]:
+    wish = entry(title, author)
+    if ident != wish["id"] or library.destination(Book(title, author)).exists():
+        return False
+    if _library_matches({ident: wish})[0]:
         return False
     with _locked(book_actions.shortlist()) as items:
-        return ident in items and "completedAt" not in items[ident] and not library.destination(Book(title, author)).exists()
+        return ident in items and "completedAt" not in items[ident]
 
 
 def check_recording(book, info):

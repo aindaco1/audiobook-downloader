@@ -8,7 +8,8 @@ import chapters
 import covers
 import preferences
 import library_records
-from select_books import LANGUAGES, full_title, has_subtitle, language, norm, title_case
+from description_language import english
+from select_books import LANGUAGES, full_title, has_subtitle, language, norm, title_case, valid_subtitle
 
 FREE = "----:com.apple.iTunes:"
 WARNING = FREE + "SOURCE WARNING"
@@ -20,6 +21,7 @@ ORIGINAL_GENRE = FREE + "ORIGINAL GENRE"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 READ_BY = re.compile(r"(?i:read|narrated) by ([A-Z][a-z]+(?: [A-Z][a-z]+){1,3});?")
 DESCRIPTIONS = ("ldes", "desc", "©des")
+DESCRIPTION_FIELDS = {"description", "long description", "short description", "summary", "synopsis", "logline"}
 SERIES_TITLE = re.compile(r"(.+?)\s+(?:Book|Series)\s+0*(\d+(?:\.\d+)?)\s+[-–—]\s+(.+)", re.I)
 # Accept the same book-level aliases from MP3 TXXX and MP4 freeform tags.
 BOOK_FIELDS = {
@@ -90,6 +92,9 @@ def standardize(tags, readers=()):
         elif field in ("narrator", "narrators", "read by"):
             values.extend(tags.pop(key))
         elif field in BOOK_FIELDS:
+            if field == "subtitle" and not valid_subtitle(first(tags, key)):
+                del tags[key]
+                continue
             canonical = FREE + BOOK_FIELDS[field]
             if key != canonical and canonical not in tags:
                 tags[canonical] = tags.pop(key)
@@ -135,6 +140,13 @@ def set_title(tags, title):
             tags[key] = [title]
 
 
+def fill_description(tags):
+    if not first(tags, "desc"):
+        description = first(tags, "ldes") or first(tags, "©des") or first(tags, "©cmt")
+        if description:
+            tags["desc"] = [description]
+
+
 def audiobookshelf(tags, chapter_match=None):
     """Expose book fields to FFprobe while retaining the native M4B credits."""
     title = first(tags, "©nam")
@@ -148,10 +160,7 @@ def audiobookshelf(tags, chapter_match=None):
         tags[FREE+"PUBLISHER"] = [publisher.encode()]
     if date_tag := year(first(tags, "©day")[:4]):
         tags[FREE+"YEAR"] = [date_tag.encode()]
-    if not first(tags, "desc"):
-        description = first(tags, "ldes") or first(tags, "©des") or first(tags, "©cmt")
-        if description:
-            tags["desc"] = [description]
+    fill_description(tags)
     if asin := chapters.identifier(tags):
         tags[FREE+"ASIN"] = [asin.encode()]
     elif chapter_match:
@@ -180,17 +189,28 @@ def year(value):
         return s
 
 
-def synopsis(value):
-    """One short, intact sentence. Skip reviews, links and download notices."""
+def sentences(value):
     if isinstance(value, dict):
         value = value.get("value")
     if not isinstance(value, str):
-        return ""
+        return []
     blocks = re.sub(r"<(?:br\b[^>]*|/p)>", "\n", html.unescape(value[:8192]), flags=re.I)
     clean = re.sub(r"<[^>]*>", " ", blocks)
     boundary = (r'(?<!\bMr\.)(?<!Mrs\.)(?<!\bDr\.)(?<!\b[A-Z]\.)'
                 r'(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|[\r\n]+')
-    for sentence in re.split(boundary, clean):
+    return re.split(boundary, clean)
+
+
+def english_line(value):
+    line = text(value)
+    if english(line) and all(english(s) for s in sentences(line) if len(s) >= 35 and s != line):
+        return line
+    return ""
+
+
+def synopsis(value):
+    """One intact English sentence. Skip reviews, links and download notices."""
+    for sentence in sentences(value):
         line = re.sub(r" +([,.!?])", r"\1", text(sentence))
         ending = line.rstrip('"”')
         if (35 <= len(line) <= 240 and line.isprintable() and ending.endswith((".", "!", "?"))
@@ -199,9 +219,25 @@ def synopsis(value):
                 and not re.search(r"https?://|www\.|@|\[|\]|©|\b(?:download|audiobook|narrated|"
                                   r"unabridged|copyright|bestseller|praise for|read by|performed by|torrent|"
                                   r"one of the most (?:important|acclaimed|celebrated)|^the (?:novel|title) (?:is|was)|"
-                                  r"first published|is an? (?:\d+ )?(?:\w+ )?novel|written by)\b", line, re.I)):
+                                  r"first published|is an? (?:\d+ )?(?:\w+ )?novel|written by)\b", line, re.I)
+                and english(line)):
             return line
     return ""
+
+
+def descriptions(tags, line):
+    """Keep English long descriptions intact, including alternate player tags."""
+    for key in list(tags):
+        alias = norm(key.rsplit(":", 1)[-1]) if key.startswith("----:") else ""
+        if key not in DESCRIPTIONS and alias not in DESCRIPTION_FIELDS:
+            continue
+        values = tags.pop(key)
+        for value in values:
+            line = line or synopsis(text(value))
+        kept = [v for v in values if english_line(v)]
+        if kept:
+            tags[key] = kept
+    return line
 
 
 def work(title, author):
@@ -413,16 +449,16 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
         title = full_title(title, text(recording.get("subtitle")))
     if title != original_title:
         set_title(tags, title)
-    private_line = text(info.get("logline"))
+    private_line = english_line(info.get("logline"))
+    line = private_line
     if recording:
         if not year(info.get("year")):
             info["year"] = recording.get("year")
-        if not private_line:
-            info["logline"] = recording.get("logline")
+        line = line or english_line(recording.get("logline"))
         if first(tags, "©pub") in ("", recording["publisher"]):
             apply_credits(tags, recording, online=online)
     curated_year = year(info.get("year"))
-    local = bool(text(info.get("logline")))
+    local = bool(line)
     if known and online:
         narrator = first(tags, "©nrt")
         if narrator == "Various":
@@ -431,9 +467,8 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
             found = published_work(title, author)
             if not year(info.get("year")):
                 info["year"] = found.get("year")
-            if not local:
-                info["logline"] = found.get("logline")
-        if not edition and (not info.get("logline") or not narrator or not first(tags, "©pub")):
+            line = line or english_line(found.get("logline"))
+        if not edition and (not line or not narrator or not first(tags, "©pub")):
             asin = chapters.identifier(tags)
             if asin or not any(tags.get(key) for key in chapters.ID_FIELDS):
                 composer = first(tags, "©wrt") if len(tags.get("©wrt", [])) == 1 else ""
@@ -474,16 +509,12 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
     names = [r.get("name") if isinstance(r, dict) else r for r in readers] if isinstance(readers, list) else []
     if not first(tags, "©pub") and text(edition.get("publisher_name")):
         tags["©pub"] = [text(edition["publisher_name"])]
-    # An exact edition can supply a synopsis in the recording's language
-    # even when the work catalog describes a translation.
-    line = (text(info.get("logline")) if local else
-            synopsis(edition.get("publisher_summary")) or synopsis(edition.get("merchandising_summary"))
-            or text(info.get("logline")))
-    # Keep our own short description across an offline repair. Never reuse a source comment.
+    # Prefer the exact edition, then the work and the last verified English logline.
     if not local:
-        line = line or synopsis(first(tags, LOGLINE))
-    for key in DESCRIPTIONS:
-        line = line or synopsis(first(tags, key))
+        line = (synopsis(edition.get("publisher_summary")) or synopsis(edition.get("merchandising_summary"))
+                or line or synopsis(first(tags, LOGLINE)))
+    had_description = "desc" in tags
+    line = descriptions(tags, line)
     if line:
         tags["©cmt"] = [line]
         previous = first(tags, LOGLINE)
@@ -493,4 +524,6 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
             tags.pop(LOGLINE, None)
         if not private_line:
             tags[LOGLINE] = [line.encode()]
+        if had_description:
+            fill_description(tags)
     return standardize(tags, names)

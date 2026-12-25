@@ -52,6 +52,8 @@ Recording rules live in [repairs.json](../repairs.json), [joins.json](../joins.j
 
 The app's `engine.report` receives a downloaded book only on a successful transfer or successful continuation of its pending repair. The CLI and TUI call `wishlist.fulfill` at the equivalent point. The function locks the list, re-reads it, compares normalized full titles and any specified author, and atomically records the completion time on matching active rows. Swift removes those IDs from Active immediately. A list refresh reads both tables. CSV import validates outside the lock, then merges once using the same IDs. Only an explicit individual add can reopen a completed wish.
 
-The original shortlist seeds the list once. An empty wishlist is valid. The legacy batch path reconciles only a known release with a completed **Saved and verified** record and the expected regular file. A file's presence alone can display **In library**. It cannot fulfill a wish.
+The original shortlist seeds the list once. An empty wishlist is valid. The legacy batch path reconciles only a known release with a completed **Saved and verified** record and the expected regular file.
+
+Wishlist reads M4B tags in the relevant author folders outside the lock. A match can display **In library** and suppress automatic searches. To move an entry to Completed, the app also needs a verified transfer at that path with matching title, subtitle, author and size. Older jobs need the original success message or evidence of a completed provider join. Wishlist rechecks the file and the current wishes under the lock. Explicitly reopened wishes ignore historical matches.
 
 If list access fails, surface a warning and keep the verified output. Avoid retrying a transfer to fix a list. See [regression tests](../tests/test_wishlist.py) for failure, concurrency, same-title and title-only cases.

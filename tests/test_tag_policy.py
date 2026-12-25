@@ -91,6 +91,14 @@ class TagPolicy(unittest.TestCase):
         meta.audiobookshelf(tags)
         self.assertEqual(tags, original)
 
+    def test_placeholder_subtitle_does_not_become_part_of_the_title(self):
+        for title in ("Orbit", "2084"):
+            tags = {"©nam": [title], "©ART": ["Ann Li"], meta.FREE+"SUBTITLE": [b"null"]}
+            self.assertEqual(audio.recording_title(dict(title=title, subtitle="Null")), title)
+            restored = repair.normalize(tags)
+            self.assertNotIn(meta.FREE+"SUBTITLE", restored)
+            self.assertEqual(restored["©nam"], [title])
+
     def test_join_maps_id3_book_fields_without_copying_track_comments(self):
         from mutagen.id3 import ID3, TCON, TIT3, TXXX, COMM
         from join_audio import tags_for

@@ -62,7 +62,8 @@ def report(path, info=None, status="Checked", *, downloaded=None):
     m = r["metadata"]
     count = len(r["chapters"])
     hours, minutes = divmod(round(r["duration"]/60), 60)
-    facts = {"Duration": f"{hours}h {minutes:02d}m", "Size": f"{path.stat().st_size / 1e6:.1f} MB",
+    size = path.stat().st_size
+    facts = {"Duration": f"{hours}h {minutes:02d}m", "Size": f"{size / 1e6:.1f} MB",
              "Title": m.get("title"), "Subtitle": m.get("subtitle"),
              "Author": m.get("author"), "Narrator": m.get("narrator"),
              "Language": language(m.get("language")),
@@ -79,6 +80,7 @@ def report(path, info=None, status="Checked", *, downloaded=None):
         facts["Originals"] = r["originals"]
     removed = wishlist.fulfill(downloaded, r) if downloaded else []
     return dict(path=str(path), message=status + " · " + (m.get("title") or path.stem), facts=facts, removedWishIDs=removed,
+                verifiedBytes=size if downloaded else 0,
                 detail=" · ".join(facts.values()), warnings=r["warnings"],
                 chapters=[c["title"] for c in r["chapters"]])
 

@@ -62,13 +62,15 @@ The app requires an exact full title, including any subtitle, and a matching aut
 
 The largest listed audio file wins. At equal size, named chapters come first, then reported chapters, then unknown. Further ties favor evidence of narrator, tags, artwork, runtime and an unabridged edition, followed by the usual language and source preferences. Listing sizes can be rounded. If no recording qualifies, the wish stays active.
 
-**View download** opens Downloads. Wishlist selections stay on the chosen edition even if alternate sources are enabled. Review a stalled job or a prompt there. A file at the expected path displays **In library** and blocks another download.
+**View download** opens Downloads. Wishlist selections stay on the chosen edition even if alternate sources are enabled. Review a stalled job or a prompt there. **In library** blocks another automatic download. It appears when a file is at the expected path or when its embedded full title and author match in the library, even under a different filename.
 
 ### Completed wishes
 
 Successful verification moves matching wishes to **Completed**, newest first. A title-only wish matches any author of that exact title. A failed transfer, skipped repair, pause or inspection of an existing file leaves the wish active. If saving the list fails, the verified book stays in the library.
 
-**Clear Active** and **Clear Completed** each affect only their own table. Both keep your files and Downloads history. Clearing history in Downloads leaves Wishlist alone. To reopen one completed wish, add it individually. An existing library file still blocks another download.
+When you open Wishlist, check it, add or import titles, or export Active, the app also looks for earlier verified downloads. It reads the title, subtitle and author from M4Bs in the library’s author folders and checks the saved download record. This catches books listed under a series number or an earlier title. A file without a verified transfer record stays **In library** on Active. Adding a completed wish individually reopens it even if the old download is still present.
+
+**Clear Active** and **Clear Completed** each affect only their own table. Both keep your files and Downloads history. Clearing history in Downloads leaves Wishlist alone.
 
 ## Manage transfers
 
@@ -144,7 +146,7 @@ The app, CLI and TUI share these settings. Standardization writes the same reade
 
 Book titles, albums, existing sort titles, series and subtitles use lowercase articles and common short prepositions (up to four letters) between the first and last words. The rule keeps the spelling of names and applies to new filenames. The engine drops trailing labels such as **(Novel)** and **[A Novel]** from new filenames and book titles before looking up metadata. Repairs leave existing filenames and chapter names in place. They remove copyright fields, including the extra book and chapter tags in Audible files. Original backups and source tracks retain their tags.
 
-On a repair or a join, the engine replaces **Comments** with a short description from your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. If no suitable sentence is available, it clears the old comment and reports the gap. Source damage warnings stay separate.
+On a repair or a join, the engine looks for an English sentence in your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. It uses that sentence for **Comments** and keeps longer English descriptions. The language check runs locally and leaves the recording language unchanged. If there is no suitable English text, the engine clears the old comment and reports the gap. You can supply an English logline in your catalog and run Repair again. Source damage warnings stay separate.
 
 The **Year** field uses the original publication year from the private catalog or a matching [Open Library](https://openlibrary.org/) work. For a single author, an exact alternate name on the same record can match a name written in another script. If the year is missing or conflicting, the app checks [Wikidata](https://www.wikidata.org/) for a single year matching the title and author. A different old date stays in Previous Date. When the year is uncertain, the existing date stays under Released.
 

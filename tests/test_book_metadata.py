@@ -294,7 +294,38 @@ class Metadata(unittest.TestCase):
             updated = meta.apply(old, 3600)
             self.assertEqual(updated["desc"], [LINE])
             self.assertEqual(meta.apply(updated, 3600), updated)
-            self.assertEqual(meta.apply({**old, "desc": [other + " More."]}, 3600)["desc"], [other + " More."])
+            self.assertEqual(meta.apply({**old, "desc": [other + " More."]}, 3600)["desc"], [LINE])
+
+    def test_english_descriptions_are_independent_of_the_recording_language(self):
+        foreign = "Dos pilotos atrapados en el espacio buscan la manera de regresar a casa."
+        source = {**self.tags, meta.LANGUAGE: [b"Spanish"], meta.LOGLINE: [foreign.encode()],
+                  "desc": [foreign], "©des": ["."], meta.FREE+"DESCRIPTION": [foreign.encode()]}
+        with patch("book_metadata.work", return_value=dict(year=1981, logline=foreign)), \
+                patch("book_metadata.published_work", return_value={"logline": foreign}), \
+                patch("covers.catalog_product", return_value=dict(publisher_summary=foreign,
+                                                                   merchandising_summary=LINE)):
+            tags = meta.apply(source, 3600, online=True)
+        self.assertEqual(tags[meta.LANGUAGE], [b"Spanish"])
+        self.assertEqual(tags["©cmt"], [LINE])
+        self.assertEqual(tags["desc"], [LINE])
+        self.assertEqual(tags[meta.LOGLINE], [LINE.encode()])
+        self.assertNotIn("©des", tags)
+        self.assertNotIn(meta.FREE+"DESCRIPTION", tags)
+        self.assertEqual(meta.apply(tags, 3600), tags)
+        missing = meta.apply(source, 3600)
+        meta.audiobookshelf(missing)
+        for field in ("©cmt", meta.LOGLINE, "desc", "©des", meta.FREE+"DESCRIPTION"):
+            self.assertNotIn(field, missing)
+
+    def test_mixed_text_yields_english_sentence_and_preserves_long_english_prose(self):
+        foreign = "Deux pilotes sont bloqués en orbite et cherchent à rentrer chez eux."
+        long = LINE + " A broken radio leaves them with no way to call for help."
+        self.assertEqual(meta.synopsis(foreign + " " + LINE), LINE)
+        for mixed in (foreign + " " + LINE, LINE + " " + foreign):
+            tags = meta.apply({**self.tags, "desc": [mixed], "ldes": [long]}, 3600)
+            self.assertEqual(tags["©cmt"], [LINE])
+            self.assertEqual(tags["ldes"], [long])
+            self.assertEqual(tags["desc"], [long])
 
     def test_recording_preserves_conflicting_credits_and_private_year(self):
         recording = dict(narrator="Jo Day", publisher="Audio Press", year="1981")

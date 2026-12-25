@@ -78,6 +78,7 @@ def verify(app, home):
     marker.write_text(digest)
     result = run("get", id=0, ticket=ticket)
     assert result.get("path") == str(dest), result.get("error")
+    assert result["verifiedBytes"] == dest.stat().st_size
     assert join_audio.fingerprint(tracks) == digest
     assert result["facts"]["Published"] == "1981" and result["facts"]["Comments"] == line
     assert result["facts"]["Title"] == "Orbit" and result["facts"]["Publisher"] == "Orbit Press"
@@ -131,6 +132,8 @@ def verify(app, home):
                     "-c:a", "aac", "-f", "ipod", tone], check=True)
     tags = MP4(tone)
     tags["©pub"] = ["Orbit Press"]
+    tags["desc"] = ["Dos pilotos atrapados en el espacio buscan la manera de regresar a casa."]
+    tags[FREE+"SUBTITLE"] = [b"null"]
     tags.save()
     # Exercise actual inference with no access to a user's Python or model cache.
     request = dict(path=str(tone), duration=40, labels=[], discover=False)
@@ -164,6 +167,7 @@ def verify(app, home):
     assert recovered["©nam"] == recovered["©alb"] == ["The Sky of a City"]
     assert recovered[FREE+"SUBTITLE"] == [b"A View from the Moon"]
     assert result["facts"]["Comments"] == line
+    assert recovered["desc"] == [line]
     assert "Trimmed" in result["facts"]["Originals"] and 8 < MP4(result["path"]).info.length < 10
     assert (archive/book.author/f"{stem}.m4b").read_bytes() == tone.read_bytes()
     assert (archive/book.author/f"{stem} (before recovery).m4b").read_bytes() == raw

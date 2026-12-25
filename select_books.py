@@ -310,9 +310,13 @@ def has_subtitle(title, short):
     return bool(subtitle.strip() and norm(short) and norm(main) == norm(short))
 
 
+def valid_subtitle(value):
+    return bool(value and value.strip() and value.strip().casefold() != "null")
+
+
 def full_title(title, subtitle):
     """Match the same edition before and after separating its subtitle."""
-    if title and subtitle and ": " not in title:
+    if title and valid_subtitle(subtitle) and ": " not in title:
         return f"{title}: {subtitle}"
     return title
 

@@ -2,6 +2,11 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.10 · 2026-12-25
+
+- Match Wishlist titles against the author, title and subtitle stored in library files. Move verified downloads to Completed even when the saved filename differs. Keep explicitly reopened wishes active.
+- Use English descriptions for all recording languages. Skip foreign summaries and placeholder subtitles, preserve English synopses and flag missing English descriptions.
+
 ## 1.19.9 · 2026-12-25
 
 - Store the main title in Title, Album and existing sort fields. Show the subtitle separately in file details. Keep punctuation and any further colons in the subtitle.

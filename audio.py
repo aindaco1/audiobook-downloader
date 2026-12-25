@@ -17,7 +17,7 @@ from progress import Transfer
 import golden
 import library
 from library import destination
-from select_books import full_title
+from select_books import full_title, valid_subtitle
 import shelf
 
 
@@ -135,7 +135,7 @@ def inspect(path, *, full=False):
     markers = data.get("chapters", [])
     encoded = duration
     duration, origin = playback_timing(audio, tags, encoded, markers)
-    from book_metadata import work
+    from book_metadata import english_line, work
     from select_books import language
     stream_language = audio.get("tags", {}).get("language")
     if not language(stream_language):
@@ -148,10 +148,12 @@ def inspect(path, *, full=False):
                 "language": stream_language or language(tags.get("language")) or None,
                 "cover": any(s["disposition"]["attached_pic"] for s in streams)}
     warnings = ["Unknown or missing " + name for name, value in metadata.items() if not value]
-    if tags.get("subtitle"):
+    if valid_subtitle(tags.get("subtitle")):
         metadata["subtitle"] = tags["subtitle"]
     comment = tags.get("comment")
-    if comment and (comment == tags.get("logline") or
+    if comment and not english_line(comment):
+        warnings.append("Missing English description")
+    elif comment and (comment == tags.get("logline") or
                     comment == (work(recording_title(metadata), metadata["author"]) or {}).get("logline")):
         metadata["comment"] = comment
     elif not comment:

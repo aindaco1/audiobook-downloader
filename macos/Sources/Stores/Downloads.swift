@@ -227,6 +227,7 @@ extension Store {
                 results?.books?[row].route = "Saved"
             }
             item.path = path
+            item.verifiedBytes = event.verifiedBytes
             item.provider = event.provider ?? item.provider
             item.warnings = event.warnings
             item.facts = event.facts

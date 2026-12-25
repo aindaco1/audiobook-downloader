@@ -6,9 +6,11 @@ from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import preferences
+from mutagen import MutagenError
+from mutagen.mp4 import MP4
 
 from net import Problem
-from select_books import CATALOG, RIP_SUFFIX, edition_title, filename_text, norm
+from select_books import CATALOG, RIP_SUFFIX, Book, edition_title, filename_text, full_title, norm
 
 DESKTOP = Path.home() / "Desktop"
 AUTHORS = {norm(name): name for name in CATALOG["authors"]}
@@ -128,6 +130,36 @@ def media_stamp(path):
     # Publishing a verified file can change the link count and Finder flags.
     stat = path.lstat()
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def tagged_books(wanted_author):
+    """Read book tags only in relevant managed author folders, without decoding audio."""
+    from book_metadata import FREE, first
+    directory = root()
+    custom = preferences.settings()["originals"]
+    if directory.is_symlink() or not directory.is_dir() or is_originals(directory, custom):
+        return
+    for folder in directory.glob("*"):
+        if (folder.name.startswith(".") or folder.is_symlink() or not wanted_author(folder.name)
+                or is_originals(folder, custom) or not folder.is_dir()):
+            continue
+        for path in folder.glob("*"):
+            if (path.name.startswith(".") or path.suffix.lower() != ".m4b" or path.is_symlink()
+                    or path.stem.lower().endswith((".part", ".partial", ".tmp"))):
+                continue
+            try:
+                if not path.is_file():
+                    continue
+                stamp = media_stamp(path)
+                file = MP4(path)
+                tags = file.tags or {}
+                title = full_title(first(tags, "©nam"), first(tags, FREE+"SUBTITLE"))
+                author = first(tags, "©ART") or first(tags, "aART")
+                if (title and author and file.info.length > 0 and not path.is_symlink()
+                        and media_stamp(path) == stamp):
+                    yield path, stamp, Book(title, author)
+            except (MutagenError, OSError, ValueError, IndexError):
+                continue
 
 
 def finish_originals(original, report, unchanged, *, keep=""):
