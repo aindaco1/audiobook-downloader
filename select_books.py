@@ -305,20 +305,29 @@ def without_novel_label(title):
     return re.sub(r":\s*a novel$", "", title, flags=re.I)
 
 
-def has_subtitle(title, short):
-    main, _, subtitle = title.partition(": ")
-    return bool(subtitle.strip() and norm(short) and norm(main) == norm(short))
-
-
 def valid_subtitle(value):
-    return bool(value and value.strip() and value.strip().casefold() != "null")
+    return isinstance(value, str) and value.strip().casefold() not in ("", "null")
 
 
-def full_title(title, subtitle):
+def split_title(title):
+    """Split only the first colon-space. A placeholder is never a subtitle."""
+    main, _, subtitle = title.partition(": ")
+    if not main:
+        return title, ""
+    return main, subtitle if valid_subtitle(subtitle) else ""
+
+
+def has_subtitle(title, short):
+    main, subtitle = split_title(title)
+    return bool(subtitle and norm(short) and norm(main) == norm(short))
+
+
+def full_title(title, subtitle=""):
     """Match the same edition before and after separating its subtitle."""
-    if title and valid_subtitle(subtitle) and ": " not in title:
-        return f"{title}: {subtitle}"
-    return title
+    main, embedded = split_title(title)
+    if embedded:
+        return title
+    return f"{main}: {subtitle.strip()}" if main and valid_subtitle(subtitle) else main
 
 
 def edition_title(book):
@@ -338,7 +347,7 @@ def edition_title(book):
         if not match or not match.start():
             break
         title = title[:match.start()].rstrip(" -–—|")
-    return title_case(without_novel_label(title) or book.title)
+    return title_case(full_title(without_novel_label(title) or book.title))
 
 
 def work_title(book):

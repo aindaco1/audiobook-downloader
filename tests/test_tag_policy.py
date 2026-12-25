@@ -99,12 +99,40 @@ class TagPolicy(unittest.TestCase):
             self.assertNotIn(meta.FREE+"SUBTITLE", restored)
             self.assertEqual(restored["©nam"], [title])
 
+    def test_placeholder_after_colon_is_not_recreated_on_export(self):
+        key = meta.FREE+"SUBTITLE"
+        for suffix in ("null", "Null", " NULL "):
+            title = "Orbit: " + suffix
+            self.assertEqual(edition_title(Book(title, "Ann Li")), "Orbit")
+            self.assertEqual(audio.recording_title(dict(title=title, subtitle="The Return")), "Orbit: The Return")
+            tags = {"©nam": [title], "sonm": [title], "soal": [title], key: [b"null"]}
+            meta.audiobookshelf(tags)
+            self.assertEqual(tags, {field: ["Orbit"] for field in ("©nam", "©alb", "sonm", "soal")})
+            meta.audiobookshelf(tags)
+            self.assertNotIn(key, tags)
+        self.assertEqual(edition_title(Book("Null", "Ann Li")), "Null")
+        tags = {"©nam": ["Orbit: Null Island: Book 2"], key: [b"NULL"]}
+        meta.audiobookshelf(tags)
+        self.assertEqual(tags[key], [b"Null Island: Book 2"])
+
+    def test_null_values_cannot_mask_a_real_subtitle(self):
+        key, alias = meta.FREE+"SUBTITLE", "----:other:Subtitle"
+        for raw in ({key: [b"null", b"The Return", b" "]},
+                    {alias: [b"The Return"], key: [b"Null"]},
+                    {key: [b""], alias: [b"NULL", b"The Return"]}):
+            tags = repair.normalize({"©nam": ["Orbit: null"], **raw})
+            meta.audiobookshelf(tags)
+            self.assertEqual(tags[key], [b"The Return"])
+            self.assertNotIn(alias, tags)
+            self.assertEqual(tags["©nam"], ["Orbit"])
+
     def test_join_maps_id3_book_fields_without_copying_track_comments(self):
         from mutagen.id3 import ID3, TCON, TIT3, TXXX, COMM
         from join_audio import tags_for
         class Track(dict):
             tags = ID3()
         track = Track(TCON=TCON(text=["Adventure", "Fiction"]), TIT3=TIT3(text=["Into The Night"]))
+        track.tags.add(TXXX(desc="SUBTITLE", text=["null"]))
         for name, value in {"MVNM": "Out Of Time", "MVIN": "2.5", "ISBN": "9780306406157",
                             "AUDIBLE_ASIN": "B123456789", "DESCRIPTION": "A longer publisher synopsis."}.items():
             track.tags.add(TXXX(desc=name, text=[value]))

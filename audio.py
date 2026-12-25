@@ -132,6 +132,9 @@ def inspect(path, *, full=False):
         raise InvalidAudio("Invalid audio duration.")
     tags = {k.casefold(): v.strip() for source in (audio, data["format"])
             for k, v in source.get("tags", {}).items()}
+    for field in ("title", "album"):
+        if tags.get(field):
+            tags[field] = full_title(tags[field])
     markers = data.get("chapters", [])
     encoded = duration
     duration, origin = playback_timing(audio, tags, encoded, markers)

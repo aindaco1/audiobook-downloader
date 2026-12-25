@@ -9,7 +9,7 @@ import covers
 import preferences
 import library_records
 from description_language import english
-from select_books import LANGUAGES, full_title, has_subtitle, language, norm, title_case, valid_subtitle
+from select_books import LANGUAGES, full_title, has_subtitle, language, norm, split_title, title_case, valid_subtitle
 
 FREE = "----:com.apple.iTunes:"
 WARNING = FREE + "SOURCE WARNING"
@@ -82,8 +82,23 @@ def narrators(values):
     return ", ".join(names.values()) or ("Various" if cast else "")
 
 
+def subtitle_values(values):
+    return [v for v in values if valid_subtitle(text(v))]
+
+
+def clean_subtitles(tags):
+    # Clean all namespaces before resolving aliases so an empty canonical
+    # tag cannot hide a real subtitle from a different tag editor.
+    for key in list(tags):
+        if key.startswith("----:") and norm(key.rsplit(":", 1)[-1]) == "subtitle":
+            kept = subtitle_values(tags.pop(key))
+            if kept:
+                tags[key] = kept
+
+
 def standardize(tags, readers=()):
     """Apply the same M4B fields to source tags, joins and catalog credits."""
+    clean_subtitles(tags)
     values = list(tags.get("©nrt", []))
     for key in list(tags):
         field = norm(key.rsplit(":", 1)[-1]) if key.startswith("----:") else ""
@@ -92,9 +107,6 @@ def standardize(tags, readers=()):
         elif field in ("narrator", "narrators", "read by"):
             values.extend(tags.pop(key))
         elif field in BOOK_FIELDS:
-            if field == "subtitle" and not valid_subtitle(first(tags, key)):
-                del tags[key]
-                continue
             canonical = FREE + BOOK_FIELDS[field]
             if key != canonical and canonical not in tags:
                 tags[canonical] = tags.pop(key)
@@ -149,13 +161,15 @@ def fill_description(tags):
 
 def audiobookshelf(tags, chapter_match=None):
     """Expose book fields to FFprobe while retaining the native M4B credits."""
+    clean_subtitles(tags)
     title = first(tags, "©nam")
-    main, _, subtitle = title.partition(": ")
+    main, subtitle = split_title(title)
     # Preserve conflicting source text until the edition can be resolved.
     existing = first(tags, FREE+"SUBTITLE")
-    if main and subtitle and (not existing or existing.casefold() == subtitle.casefold()):
+    if main and title != main and (not subtitle or not existing or existing.casefold() == subtitle.casefold()):
         set_title(tags, main)
-        tags[FREE+"SUBTITLE"] = [subtitle.encode()]
+        if subtitle:
+            tags[FREE+"SUBTITLE"] = [subtitle.encode()]
     if publisher := first(tags, "©pub"):
         tags[FREE+"PUBLISHER"] = [publisher.encode()]
     if date_tag := year(first(tags, "©day")[:4]):

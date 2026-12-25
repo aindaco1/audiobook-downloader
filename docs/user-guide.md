@@ -136,7 +136,9 @@ Existing backups and reused track sets stay in place. If the originals change, a
 
 If the folder is unavailable, reconnect the drive or choose another folder. Joins require a usable location. A downloaded M4B stays unchanged if its backup fails.
 
-**Standardize metadata** splits a book title at the first colon followed by a space. For *Orbit: The Return*, Title, Album and existing sort titles contain *Orbit*. Subtitle contains *The Return*, visible in **File details**. If an existing subtitle conflicts, the app keeps both original texts. This lets [Audiobookshelf](https://audiobookshelf.org/docs/documentation/libraries/book-library/directory-structure/#file-metadata) display the title and subtitle once.
+**Standardize metadata** splits a book title at the first colon followed by a space. For *Orbit: The Return*, Title, Album and existing sort titles contain *Orbit*. Subtitle contains *The Return*, visible in **File details**. The app ignores empty subtitles and the placeholder “null”, including in *Orbit: null*. When no real subtitle remains, it omits the tag. If two real subtitles conflict, the app keeps both original texts.
+
+[Audiobookshelf](https://audiobookshelf.org/docs/documentation/libraries/book-library/directory-structure/#file-metadata) can retain an old subtitle after a file repair. If a player still displays “null”, clear the subtitle on the book in Audiobookshelf and refresh the player’s library.
 
 Artist and Album Artist hold the author. The media kind stays Audiobook. Genre uses the book’s subject tags when available and falls back to Audiobook. Cover lookup can upgrade artwork when it finds a suitable match.
 

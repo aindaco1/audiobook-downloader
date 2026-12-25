@@ -362,7 +362,9 @@ def tags_for(book, tracks, rule, cover=None):
     if first.tags:
         for frame in first.tags.getall("TXXX"):
             if key := book_metadata.BOOK_FIELDS.get(norm(frame.desc)):
-                tags.setdefault(book_metadata.FREE+key, [str(v).encode() for v in frame.text])
+                values = book_metadata.subtitle_values(frame.text) if key == "SUBTITLE" else frame.text
+                if values:
+                    tags.setdefault(book_metadata.FREE+key, [str(v).encode() for v in values])
     if first.get("TIT3"):
         tags.setdefault(book_metadata.FREE+"SUBTITLE", [str(first["TIT3"]).encode()])
     if rule.get("damaged"):

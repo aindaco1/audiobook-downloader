@@ -110,14 +110,17 @@ def verify(app, home):
     test = home/"Repair.m4b"
     test.write_bytes(dest.read_bytes())
     before = MP4(test)
-    before["©nam"] = ["The Sky Of A City"]
+    before["©nam"] = ["The Sky Of A City: null"]
+    before[FREE+"SUBTITLE"] = [b"NULL"]
     before["©wrt"] = ["Old credit"]
     before["cprt"] = ["Old notice"]
     before.save()
     catalog = home/"book-metadata.json"
     catalog.write_text(json.dumps([dict(title="The Sky of a City", author=book.author, year=1981, logline=line)]))
-    assert "error" not in run("repair", path=str(test))
+    repaired = run("repair", path=str(test))
+    assert "error" not in repaired and "Subtitle" not in repaired["facts"]
     after = MP4(test)
+    assert FREE+"SUBTITLE" not in after
     assert after["©nam"] == after["©alb"] == ["The Sky of a City"]
     assert "cprt" not in after and after["©wrt"] == after["©nrt"] == ["Jo Ward, Mia Lee"]
     assert MP4(archive/test.name)["cprt"] == ["Old notice"]

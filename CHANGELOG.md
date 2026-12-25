@@ -2,6 +2,10 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.11 · 2026-12-25
+
+- Leave Subtitle empty when a title ends in “: null”. Ignore blank and placeholder values in source tags while keeping genuine subtitles from other fields.
+
 ## 1.19.10 · 2026-12-25
 
 - Match Wishlist titles against the author, title and subtitle stored in library files. Move verified downloads to Completed even when the saved filename differs. Keep explicitly reopened wishes active.
