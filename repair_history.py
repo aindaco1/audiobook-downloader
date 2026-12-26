@@ -35,9 +35,12 @@ def remember(digest, before, after, initial, tags, *, recovered):
         table = prior.get("table")
         markers = after["chapters"]
         if (recovered and markers and markers[0]["start"] == 0 and len(markers) <= 255
-                and all(abs(a["end"]-b["start"]) < .001 for a, b in zip(markers, markers[1:]))
-                and abs(markers[-1]["end"] - after["duration"]) < .001):
+                and all(abs(a["end"]-b["start"]) < .001 for a, b in zip(markers, markers[1:]))):
             table = dict(starts=[m["start"] for m in markers], titles=[m["title"] for m in markers])
+            # A joined track can end before the AAC padding. Reuse its labels
+            # only at the exact same starts, without extending the last chapter.
+            if abs(markers[-1]["end"] - after["duration"]) >= .001:
+                table["labels_only"] = True
         if fields or table:
             preferences.save_json(path, dict(audio=digest, duration=after["duration"], author=meta.first(tags, "©ART"),
                                  title=meta.first(tags, "©nam"), fields=fields, table=table))
@@ -74,9 +77,13 @@ def recall(tags, report, fingerprint):
                     or not all(isinstance(t, str) and t.strip() for t in names)
                     or not all(chapters.generic(m["title"]) for m in report["chapters"])):
                 table = None
+            elif table.get("labels_only"):
+                table = dict(titles=names) if starts == [m["start"] for m in report["chapters"]] else None
         for key, value in edits.items():
             if key == "©nam":
                 meta.set_title(tags, value)
+            elif key == "©day" and value == edits.get(meta.YEAR) and meta.year(value):
+                meta.set_publication(tags, value)
             else:
                 tags[key] = [value.encode() if key.startswith("----:") else value]
         return table

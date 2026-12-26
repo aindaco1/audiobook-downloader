@@ -666,6 +666,8 @@ def normalize(tags, *, title="", author="", reader=""):
     updated.update({"stik": [2], "©gen": ["Audiobook"]})
     if title:
         book_metadata.set_title(updated, title)
+        if len(tags.get("@sti", [])) == 1 and norm(edition_title(Book(first("@sti"), author))) == norm(title):
+            updated["@sti"] = [title]
     for key, value in (("©ART", author), ("aART", author), ("©nrt", narrator)):
         if value:
             updated[key] = [value]

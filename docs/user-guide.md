@@ -154,7 +154,7 @@ The engine reads ID3 book fields from MP3 tracks and writes native M4B tags. It 
 
 The app, CLI and TUI share these settings. Standardization writes the same reader credit to **Narrator** and **Composer**, replacing previous composer credits when a narrator is known. It separates names with commas and uses **Various** for an unnamed cast. An unknown reader alone doesn’t imply a cast. A composer credit alone doesn’t identify a reader.
 
-Book titles, albums, existing sort titles, series and subtitles use lowercase articles and common short prepositions (up to four letters) between the first and last words. The rule keeps the spelling of names and applies to new filenames. The engine drops trailing labels such as **(Novel)** and **[A Novel]** from new filenames and book titles before looking up metadata. Repairs keep named chapters and remove copyright fields, including the extra book and chapter tags in Audible files. Original backups and source tracks retain their tags.
+Book titles, albums, existing sort titles, series and subtitles use lowercase articles and common short prepositions (up to four letters) between the first and last words. The rule keeps the spelling of names and applies to new filenames. The engine drops trailing labels such as **(Novel)**, **[A Novel]** and **The Definitive Edition** from new filenames and book titles before looking up metadata. It also ignores **Definitive Edition** as a standalone subtitle. Repairs keep named chapters and remove copyright fields, including the extra book and chapter tags in Audible files. Original backups and source tracks retain their tags.
 
 On a repair or a join, the engine looks for an English sentence in your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. It writes that sentence to **Comments** and **Logline** and keeps longer English descriptions. The language check runs locally and leaves the recording language unchanged. If there is no suitable English text, the engine clears the old comment and reports the gap. You can supply an English logline in your catalog and run Repair again. Source damage warnings stay separate.
 
@@ -173,6 +173,8 @@ For known recordings, the app can confirm credits by checking the audio packets 
 **Standardize metadata** and **Join** write the book’s **Language** tag and fill in missing audio-track language codes. The recording’s own metadata takes priority, followed by verified recording details and the selected edition’s language. If none is available, the completed book gets English (`eng`). Search and read-only checks never assume English.
 
 **Standardize metadata** also renames numbered fragments such as “Fragment 01” to “Chapter 1” at the same position. It keeps named stories, subtitles and credits.
+
+For plays, **Join** keeps ordered act and scene titles when every MP3 has a matching heading. If a recording has only a single placeholder chapter, the app can recover numbered acts when two speech checks agree on the act, play and writer. For collections, a short heading and the next story can share one label when the catalog matches the existing track boundaries.
 
 Some older QuickTime books stop playback partway through the final AAC frame. When writing chapters exposes the rest of that frame, the app restores the original endpoint if the timing table confirms it. The audio stays intact. Choose **Retry Repair** for a book previously skipped with “Audio format or duration changed.”
 
@@ -237,6 +239,8 @@ Turn on **Automatically sync verified downloads and repairs** for future Mac app
 For existing books, scan after Audiobookshelf has indexed the files. Review the fields shown for each row and use **Sync Selected…**. Scans leave the server unchanged.
 
 Both sync modes require a unique single-file match by relative path, filename, size, duration and book credits. If each author has a separate source folder, the server path must also match the author folder and filename together. The app can fill missing credits and genres, clean a placeholder subtitle or description, remove a false author series and copy chapters over a missing or generic server index. It rechecks proposed changes and reads back the result.
+
+Two authors can look identical when an accent is stored as a separate character. New author folders and standardized author tags use Unicode NFC, keeping the accent. If Audiobookshelf scanned the file before repair, sync can correct an equivalent spelling on a single author with an empty profile. It leaves a profile with a photo, biography or identifier for review. For an older file, repair it first. In Audiobookshelf, check the linked books and biographies before merging. Renaming a duplicate to the exact name of an existing author in the same library moves its books to the existing profile and removes the renamed profile.
 
 The app can restore a missing **Jr** or **Sr** on a single author when the recording ID, title, narrator and rest of the name agree and the server author profile has no picture, biography or identifier. It can also correct AAC timing on the server when encoder padding explains every boundary and all chapter names match. Other conflicting credits, subtitles and named chapters stay available for review.
 

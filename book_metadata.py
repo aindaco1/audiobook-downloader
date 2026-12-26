@@ -3,14 +3,14 @@ from datetime import date
 import html
 import re
 import time
-import unicodedata
 
 import chapters
 import covers
 import preferences
 import library_records
 from description_language import english
-from select_books import LANGUAGES, full_title, has_subtitle, language, norm, split_title, title_case, valid_subtitle
+from select_books import (LANGUAGES, canonical_author, full_title, has_subtitle, language, nfc, norm,
+                          split_title, title_case, valid_subtitle)
 
 FREE = "----:com.apple.iTunes:"
 WARNING = FREE + "SOURCE WARNING"
@@ -132,7 +132,7 @@ def standardize(tags, readers=()):
     clean_subtitles(tags)
     for key in ("©ART", "aART", "soar", "soaa"):
         if tags.get(key):
-            tags[key] = [unicodedata.normalize("NFC", name) for name in tags[key]]
+            tags[key] = [nfc(name) for name in tags[key]]
     values = list(tags.get("©nrt", []))
     for key in list(tags):
         field = norm(key.rsplit(":", 1)[-1]) if key.startswith("----:") else ""
@@ -199,7 +199,7 @@ def subjects(values):
     genres = {}
     for value in values:
         for genre in re.split(r"[/;]", text(value)):
-            if norm(genre) not in ("", "audiobook", "audiobooks", "audio book", "spoken word", "unknown"):
+            if norm(genre) not in ("", "audiobook", "audiobooks", "audio book", "spoken word", "luisterboek", "unknown"):
                 genres.setdefault(genre.strip().casefold(), genre.strip())
     return list(genres.values())
 
@@ -273,7 +273,10 @@ def synopsis(value):
                 and not re.search(r"https?://|www\.|@|\[|\]|©|\b(?:download|audiobook|narrated|"
                                   r"unabridged|copyright|bestseller|praise for|read by|performed by|torrent|"
                                   r"one of the most (?:important|acclaimed|celebrated)|^the (?:novel|title) (?:is|was)|"
-                                  r"first published|is an? (?:\d+ )?(?:\w+ )?novel|written by)\b", line, re.I)
+                                  r"first published|is an? (?:\d+ )?(?:\w+ )?novel|written by|"
+                                  r"^presents the original text|^it was among|^only once in a|"
+                                  r"^at last,? one of|^for (?:more than |over )?.{1,30} years,? .{1,40}publish\w*)\b",
+                                  line, re.I)
                 and english(line)):
             return line
     return ""
@@ -343,6 +346,11 @@ def private_credits(info, field, fingerprint):
             "narrator", "publisher", "subtitle", "misattributed_reader", "misattributed_publisher")}
 
 
+def work_byline(name):
+    """Allow known author spellings and the Polish barred L in work catalogs."""
+    return norm(canonical_author(name)).replace("ł", "l")
+
+
 def wikidata_year(title, author, *, check_publication=False):
     """Accept a single year explicitly attributed to this work and writer, never an adaptation."""
     data = covers.lookup("https://www.wikidata.org/w/api.php", action="wbsearchentities",
@@ -355,17 +363,16 @@ def wikidata_year(title, author, *, check_publication=False):
         if not isinstance(row, dict) or norm(text(row.get("label"))) != norm(title):
             continue
         description = text(row.get("description"))
-        if check_publication and re.fullmatch(r"Q\d+", text(row.get("id"))):
-            byline = re.fullmatch(r"(?:(?:science fiction )?novel|novella|book|short story|memoir|play) by (.+)",
-                                  description, re.I)
-            if byline and norm(byline[1]) == norm(author):
-                works.add(row["id"])
         description = re.sub(r"^(.+?) by (?:the \w+ author )?(.+), first published in (\d{4})$",
                              r"\3 \1 by \2", description)
-        match = re.fullmatch(r"(\d{4}) (?:novel|novella|book|short story|memoir|play) by (.+)",
-                             description, re.I)
-        if match and norm(match[2]) == norm(author) and year(match[1]):
+        match = re.fullmatch(r"(?:(\d{4}) )?(?:(?:science fiction )?novel|novella|book|short story|"
+                             r"memoir|play|tragedy|comedy play) by (.+)", description, re.I)
+        if not match or work_byline(match[2]) != work_byline(author):
+            continue
+        if year(match[1]):
             years.add(match[1])
+        elif not match[1] and check_publication and re.fullmatch(r"Q\d+", text(row.get("id"))):
+            works.add(row["id"])
     if len(works) > 1:
         return
     if works:
@@ -393,7 +400,7 @@ def work_author(row, author):
     aliases = row.get("author_alternative_name")
     if len(names) == 1 and isinstance(aliases, list):
         names = names + aliases
-    return any(norm(text(name)) == norm(author) for name in names)
+    return any(work_byline(text(name)) == work_byline(author) for name in names)
 
 
 def published_work(title, author):
@@ -406,7 +413,7 @@ def published_work(title, author):
                and work_author(r, author)]
     years = {year(r.get("first_publish_year")) for r in matches} - {None}
     published = (next(iter(years)) if len(years) == 1
-                 else wikidata_year(title, author, check_publication=bool(years)))
+                 else wikidata_year(title, author, check_publication=True))
     info = {"year": published if not years or published in years else None}
     # Conflicting publication dates don't invalidate a matching work description.
     if not matches:

@@ -182,8 +182,34 @@ PREVIEW = re.compile(r"^(?:and now[,.]? )?(?:(?:please )?(?:enjoy|listen to) (?:
                      r"(?:a |an )?(?:preview|sample|excerpt) (?:of|from)|publisher[’']?s? preview)\b", re.I)
 
 
-def discover_plan(starts, duration, language, cue):
+def act_plan(clips, duration, title, author, cue):
+    """Require two readings of each numbered act naming the same play and writer."""
+    pattern = re.compile(rf"act (\w+) of {re.escape(words(title))} by {re.escape(words(author))}\b")
+    starts, labels = [], []
+    for start, text in clips:
+        if not words(text).startswith("act "):
+            continue
+        n = len(starts) + 1
+        if starts and start - starts[-1] < 15:
+            return
+        for reading in (text, cue(start, 10, 50)):
+            match = pattern.match(words(reading))
+            if not match or number(match[1]) != n:
+                return
+        starts.append(start)
+        labels.append(f"Act {n}")
+    if 4 <= len(starts) <= 254 and starts[0] < 600 and duration - starts[-1] <= duration / 3:
+        if starts[0]:
+            starts.insert(0, 0)
+            labels.insert(0, "Front Matter")
+        return dict(starts=starts, titles=labels)
+
+
+def discover_plan(starts, duration, language, cue, *, title="", author=""):
     clips = [(start, cue(start, 14)) for start in starts]
+    if language == "en" and title and author:
+        if acts := act_plan(clips, duration, title, author, cue):
+            return acts
     ends = [t for t, s in clips if t > duration*.6 and END.match(s)]
     if ends:
         if len(ends) != 1 or not END.match(cue(ends[0], 7)):
@@ -453,7 +479,7 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
     if discover:
         replacing = len(labels) > 1
         starts = candidates(path, duration, tapes=True) if replacing else candidates(path, duration)
-        plan = discover_plan(starts, duration, lang, cue)
+        plan = discover_plan(starts, duration, lang, cue, title=title if not replacing else "", author=author)
         if replacing and plan:
             # A replacement must survive a second pass over the proposed headings.
             limit = (plan["starts"][plan["titles"].index("Closing Credits")]

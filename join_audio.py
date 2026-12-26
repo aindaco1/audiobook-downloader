@@ -236,7 +236,26 @@ def decode(files, pcm, progress, damaged=(), *, recover=True, reconstructed=None
     return rate, channels, offsets, tracks, repaired
 
 
-def chapter_plan(rate, offsets, rule, reports=()):
+def scene_titles(tracks):
+    """Use a complete, ordered set of ID3 act and scene headings at the track starts."""
+    from speech_check import number
+    titles = []
+    previous = (0, 0, "")
+    for i, track in enumerate(tracks, 1):
+        heading = re.fullmatch(r"(?:(\d+)\s*[-–—]\s*)?Act (\d+|[ivxl]+)[, ]+Scene (\d+|[ivxl]+)([ab]?)",
+                               str(track.get("TIT2") or "").strip(), re.I)
+        if not heading or (heading[1] and int(heading[1]) != i):
+            return
+        act, scene = number(heading[2]), number(heading[3])
+        suffix = heading[4].lower()
+        if not act or not scene or (act, scene, suffix) <= previous:
+            return
+        previous = act, scene, suffix
+        titles.append(f"Act {act}, Scene {scene}{suffix}")
+    return titles or None
+
+
+def chapter_plan(rate, offsets, rule, reports=(), tracks=()):
     if rule:
         marks = [(offsets[i-1] / rate + seconds, label) for i, seconds, label in rule["markers"]]
     elif reports:
@@ -252,7 +271,8 @@ def chapter_plan(rate, offsets, rule, reports=()):
                     title = f"Chapter {len(marks)+1}"
                 marks.append((start + chapter["start"], title))
     else:
-        marks = [(samples / rate, f"Chapter {i}") for i, samples in enumerate(offsets[:-1], 1)]
+        titles = scene_titles(tracks) if len(tracks) == len(offsets) - 1 else None
+        marks = [(samples / rate, titles[i] if titles else f"Chapter {i+1}") for i, samples in enumerate(offsets[:-1])]
     chapters = repair.timed_chapters(marks, offsets[-1] / rate)
     chapter_names.normalize(chapters)
     return chapters
@@ -527,7 +547,7 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         if rule.get("damaged") and repair.file_hash(pcm) != rule["pcm_sha256"]:
             raise Problem("Recovered samples differ from the checked recording. Originals retained.")
         reports = [audio.inspect(f) for f in files] if isinstance(source_tags[0], MP4) else []
-        plan = chapter_plan(rate, offsets, rule, reports)
+        plan = chapter_plan(rate, offsets, rule, reports, source_tags)
         tags = tags_for(book, source_tags, rule)
         if reports:
             hints = [r["metadata"]["language"] or book_metadata.embedded_language(t)

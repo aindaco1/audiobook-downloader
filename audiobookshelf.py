@@ -5,7 +5,6 @@ import math
 from pathlib import Path
 import re
 import time
-import unicodedata
 import uuid
 from urllib.parse import urlsplit
 
@@ -20,7 +19,7 @@ import library
 from net import Problem
 import preferences
 import repair
-from select_books import canonical_author, norm
+from select_books import canonical_author, nfc, norm, without_edition_label
 
 MATCH = "Audiobookshelf matches"
 SERVICE = "Audiobook Downloader - Audiobookshelf"
@@ -128,13 +127,16 @@ def differences(tags, report, media, rate=0):
     if not title or not author:
         raise Problem("Check the author on Audiobookshelf.")
     byline = ", ".join(a["name"] for a in current["authors"])
-    if norm(author) != norm(byline):
-        alias = len(current["authors"]) == len(tags["©ART"]) == 1 and canonical_author(byline) == author
-        if not alias and not missing_suffix(tags, current, author):
-            raise Problem("Check the author on Audiobookshelf.")
+    single = len(current["authors"]) == len(tags["©ART"]) == 1
+    # The watcher may have indexed the original before repair. Only move
+    # toward the composed spelling, never infer a missing accent from search.
+    different = norm(author) != norm(byline)
+    if different and not (single and canonical_author(byline) == author) and not missing_suffix(tags, current, author):
+        raise Problem("Check the author on Audiobookshelf.")
+    if different or (single and byline != author and nfc(byline) == author):
         values["authors"] = [dict(name=author)]
     if current.get("title") != title:
-        if norm(current.get("title") or "") not in (norm(title), norm(title+" "+sub)):
+        if norm(without_edition_label(current.get("title") or "")) not in (norm(title), norm(title+" "+sub)):
             raise Problem("Check the title on Audiobookshelf.")
         values["title"] = title
     if (current.get("subtitle") or "") != sub:
@@ -207,17 +209,15 @@ class Server:
         return self.index
 
     def compare(self, path, report, book, approved=None, current=None):
-        def canonical(text):
-            return unicodedata.normalize("NFC", text)
-        relative = Path(canonical(path.relative_to(library.root()).as_posix()))
+        relative = Path(nfc(path.relative_to(library.root()).as_posix()))
         def same_path(item):
-            name = canonical(item["relPath"])
+            name = nfc(item["relPath"])
             if name in (relative.as_posix(), relative.parent.as_posix()):
                 return True
             # Each author can be a separate source folder within the same library.
             # In that layout relPath loses the author. Require the full suffix too.
             return (item.get("isFile") is True and name == relative.name
-                    and canonical(item.get("path", "")).endswith("/" + relative.as_posix()))
+                    and nfc(item.get("path", "")).endswith("/" + relative.as_posix()))
         matches = [i["id"] for i in self.items() if not i.get("isMissing") and same_path(i)]
         if len(matches) != 1 or not re.fullmatch(r"[\w-]+", matches[0]):
             raise Problem(NOT_INDEXED)
@@ -227,7 +227,7 @@ class Server:
         files = media["audioFiles"]
         if (item["id"] != matches[0] or item.get("libraryId") != self.library or not same_path(item)
                 or item.get("isMissing") or item.get("isInvalid") or item.get("mediaType") != "book" or len(files) != 1
-                or canonical(files[0]["metadata"]["filename"]) != canonical(path.name)
+                or nfc(files[0]["metadata"]["filename"]) != nfc(path.name)
                 or files[0]["metadata"]["size"] != path.stat().st_size
                 or not math.isclose(media["duration"], report["duration"], abs_tol=.1)):
             raise Problem(STALE)

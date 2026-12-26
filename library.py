@@ -7,13 +7,12 @@ from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import sys
-import unicodedata
 import preferences
 from mutagen import MutagenError
 from mutagen.mp4 import MP4
 
 from net import Problem
-from select_books import RIP_SUFFIX, Book, canonical_author, edition_title, filename_text, full_title, norm
+from select_books import RIP_SUFFIX, Book, canonical_author, edition_title, filename_text, full_title, nfc, norm
 
 DESKTOP = Path.home() / "Desktop"
 
@@ -299,7 +298,7 @@ def file_plan(path, report):
     stem = component(title, "").replace(" – ", " - ")
     target = path
     if (stem and metadata.get("author") and norm(author_name(metadata["author"])) == norm(path.parent.name)
-            and unicodedata.normalize("NFC", path.stem) != unicodedata.normalize("NFC", stem)):
+            and nfc(path.stem) != nfc(stem)):
         target = path.with_name(stem + ".m4b")
     hide = sys.platform == "darwin" and preferences.settings()["hide"] and not _extension_flag(path)
     return target, hide

@@ -17,6 +17,11 @@ BUNDLE = re.compile(
 HASH = re.compile(r"[0-9a-fA-F]{40}")
 
 
+def nfc(text):
+    """Keep the spelling and accents identical across tags, paths and server credits."""
+    return unicodedata.normalize("NFC", text)
+
+
 def norm(s):
     s = unicodedata.normalize("NFKD", s or "").casefold()
     words = re.findall(r"[^\W_]+", "".join(c for c in s if not unicodedata.combining(c)))
@@ -29,7 +34,7 @@ AUTHOR_NAMES.update({norm(alias): name for alias, name in CATALOG["author_aliase
 
 def canonical_author(name):
     """Resolve only explicitly cataloged full bylines, never a partial name."""
-    return AUTHOR_NAMES.get(norm(name), name)
+    return nfc(AUTHOR_NAMES.get(norm(name), name)) if name else name
 
 
 def contains(text, query):
@@ -310,12 +315,24 @@ def title_case(title):
     return re.sub(r"(?<![\w'’.-])[A-Za-z]+(?![\w'’-])", word, title)
 
 
-def without_novel_label(title):
-    return re.sub(r":\s*a novel$", "", title, flags=re.I)
+EDITION = r"(?:the )?definitive edition"
+
+
+def without_edition_label(title):
+    """A listing and a converted filename can both append the same edition label."""
+    title = re.sub(r"\s+\(unabridged\)$", "", title, flags=re.I)
+    title = re.sub(r":\s*a novel$", "", title, flags=re.I)
+    # Keep the words in a longer subtitle, e.g. “Making the Definitive Edition”.
+    main, subtitle = split_title(title)
+    if subtitle or re.fullmatch(EDITION, main, re.I):
+        return title
+    return re.sub(rf"(?:(?:\s*[-–—])?\s+(?:{EDITION}|\({EDITION}\)|\[{EDITION}\]))+$",
+                  "", main, flags=re.I).rstrip() or title
 
 
 def valid_subtitle(value):
-    return isinstance(value, str) and value.strip().casefold() not in ("", "null")
+    return (isinstance(value, str) and value.strip().casefold() not in ("", "null")
+            and not re.fullmatch(EDITION, value.strip(), re.I))
 
 
 def split_title(title):
@@ -356,7 +373,7 @@ def edition_title(book):
         if not match or not match.start():
             break
         title = title[:match.start()].rstrip(" -–—|")
-    return title_case(full_title(without_novel_label(title) or book.title))
+    return title_case(full_title(without_edition_label(title) or book.title))
 
 
 def work_title(book):

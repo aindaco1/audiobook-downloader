@@ -2,6 +2,13 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.20.5 · 2026-12-26
+
+- Keep accented names consistent in new author folders and tags. Audiobookshelf sync can correct a split accent on a single author with an empty profile. It leaves profiles with a photo, biography or identifier for review.
+- Remove trailing “Definitive Edition” labels from titles, subtitles and filenames. Keep real subtitles.
+- Keep ordered act and scene names from MP3s, recognize spoken act announcements on unmarked plays, and match short collection headings to the stories they introduce.
+- Recognize more publication records for plays and translated books. Skip publisher promotions when choosing a logline.
+
 ## 1.20.3 · 2026-12-26
 
 - Keep your place in Wishlist when the list refreshes after a tab switch. **Find editions** uses the standard button width.

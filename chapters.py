@@ -14,10 +14,12 @@ TRACK = re.compile(r"(?:(?:.+?\s*[-–—:]\s*)?(?:track|pista|file)\s*[.#:-]?\s
 FRAGMENT = re.compile(r"(?:(.+?)\s+[-–—:]\s+)?fragmento?\s*[.#:-]?\s*0*([1-9]\d{0,2})\.?", re.I)
 PART = re.compile(r"(?:part|parte)\s+0*\d{1,3}", re.I)
 NUMBERED = re.compile(r"^(chapter|cap[ií]tulo)\s*[.#:-]?\s*0*([1-9]\d*)\b", re.I)
+TIMED_TRACK = re.compile(r"(?:chapter|cap[ií]tulo)\s+0*1\s+[-–—]\s+\d{1,3}:[0-5]\d:[0-5]\d", re.I)
 
 
 def generic(title):
-    return not title.strip() or bool(GENERIC.fullmatch(title.strip()) or TRACK.fullmatch(title.strip()))
+    title = title.strip()
+    return not title or bool(GENERIC.fullmatch(title) or TRACK.fullmatch(title) or TIMED_TRACK.fullmatch(title))
 
 
 def track_list(markers):
@@ -39,7 +41,7 @@ def missing(report):
     if len(markers) != 1 or "title" not in markers[0]:
         return False
     title = markers[0]["title"].strip()
-    return track_list(markers) or bool(re.fullmatch(
+    return track_list(markers) or bool(TIMED_TRACK.fullmatch(title) or re.fullmatch(
         r"(?:chapter|cap[ií]tulo)\s+0*1|.+\.(mp3|m4[ab]|aac|wav|flac|ogg|opus)", title, re.I))
 
 
@@ -213,8 +215,20 @@ def match(asin, report, data):
     """Use the recording's actual chapter boundaries, including split stories."""
     local = report["chapters"]
     remote = validated(asin, data, report.get("duration", 0), 1000)
-    if not remote or not len(remote) <= len(local) <= 255:
+    if not remote or not 2 <= len(local) <= 255:
         return
+    # A short collection heading can share a track with the following story.
+    # Combine their labels only. Every resulting boundary still has to match.
+    if len(remote) > len(local):
+        grouped = []
+        for start, length, title in remote:
+            if (grouped and grouped[-1][1] <= 5000 and not generic(title) and not generic(grouped[-1][2])
+                    and grouped[-1][0] + grouped[-1][1] == start
+                    and not any(abs(c["start"] * 1000 - start) <= 500 for c in local)):
+                offset, prefix_length, prefix = grouped.pop()
+                start, length, title = offset, prefix_length + length, f"{prefix} · {title}"
+            grouped.append((start, length, title))
+        remote = grouped
     titles = []
     for start, length, title in remote:
         first = len(titles)

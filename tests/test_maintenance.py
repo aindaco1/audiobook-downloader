@@ -20,11 +20,97 @@ from net import Problem
 import preferences
 import repair
 import repair_history
-from select_books import Book
+from select_books import Book, edition_title
 import speech_check as speech
 
 
 class Checks(unittest.TestCase):
+    def test_decomposed_author_from_folder_uses_one_spelling_in_player_tags(self):
+        folder = "Jose\u0301 Luna"
+        tags = {"©nam": ["Orbit"], "©ART": [folder], "aART": [folder], "soar": [folder], "soaa": [folder]}
+        normalized = repair.normalize(tags, author=folder)
+        for field in ("©ART", "aART", "soar", "soaa"):
+            self.assertEqual(normalized[field], ["José Luna"])
+        self.assertEqual(repair.normalize(normalized, author=folder), normalized)
+
+    def test_edition_label_removed_from_filename_tags_and_matching_server_title(self):
+        for tail in (" Definitive Edition", ": The Definitive Edition", " (Definitive Edition)",
+                     " the Definitive Edition - The Definitive Edition"):
+            self.assertEqual(edition_title(Book("Orbit"+tail, "Ann Li")), "Orbit")
+        for name in ("The Definitive Edition", "Orbit: Making the Definitive Edition", "Orbit (Illustrated)"):
+            self.assertEqual(edition_title(Book(name, "Ann Li")), name)
+        tags = repair.normalize({"©nam": ["Orbit the Definitive Edition"], "©ART": ["Ann Li"],
+                                 "@sti": ["Orbit: The Definitive Edition (Unabridged)"],
+                                 meta.FREE+"SUBTITLE": [b"The Definitive Edition"]})
+        for field in ("©nam", "©alb", "@sti"):
+            self.assertEqual(tags[field], ["Orbit"])
+        self.assertNotIn(meta.FREE+"SUBTITLE", tags)
+        current = dict(authors=[dict(name="Ann Li")], title="Orbit: The Definitive Edition",
+                       subtitle="The Definitive Edition")
+        changes = shelf.differences(tags, dict(chapters=[]), dict(metadata=current))
+        self.assertEqual(changes["metadata"], dict(title="Orbit", subtitle=None))
+        server = dict(metadata=dict(current, title="Orbit (Unabridged)", subtitle=None))
+        self.assertEqual(shelf.differences(tags, dict(chapters=[]), server)["metadata"], dict(title="Orbit"))
+        with self.assertRaises(Problem):
+            shelf.differences(tags, dict(chapters=[]), dict(metadata=dict(current, subtitle="The Return")))
+
+    def test_join_uses_ordered_id3_scenes_without_moving_track_starts(self):
+        tracks = [dict(TIT2=t) for t in ("01 - Act I Scene i", "02 - Act 1 Scene 2a", "03 - Act 1 Scene 2b")]
+        plan = join_audio.chapter_plan(10, [0, 230, 880, 1100], {}, tracks=tracks)
+        self.assertEqual([c["start"] for c in plan], [0, 23, 88])
+        self.assertEqual([c["title"] for c in plan], ["Act 1, Scene 1", "Act 1, Scene 2a", "Act 1, Scene 2b"])
+        for other in ("A Scene", "04 - Act II Scene i", "Act I Scene i", "Act 1 Scene 2"):
+            self.assertIsNone(join_audio.scene_titles(tracks[:2]+[dict(TIT2=other)]))
+
+    def test_recalled_labels_do_not_move_an_aac_padded_endpoint(self):
+        with TemporaryDirectory() as root, patch.object(preferences, "HOME", Path(root)):
+            tags = {"©nam": ["Orbit"], "©ART": ["Ann Li"]}
+            before = dict(duration=60, chapters=[dict(start=0, end=30, title="Track 1"),
+                                                  dict(start=30, end=59.983, title="Track 2")])
+            after = repair.chapter_plan(before, dict(titles=["Act 1", "Act 2"]))
+            repair_history.remember("a"*64, before, dict(before, chapters=after), tags, tags, recovered=True)
+            plan = repair_history.recall(tags, before, lambda: "a"*64)
+            self.assertEqual(repair.chapter_plan(before, plan), after)
+            before["chapters"][1]["start"] = 29
+            self.assertIsNone(repair_history.recall(tags, before, lambda: "a"*64))
+
+    def test_recalling_publication_year_keeps_the_source_date(self):
+        with TemporaryDirectory() as root, patch.object(preferences, "HOME", Path(root)):
+            tags = {"©nam": ["Orbit"], "©ART": ["Ann Li"], "©day": ["2012"]}
+            updated = tags.copy()
+            meta.set_publication(updated, "1980")
+            report = dict(duration=60, chapters=[])
+            repair_history.remember("a"*64, report, report, tags, updated, recovered=False)
+            repair_history.recall(tags, report, lambda: "a"*64)
+            self.assertEqual(tags, updated)
+
+    def test_timed_placeholder_requires_two_matching_act_announcements(self):
+        self.assertTrue(chapters.missing(dict(chapters=[dict(title="Chapter 1 - 02:15:02")])))
+        self.assertFalse(chapters.missing(dict(chapters=[dict(title="Chapter 1 - A Long Night")])))
+        clips = [(100*i, f"Act {i} of Orbit by Ann Li.") for i in range(1, 6)]
+        def confirm(start, length, limit):
+            return dict(clips)[start]
+        plan = speech.act_plan(clips, 600, "Orbit", "Ann Li", confirm)
+        self.assertEqual(plan["starts"], [0, 100, 200, 300, 400, 500])
+        self.assertEqual(plan["titles"][-1], "Act 5")
+        self.assertIsNone(speech.act_plan(clips, 600, "Orbit", "Peter Li", confirm))
+        self.assertIsNone(speech.act_plan(clips, 600, "Orbit", "Ann Li", lambda *_: clips[0][1]))
+        self.assertIsNone(speech.act_plan(clips[1:], 600, "Orbit", "Ann Li", confirm))
+
+    def test_short_heading_can_share_a_track_only_when_all_boundaries_match(self):
+        report = dict(duration=100, chapters=[dict(title="Track 1", start=0, end=50),
+                                              dict(title="My Story", start=50, end=100)])
+        rows = [dict(startOffsetMs=start, lengthMs=length, title=name) for start, length, name in
+                [(0, 4000, "First Book"), (4000, 46000, "The Moon"), (50000, 50000, "The Stars")]]
+        data = dict(asin="A", runtimeLengthMs=100000, isAccurate=True, chapters=rows)
+        self.assertEqual(chapters.match("A", report, data)["titles"], ["First Book · The Moon", "My Story"])
+        self.assertIsNone(chapters.match("B", report, data))
+        rows[1]["lengthMs"] -= 1000
+        self.assertIsNone(chapters.match("A", report, data))
+        rows[0]["lengthMs"] = rows[1]["startOffsetMs"] = 6000
+        rows[1]["lengthMs"] = 44000
+        self.assertIsNone(chapters.match("A", report, data))
+
     def test_unmarked_end_needs_matching_spoken_credits_and_keeps_named_chapters(self):
         intro = "Recorded Books presents an unabridged recording of Orbit by Ann Li, narrated by Tom West."
         end = "The end. You have been listening to Orbit by Ann Li, narrated by Tom West."
@@ -458,6 +544,42 @@ class LibraryScan(unittest.TestCase):
             media["metadata"]["authors"] = other
             with self.assertRaises(Problem):
                 shelf.differences(tags, {"chapters": []}, media)
+
+    def test_sync_recomposes_a_single_credit_and_protects_populated_profiles(self):
+        split, composed = "Jose\u0301 Garci\u0301a", "José García"
+        self.assertEqual(library.author_name(split), composed)
+        book = MP4(self.path)
+        book["©ART"] = book["aART"] = [composed]
+        book.save()
+        server, item = self.shelf_item()
+        server.index = [item]
+        credit = dict(name=split, id="old")
+        current = item["media"]["metadata"]
+        current["authors"] = [credit]
+        profile = dict(credit, libraryId="lib", imagePath=None, description=None, asin=None)
+        report = audio.inspect(self.path)
+        writes = []
+        def api(route, method="GET", body=None):
+            if route == "authors/old":
+                return profile
+            if method == "PATCH":
+                writes.append(body["metadata"]["authors"])
+                current.update(body["metadata"])
+            return item
+        with patch.object(server, "call", api):
+            status, token = shelf.check(server, self.path, report)
+            self.assertIn("authors", status)
+            for field in ("description", "imagePath", "asin"):
+                with patch.dict(profile, {field: "keep"}):
+                    self.assertIn("author profile", shelf.check(server, self.path, report, token)[0])
+            self.assertFalse(writes)
+            self.assertEqual(shelf.check(server, self.path, report, token), (shelf.MATCH, None))
+            self.assertEqual(writes, [[dict(name=composed)]])
+            self.assertEqual(shelf.check(server, self.path, report), (shelf.MATCH, None))
+        for local, remote in [(split, [composed]), (composed, ["Jose Garcia"]), (composed, ["Jose\u0301", "Garci\u0301a"])]:
+            current["authors"] = [dict(name=name) for name in remote]
+            diff = shelf.differences({"©ART": [local], "©nam": ["Orbit"]}, report, item["media"])
+            self.assertNotIn("authors", diff.get("metadata", {}))
 
     def test_dropped_suffix_requires_one_identified_edition_and_an_empty_profile(self):
         tags = MP4(self.path)

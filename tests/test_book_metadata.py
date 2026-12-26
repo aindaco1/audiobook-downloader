@@ -218,6 +218,19 @@ class Metadata(unittest.TestCase):
         with patch("covers.lookup", return_value={"products": [row, row]}):
             self.assertIsNone(covers.catalog_product("Orbit", "Ann Li", 3600, composer="Jo Day"))
 
+    def test_publisher_promotion_and_format_are_not_plot_or_genre(self):
+        promo = "For more than seventy-five years, Orbit Press has been the leading publisher of books."
+        self.assertEqual(meta.synopsis(promo+" "+LINE), LINE)
+        self.assertEqual(meta.subjects(["Luisterboek", "Drama"]), ["Drama"])
+
+    def test_play_without_a_print_match_needs_exact_work_and_byline(self):
+        work = dict(label="Orbit", id="Q123", description="tragedy by Ann Łi")
+        value = dict(time="+1620-00-00T00:00:00Z", precision=9)
+        claims = {"P577": [dict(mainsnak=dict(datavalue=dict(value=value)))]}
+        for author, expected in [("Ann Li", "1620"), ("Ann Li Jones", None)]:
+            with patch("covers.lookup", side_effect=[dict(docs=[]), dict(search=[work]), dict(claims=claims)]):
+                self.assertEqual(meta.published_work("Orbit", author)["year"], expected)
+
     def test_publication_claim_resolves_only_a_matching_conflict(self):
         rows = [{"title": "Orbit", "author_name": ["Ann Li"], "first_publish_year": y} for y in (1981, 2020)]
         work = dict(label="Orbit?", id="Q123", description="science fiction novel by Ann Li")
