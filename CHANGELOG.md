@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.20.7 · 2026-12-26
+
+- See your position in a Soulseek peer’s queue when the peer reports it. A fresh confirmation keeps a waiting track alive beyond two minutes.
+- Keep manually selected Soulseek downloads queued after a temporary interruption. The Mac app frees the slot and retries in five minutes or when the network changes. Pause, Remove and explicit refusals stop automatic retries.
+- See connected seeds alongside the total connected peer count during BitTorrent downloads.
+
 ## 1.20.6 · 2026-12-26
 
 - Recover missing narrator and publisher credits, a synopsis and cover art when the opening and closing credits agree with a catalog listing for the same performance. A different cut never supplies the recording ID or chapter times.

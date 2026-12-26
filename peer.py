@@ -245,7 +245,7 @@ def fetch(ref, folder, progress):
             if time.monotonic() - updated > (180 if file else 60):
                 raise Stalled("No progress. Choose this release again later to resume.")
             progress(Transfer(verified, size if file else 0, state.download_payload_rate,
-                              state.num_peers, int(time.monotonic() - updated)))
+                              state.num_peers, int(time.monotonic() - updated), seeds=state.num_seeds))
             engine.pop_alerts()
             time.sleep(.5)
     finally:

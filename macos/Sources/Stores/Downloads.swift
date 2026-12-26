@@ -18,6 +18,7 @@ extension Store {
             case .removing: clean(item.id); return nil
             case .running, .yielding, .pausing, .queued:
                 item.stage = .paused
+                item.retryAt = nil
                 item.message = "Paused"
             default: break
             }
@@ -127,8 +128,9 @@ extension Store {
         networkGeneration += 1
         for i in downloads.indices where downloads[i].edition.source == "Soulseek" {
             let item = downloads[i]
-            if item.stage == .failed, item.networkStall == true {
+            if item.retryAt != nil || (item.stage == .failed && item.networkStall == true) {
                 downloads[i].stage = .queued
+                downloads[i].retryAt = nil
                 downloads[i].message = "Network changed · queued to retry"
                 downloads[i].networkStall = nil
             } else if (item.provider ?? item.edition.source) == "Soulseek", stalled(item) {
@@ -144,10 +146,19 @@ extension Store {
         pumping = true
         defer { pumping = false }
 
+        for i in downloads.indices {
+            guard let date = downloads[i].retryAt else { continue }
+            if !networkRetryEnabled {
+                pause(downloads[i].id)
+            } else if !offline && now() >= date {
+                downloads[i].retryAt = nil
+                downloads[i].message = "Queued"
+            }
+        }
         // Give every new book a turn before retrying stalled peers. If all jobs
         // are waiting, let them reach the engine's fallback instead of rotating.
         while running.count < limit {
-            let queued = downloads.indices.filter { downloads[$0].stage == .queued }
+            let queued = downloads.indices.filter { downloads[$0].ready }
             guard let i = queued.first(where: { !deferred.contains(downloads[$0].id) }) ?? queued.first else { return }
             downloads[i].stage = .running
             downloads[i].provider = nil
@@ -161,7 +172,7 @@ extension Store {
             args["mode"] = item.recovery?.rawValue
             run(item.recovery == nil ? "get" : "recover", item.message, args, edition: item.edition, ticket: item.ticket)
         }
-        let fresh = downloads.filter { $0.stage == .queued && !deferred.contains($0.id) }.count
+        let fresh = downloads.filter { $0.ready && !deferred.contains($0.id) }.count
         let ending = downloads.filter { [.yielding, .pausing, .removing].contains($0.stage) }.count
         let occupied = running.count - ending
         guard fresh > 0, occupied >= limit else { return }
@@ -182,7 +193,9 @@ extension Store {
     }
 
     func retry(_ id: UUID) {
-        guard let i = downloads.firstIndex(where: { $0.id == id }), stalled(downloads[i]) else { return }
+        guard let i = downloads.firstIndex(where: { $0.id == id }) else { return }
+        if downloads[i].retryAt != nil { return resume(id) }
+        guard stalled(downloads[i]) else { return }
         // finish() requeues only after the old worker releases the partial.
         yieldTransfer(i, "Retrying…")
     }
@@ -203,6 +216,7 @@ extension Store {
             clean(id)
         } else if downloads[i].stage == .queued || downloads[i].networkStall == true {
             downloads[i].stage = .paused
+            downloads[i].retryAt = nil
             downloads[i].networkStall = nil
             downloads[i].message = "Paused"
         }
@@ -211,10 +225,11 @@ extension Store {
 
     func resume(_ id: UUID, recovery: Download.Recovery? = nil) {
         guard let i = downloads.firstIndex(where: { $0.id == id }),
-              [.paused, .failed, .waiting].contains(downloads[i].stage) else { return }
+              downloads[i].retryAt != nil || [.paused, .failed, .waiting].contains(downloads[i].stage) else { return }
         if let recovery, downloads[i].recovery != nil { downloads[i].recovery = recovery }
         if downloads[i].stage == .waiting { downloads[i].force = true }
         downloads[i].stage = .queued
+        downloads[i].retryAt = nil
         downloads[i].networkStall = nil
         downloads[i].message = "Queued"
         persist()
@@ -266,6 +281,11 @@ extension Store {
             if changedNetwork && stalled && networkRetryEnabled {
                 item.stage = .queued
                 item.message = "Network changed · queued to retry"
+            } else if stalled && networkRetryEnabled && item.wishID == nil {
+                let date = now().addingTimeInterval(300)
+                item.stage = .queued
+                item.retryAt = date
+                item.message = "Waiting for peer · next retry at \(date.formatted(date: .omitted, time: .standard))"
             } else {
                 item.stage = .failed
                 item.networkStall = stalled

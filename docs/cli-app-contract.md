@@ -64,7 +64,7 @@ The optional `Audiobookshelf` fact describes a comparison or queued update. Only
 
 ## Soulseek account
 
-The private pool can mark a peer wait as `busy` when another download from that peer is advancing. It defaults to false. The app receives the usual progress text and the waiting file’s own `peerIdle` time so slot rotation still works. Only the engine extends the timeout.
+The private pool can report a positive `position` for a waiting file or mark a wait as `busy` when another download from that peer is advancing. The engine formats the position in `progress` and keeps the waiting file’s own `peerIdle` time for slot rotation. Only the engine extends the timeout. The Mac queue can store an optional `retryAt` date on a queued manual Soulseek download after a retryable interruption. Relaunch restores it paused and clears the date.
 
 The `command` defaults to `status`. Local status reads the shared Keychain entry and checks the active client over a private socket. All three clients use the existing app service with `scope` set to `Shared` in replies. `test` signs in with the saved login without indexing files. `login` takes a username and password through stdin only, verifies the login and server reply, then stores the credential. `import` performs the same check on the previous terminal item only when the shared item is empty. `forget` requires confirmation in the client and takes the login lock. It deletes the shared item and removes the enablement file. No command edits the legacy terminal item.
 

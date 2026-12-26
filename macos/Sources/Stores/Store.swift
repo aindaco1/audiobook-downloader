@@ -489,6 +489,7 @@ import AppKit
                 syncSoulseek()
             }
         }
+        if downloads.contains(where: { $0.retryAt != nil }) { pump() }
         guard let url = directory?.appendingPathComponent("queue.json") else { return }
         batch = await Task.detached(priority: .utility) { () -> Batch? in
             guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return nil }

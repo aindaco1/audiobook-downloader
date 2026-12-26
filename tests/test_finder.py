@@ -363,6 +363,8 @@ class Transfer(unittest.TestCase):
 
         def stop_after_recheck(item):
             if item.done:
+                self.assertEqual(item.seeds, 0)
+                self.assertIn("0 seeds", str(item))
                 self.assertEqual((item.done + len(self.cover)) % self.piece_length, 0)
                 self.assertLess(item.done, item.total)
                 self.assertEqual(item.total, len(self.media))

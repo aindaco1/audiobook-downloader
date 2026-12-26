@@ -181,6 +181,8 @@ struct Download: Codable, Identifiable {
     var verifiedBytes: Int64?
     var pendingRepairSHA256: String?
     var stage: Stage = .queued
+    var retryAt: Date?
+    var ready: Bool { stage == .queued && retryAt == nil }
     var message = "Queued"
     var fraction: Double?
     var path: String?

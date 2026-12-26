@@ -28,8 +28,11 @@ class Stage:
 class PeerWait:
     idle: int
     busy: bool = False
+    position: int | None = None
 
     def __str__(self):
+        if self.position:
+            return f"Soulseek · waiting for peer · queue position {self.position} · {clock(self.idle)}"
         if self.busy:
             return "Soulseek · waiting for peer to finish another book"
         return f"Soulseek · waiting for peer · {self.idle}s / 120s"
@@ -42,6 +45,7 @@ class Transfer:
     rate: float
     peers: int | None = None
     idle: int = 0
+    seeds: int | None = None
 
     @property
     def fraction(self):
@@ -55,6 +59,8 @@ class Transfer:
             parts.append("Waiting for file list")
         if self.peers is not None:
             parts.append("No connected peers" if not self.peers else f"{self.peers} connected")
+        if self.seeds is not None:
+            parts.append(f"{self.seeds} seed{'s' if self.seeds != 1 else ''}")
         if 0 < self.rate < 1000:
             parts.append(f"{self.rate:.0f} B/s")
         elif self.rate > 0:

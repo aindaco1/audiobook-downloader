@@ -191,6 +191,51 @@ import XCTest
         XCTAssertEqual(store.downloads.first?.stage, .failed)
     }
 
+    func testQueuedRetryReusesTheJobAndReleasesItsSlot() async {
+        let store = makeStore()
+        var time = Date()
+        store.now = { time }
+        store.enqueue(edition, ticket: "tracks", force: true)
+        let id = store.downloads[0].id
+        replies[0](Event(error: "Peer timed out", networkStall: true))
+        XCTAssertEqual(store.downloads[0].stage, .queued)
+        XCTAssertTrue(store.running.isEmpty)
+        time.addTimeInterval(299)
+        await store.refreshBatch()
+        XCTAssertEqual(requests.count, 1)
+        store.offline = true
+        time.addTimeInterval(1)
+        await store.refreshBatch()
+        XCTAssertEqual(requests.count, 1)
+        store.offline = false
+        await store.refreshBatch()
+        await store.refreshBatch()
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.last?["job"] as? String, id.uuidString)
+        XCTAssertEqual(requests.last?["ticket"] as? String, "tracks")
+        XCTAssertEqual(requests.last?["force"] as? Bool, true)
+        replies[1](Event(error: "Timeout", networkStall: true))
+        store.retry(id)
+        XCTAssertEqual(requests.count, 3)
+        replies[2](Event(error: "Timeout", networkStall: true))
+        store.pause(id)
+        time.addTimeInterval(600)
+        await store.refreshBatch()
+        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(store.downloads[0].stage, .paused)
+    }
+
+    func testTimedRetrySkipsWishlistAndDisabledRetries() async {
+        for automatic in [false, true] {
+            let store = scheduledStore()
+            store.options?.networkRetry = automatic
+            store.enqueue(edition, ticket: "test", wishID: automatic ? wish.id : nil)
+            replies.last?(Event(error: "Timeout", networkStall: true))
+            XCTAssertEqual(store.downloads[0].stage, .failed)
+            XCTAssertNil(store.downloads[0].retryAt)
+        }
+    }
+
     func testIdlePeerIsReleasedBeforeRetrying() async {
         let store = makeStore()
         store.enqueue(edition, ticket: "peer")

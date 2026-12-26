@@ -25,7 +25,7 @@ struct DownloadList: View {
                             active: job.stage == .running, failed: job.stage == .failed) {
                     switch job.stage {
                     case .queued, .running:
-                        if store.stalled(job) {
+                        if job.retryAt != nil || store.stalled(job) {
                             Button("Retry Now") { store.retry(job.id) }
                         }
                         Button("Pause") { store.pause(job.id) }

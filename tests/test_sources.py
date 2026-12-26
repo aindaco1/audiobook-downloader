@@ -393,6 +393,50 @@ class Providers(unittest.TestCase):
                 self.assertEqual(seen[-1], PeerWait(120, busy=True))
                 self.assertIn("another book", str(seen[-1]))
 
+    def test_only_fresh_queue_replies_keep_a_waiting_track_alive(self):
+        from aioslsk.exceptions import RequestPlaceFailedError
+        from progress import PeerWait
+        book = Book("One", soul="peer", path="one.mp3", size=6)
+        item = Obj(state=Obj(VALUE=Obj(name="QUEUED"), queue=AsyncMock()), bytes_transferred=0,
+                   remotely_queued=True, place_in_queue=42, is_finalized=lambda: False, filesize=6)
+        clock = [0]
+        seen = []
+        replies = [8, 8, 7, RequestPlaceFailedError(), 0]
+        transfers = Obj(get_downloading=lambda: [], request_place_in_queue=AsyncMock(side_effect=replies))
+
+        async def tick(delay):
+            clock[0] += 5
+
+        with patch("soulseek.time") as timer, patch("soulseek.asyncio.sleep", tick):
+            timer.monotonic.side_effect = lambda: clock[0]
+            with self.assertRaisesRegex(soulseek.Stalled, "two minutes"):
+                asyncio.run(soulseek.watch(item, book, self.root / "stage", seen.append, 0, transfers))
+        self.assertEqual(clock[0], 95 + 120)
+        self.assertEqual(transfers.request_place_in_queue.await_count, len(replies))
+        self.assertEqual(seen[1], PeerWait(5, position=8))
+        self.assertEqual(seen[24], PeerWait(120, position=7))
+        self.assertIn("queue position 7", str(seen[24]))
+        self.assertIsNone(seen[-1].position)
+
+    def test_queue_check_stops_when_audio_starts(self):
+        book = Book("One", soul="peer", path="one.m4b", size=6)
+        item = Obj(state=Obj(VALUE=Obj(name="QUEUED"), queue=AsyncMock()), bytes_transferred=0,
+                   remotely_queued=True, is_finalized=lambda: False, filesize=6, get_speed=lambda: 0)
+
+        async def check(transfer):
+            transfer.state.VALUE.name = "DOWNLOADING"
+            transfer.bytes_transferred = 3
+            return 1
+
+        transfers = Obj(get_downloading=lambda: [], request_place_in_queue=AsyncMock(side_effect=check))
+        seen = []
+        with patch("soulseek.time") as timer, patch("soulseek.asyncio.sleep", AsyncMock()):
+            timer.monotonic.side_effect = [0, 5, 6, 6, 126]
+            with self.assertRaises(soulseek.Stalled):
+                asyncio.run(soulseek.watch(item, book, self.root / "stage", seen.append, 0, transfers))
+        self.assertEqual([event.fraction for event in seen], [.5])
+        transfers.request_place_in_queue.assert_awaited_once_with(item)
+
     def test_concurrent_downloads_share_login_and_pause_independently(self):
         import soulseek_pool
         self.enterContext(patch("preferences.settings", return_value={
@@ -414,7 +458,7 @@ class Providers(unittest.TestCase):
             both.append(book.path)
             if book.path == first.path:
                 try:
-                    progress(PeerWait(18, busy=True))
+                    progress(PeerWait(18, position=4))
                     await asyncio.Event().wait()
                 finally:
                     paused.set()
@@ -434,7 +478,7 @@ class Providers(unittest.TestCase):
                     break
                 await asyncio.sleep(.01)
             self.assertEqual(set(both), {"one.m4b", "two.m4b"})
-            self.assertEqual(seen[0][-1], PeerWait(18, busy=True))
+            self.assertEqual(seen[0][-1], PeerWait(18, position=4))
             self.assertEqual(seen[1][-1].fraction, .5)
             with self.assertRaisesRegex(Problem, "already downloading"):
                 await soulseek_pool.request(second, Mock())
