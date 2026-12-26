@@ -36,9 +36,15 @@ def row_for(path, entry, pending):
 
 def run(request, progress, describe):
     command = request["command"]
-    if command in ("connect", "disconnect"):
-        shelf.account(request)
-        return dict(shelfConnected=shelf.enabled(), audit=[], auditSummary="Scan to refresh the library.")
+    if command in ("connect", "disconnect", "automatic"):
+        if command == "automatic":
+            shelf.configure(request.get("automatic"))
+        else:
+            shelf.account(request)
+        state = dict(shelfConnected=shelf.enabled(), shelfAutomatic=bool(shelf.automatic()))
+        if command != "automatic":
+            state.update(audit=[], auditSummary="Scan to refresh the library.")
+        return state
     selected = request.get("selected", {})
     if command not in ("scan", "repair", "sync") or (command != "scan" and not (
             isinstance(selected, dict) and selected and all(isinstance(t, str) for t in selected.values()))):
@@ -79,6 +85,7 @@ def run(request, progress, describe):
             cached = (isinstance(entry, dict) and entry.get("stamp") == stamp
                       and isinstance(entry.get("report"), dict) and entry.get("digest"))
             update = command != "scan"
+            verified = False
             if update and (not cached or key in pending or path.is_symlink()):
                 raise Problem("File changed or awaiting a download retry. Scan again.")
             if command == "repair":
@@ -103,7 +110,10 @@ def run(request, progress, describe):
             ident = hashlib.sha256((key + entry["digest"]).encode()).hexdigest()
             entry.update(id=ident, stamp=stamp)
             row = row_for(path, entry, key in pending)
-            if server and key not in pending:
+            queued = shelf.enqueue(path, entry["report"], entry["digest"]) if verified else None
+            if queued and queued != shelf.QUEUED:
+                row.update(server=queued, review=True)
+            elif server and key not in pending and not queued:
                 approved = selected[ident] if command == "sync" else None
                 status, token = shelf.check(server, path, entry["report"], approved)
                 if status != shelf.MATCH:

@@ -11,6 +11,7 @@ import chapters
 import covers
 import engine
 import repair
+import repair_history
 from net import Problem
 from speech_check import discover_plan, spoken_credits, spoken_plan
 from select_books import Book
@@ -25,6 +26,36 @@ class PostProcessing(unittest.TestCase):
                                       (("es", "es", "es"), {"language": "spa"})]:
                 native.return_value = Mock(side_effect=samples)
                 self.assertEqual(speech_check.analyze("sample", 600, [], False), expected)
+
+    def test_long_chapter_clock_rescales_only_exact_edits(self):
+        # A 39-hour book at 44.1 kHz can overflow the chapter track's signed tick count.
+        scale, length, delay = 44100, 6232866816, 2112
+        new, (_, ticks, start) = repair.chapter_clock(scale, length / scale, (8, length, delay))
+        self.assertLess(ticks, 2**31)
+        self.assertEqual(ticks * scale, length * new)
+        self.assertEqual(start, delay)
+        prime = (8, length + 1, delay)
+        self.assertEqual(repair.chapter_clock(scale, length / scale, prime), (scale, prime))
+
+        # Reproduce the overflow on a short generated recording using a faster movie clock.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"1234.m4b"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=6",
+                            "-metadata", "title=1234", "-metadata", "artist=Ann Li",
+                            "-movie_timescale", "1000000000", "-f", "ipod", source], check=True)
+            before = audio.inspect(source)
+            markers = repair.timed_chapters([(0, "Opening"), (.5, "One"), (2, "Two"), (4.7, "Three")], 6)
+            tags = dict(MP4(source).tags)
+            digest = repair.packet_hash(source)
+            with patch("preferences.HOME", Path(tmp)/"prefs"), patch("chapters.table", side_effect=AssertionError):
+                repair_history.remember(digest, before, dict(before, chapters=markers), tags, tags, recovered=True)
+                result = repair.run(source, names=True, maintenance=True)
+                self.assertEqual(result["status"], "verified")
+                self.assertEqual(result["report"]["chapters"], markers)
+                self.assertEqual(repair.packet_hash(source), digest)
+                self.assertEqual(repair.nero_titles(source, markers), [c["title"] for c in markers])
+                again = repair.run(source, names=True, maintenance=True, dry_run=True)
+                self.assertEqual(again["status"], "unchanged")
 
     def test_clock_change_requires_identical_packets_and_exact_timing(self):
         left = [b"#tb 0: 1/11025", b"#sample_rate 0: 22050", b"0, -1024, 1024, 1024, 32, hash"]

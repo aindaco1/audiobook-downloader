@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.20.1 · 2026-12-26
+
+- Keep corrected genres, use consistent author spelling across players and copy English loglines to both Comments and Logline while preserving longer descriptions.
+- Check suspect numbered chapters against the recording. Recognize more spoken part divisions, lettered chapters and isolated numbers. Preserve exact audio timing when writing chapter indexes for very long books.
+- Enable **Automatically sync verified downloads and repairs** in **Library → Scan & Repair → Audiobookshelf**. The app waits for indexing, checks the file and server again before writing, and reads back the result. Conflicting credits and named chapters stay available for review.
+
 ## 1.20.0 · 2026-12-26
 
 - Open **Library → Scan & Repair** to find missing details, suspicious chapters and metadata fixes. Recheck changed files, select repairs and keep each original. The app verifies audio packets before replacing a book.

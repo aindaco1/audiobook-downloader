@@ -14,6 +14,9 @@ import AppKit
     @Published var audit: [AuditRow] = []
     @Published var auditSummary: String?
     @Published var shelfConnected = false
+    @Published var shelfAutomatic = false
+    @Published var shelfSummary: String?
+    private var nextShelfCheck = Date.distantPast
     @Published var maintenance: String?
     @Published var wishes = [Wish]()
     @Published var completedWishes = [Wish]()
@@ -79,7 +82,7 @@ import AppKit
     }
     @Published var confirm: Confirmation?
 
-    enum Operation: Hashable { case transfer(UUID), probe, foreground, account, network, wishlistCheck }
+    enum Operation: Hashable { case transfer(UUID), probe, foreground, account, network, wishlistCheck, shelfSync }
     struct Activity {
         let title: String
         var message: String
@@ -159,11 +162,12 @@ import AppKit
         case "account": op = .account
         case "probe": op = .probe
         case "network": op = .network
+        case "shelf-sync": op = .shelfSync
         default: op = checkingWishes ? .wishlistCheck : job.map(Operation.transfer) ?? .foreground
         }
         guard activities[op] == nil else { return }
         if action == "maintenance" {
-            guard !transferring else { return }
+            guard !transferring, activities[.shelfSync] == nil else { return }
             maintenance = args["command"] as? String
         }
         var payload = args
@@ -172,7 +176,7 @@ import AppKit
         let generation = networkGeneration
         if let edition { payload["id"] = edition.id; payload["ticket"] = selection }
         activities[op] = Activity(title: edition?.title ?? label, message: label)
-        if op == .account { accountError = nil } else if op != .network && !checkingWishes { failure = nil }
+        if op == .account { accountError = nil } else if op != .network && op != .shelfSync && !checkingWishes { failure = nil }
         if !checkingWishes && (action == "find" || action == "saved") { info = nil }
         do {
             processes[op] = try start(payload) { [weak self, args = args.filter { $0.key != "password" }] event in
@@ -197,6 +201,14 @@ import AppKit
                     return
                 }
                 if let connected = event.shelfConnected { self.shelfConnected = connected }
+                if let automatic = event.shelfAutomatic {
+                    self.shelfAutomatic = automatic
+                    self.shelfSummary = nil
+                }
+                if op == .shelfSync {
+                    self.shelfSummary = event.error ?? event.shelfSummary
+                    return
+                }
                 if action == "maintenance" {
                     defer { self.maintenance = nil; self.pump() }
                     if task.stopping { self.auditSummary = "Scan stopped."; return }
@@ -283,6 +295,8 @@ import AppKit
                 maintenance = nil
                 auditSummary = error.localizedDescription
                 pump()
+            } else if op == .shelfSync {
+                shelfSummary = error.localizedDescription
             } else if checkingWishes {
                 endWishlistCheck(error.localizedDescription)
             } else if let job {
@@ -442,6 +456,16 @@ import AppKit
             .resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
+    func syncShelfIfDue() {
+        guard shelfConnected, shelfAutomatic, !quitting, !busy, !offline, let directory,
+              now() >= nextShelfCheck else { return }
+        nextShelfCheck = now().addingTimeInterval(60)
+        let folder = directory.appendingPathComponent("Shelf Sync")
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: folder.path),
+              entries.contains(where: { $0.hasSuffix(".json") }) else { return }
+        run("shelf-sync", "Syncing Audiobookshelf…")
+    }
+
     func refreshBatch() async {
         // The terminal can enable or disable Soulseek while the app is running.
         if let directory, options != nil, !quitting, !foregroundBusy, activities[.account] == nil {
@@ -457,6 +481,7 @@ import AppKit
             return try? JSONDecoder().decode(Batch.self, from: Data(contentsOf: url))
         }.value
         checkWishlistIfDue()
+        syncShelfIfDue()
         // A terminal session or the independent batch can finish while this tab is open.
         guard !foregroundBusy, !quitting else { return }
         let completed = Set(batchItems.compactMap { $0.stage == "completed" ? $0.id : nil })

@@ -60,7 +60,7 @@ def offer(b, index):
                 narrator=b.narrator, collection=b.collection, source=source, route=route, facts=facts, detail=" · ".join(facts.values()))
 
 
-def report(path, info=None, status="Checked", *, downloaded=None, retry=False):
+def report(path, info=None, status="Checked", *, downloaded=None, retry=False, saved_digest=None):
     r = info or audio.inspect(path)
     m = r["metadata"]
     count = len(r["chapters"])
@@ -82,10 +82,12 @@ def report(path, info=None, status="Checked", *, downloaded=None, retry=False):
     if r.get("originals"):
         facts["Originals"] = r["originals"]
     warnings = r["warnings"]
-    if (downloaded or status in ("Repaired and verified", "Unchanged")) and audiobookshelf.enabled():
-        status_text, _ = audiobookshelf.check(None, path, r)
+    if (downloaded or saved_digest or status == "Unchanged") and audiobookshelf.enabled():
+        status_text = audiobookshelf.enqueue(path, r, saved_digest) if downloaded or saved_digest else None
+        if not status_text:
+            status_text, _ = audiobookshelf.check(None, path, r)
         facts["Audiobookshelf"] = status_text
-        if status_text != audiobookshelf.MATCH:
+        if status_text not in (audiobookshelf.MATCH, audiobookshelf.QUEUED):
             warnings = [*warnings, status_text]
     removed = wishlist.fulfill(downloaded, r, history=retry) if downloaded else []
     return dict(path=str(path), message=status + " · " + (m.get("title") or path.stem), facts=facts, removedWishIDs=removed,
@@ -114,6 +116,8 @@ def run(request):
     action = request["action"]
     if action == "maintenance":
         return maintenance.run(request, progress, report)
+    if action == "shelf-sync":
+        return audiobookshelf.flush()
     prefs = preferences.settings()
     client = Client()
     client.notify = progress
@@ -163,7 +167,8 @@ def run(request):
             soulseek.credentials(migrate=request["login"])
         return dict(message="App login verified")
     if action == "settings":
-        return dict(settings=prefs, enabled=soulseek.ENABLED.is_file(), shelfConnected=audiobookshelf.enabled())
+        return dict(settings=prefs, enabled=soulseek.ENABLED.is_file(), shelfConnected=audiobookshelf.enabled(),
+                    shelfAutomatic=bool(audiobookshelf.automatic()))
     if action == "account":
         profile = soulseek.account(request.get("command", "status"), request.get("username", ""), request.get("password", ""))
         return dict(account=profile, enabled=profile["enabled"])
@@ -187,11 +192,13 @@ def run(request):
             raise Problem("Select a regular M4B file.")
         status = "Checked"
         info = None
+        saved_digest = None
         if action == "repair":
             retry = request.get("repairID")
             book, expected = pending_repair(retry, path) if retry else (None, None)
             result = book_actions.fix(path, progress, expected_sha256=expected)
             info = result.get("report")
+            saved_digest = result.get("repaired_sha256")
             status = "Repaired and verified" if result["status"] == "verified" else "Unchanged"
             if book and result["original_sha256"] == expected:
                 if result["status"] == "unchanged":
@@ -199,8 +206,8 @@ def run(request):
                     if path.is_symlink() or repair.file_hash(path) != expected:
                         raise Problem("The downloaded file changed during verification. Wishlist left unchanged.")
                 if info and result["status"] in ("verified", "unchanged"):
-                    return report(path, info, status, downloaded=book, retry=True)
-        return report(path, info, status)
+                    return report(path, info, status, downloaded=book, retry=True, saved_digest=saved_digest or expected)
+        return report(path, info, status, saved_digest=saved_digest)
     # Each search keeps its own short-lived selection. A peer prompt for an
     # earlier book can outlive a search, including one with the same row index.
     pinned = {row.get("ticket") for row in preferences.read(preferences.HOME / "downloads.json", [])
@@ -273,7 +280,8 @@ def run(request):
             if wish_id:
                 wishlist.check_recording(b, audio.inspect(path))
             fixed = book_actions.fix(path, progress)
-            return report(path, fixed.get("report"), "Saved and verified", downloaded=b)
+            return report(path, fixed.get("report"), "Saved and verified", downloaded=b,
+                          saved_digest=fixed.get("repaired_sha256"))
         if wish_id:
             raise Problem("A file already exists. Review it in the library.")
         return report(path)
@@ -310,6 +318,7 @@ def run(request):
 
 def finish_download(client, b, path, info, transfer_progress, fix):
     provider = finder.provider_name(client.transfer_book) if client.transfer_book else None
+    saved_digest = None
     if not b.parts and fix:
         stamp = library.media_stamp(path)
         if client.workspace:
@@ -317,6 +326,7 @@ def finish_download(client, b, path, info, transfer_progress, fix):
             (client.workspace / "repair").touch()
         try:
             fixed = book_actions.fix(path, transfer_progress, source=client.transfer_book or b)
+            saved_digest = fixed.get("repaired_sha256") or fixed.get("original_sha256")
             info = fixed.get("report") if fixed["status"] == "verified" else None
         except (Problem, OSError) as exc:
             result = report(path, info, "Saved")
@@ -336,7 +346,7 @@ def finish_download(client, b, path, info, transfer_progress, fix):
         if fixed["status"] == "unchanged" and fixed.get("warnings"):
             info = audio.inspect(path)
             info["warnings"].extend(fixed["warnings"])
-    return dict(report(path, info, "Saved and verified", downloaded=b), provider=provider)
+    return dict(report(path, info, "Saved and verified", downloaded=b, saved_digest=saved_digest), provider=provider)
 
 
 if __name__ == "__main__":

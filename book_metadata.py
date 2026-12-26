@@ -3,6 +3,7 @@ from datetime import date
 import html
 import re
 import time
+import unicodedata
 
 import chapters
 import covers
@@ -129,6 +130,9 @@ def field_warnings(tags):
 def standardize(tags, readers=()):
     """Apply the same M4B fields to source tags, joins and catalog credits."""
     clean_subtitles(tags)
+    for key in ("©ART", "aART", "soar", "soaa"):
+        if tags.get(key):
+            tags[key] = [unicodedata.normalize("NFC", name) for name in tags[key]]
     values = list(tags.get("©nrt", []))
     for key in list(tags):
         field = norm(key.rsplit(":", 1)[-1]) if key.startswith("----:") else ""
@@ -190,6 +194,16 @@ def fill_description(tags):
             tags["desc"] = [description]
 
 
+def subjects(values):
+    """Ignore format labels and preserve the spelling of each distinct subject."""
+    genres = {}
+    for value in values:
+        for genre in re.split(r"[/;]", text(value)):
+            if norm(genre) not in ("", "audiobook", "audiobooks", "audio book", "spoken word", "unknown"):
+                genres.setdefault(genre.strip().casefold(), genre.strip())
+    return list(genres.values())
+
+
 def audiobookshelf(tags, chapter_match=None):
     """Expose book fields to FFprobe while retaining the native M4B credits."""
     clean_subtitles(tags)
@@ -213,13 +227,8 @@ def audiobookshelf(tags, chapter_match=None):
 
     # Audiobookshelf splits a single genre string on semicolons. Keep the
     # original values and the audiobook media kind for other players.
-    genres = {}
-    for value in tags.get(ORIGINAL_GENRE, []):
-        for genre in re.split(r"[/;]", text(value)):
-            if norm(genre) not in ("", "audiobook", "audiobooks", "audio book", "unknown"):
-                genres.setdefault(genre.strip().casefold(), genre.strip())
-    if genres:
-        tags["©gen"] = ["; ".join(genres.values())]
+    if genres := subjects(tags.get(ORIGINAL_GENRE, [])):
+        tags["©gen"] = ["; ".join(genres)]
 
 
 def recording_id(tags, value):
@@ -510,8 +519,7 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
         title = full_title(title, text(recording.get("subtitle")))
     if title != original_title:
         set_title(tags, title)
-    private_line = english_line(info.get("logline"))
-    line = private_line
+    line = english_line(info.get("logline"))
     if recording:
         if not year(info.get("year")):
             info["year"] = recording.get("year")
@@ -579,12 +587,9 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
     if line:
         tags["©cmt"] = [line]
         previous = first(tags, LOGLINE)
-        if previous and previous != line and (private_line or re.search(r"\b[A-Z]\.$", previous)):
-            if first(tags, "desc") == previous:
-                tags["desc"] = [line]
-            tags.pop(LOGLINE, None)
-        if not private_line:
-            tags[LOGLINE] = [line.encode()]
+        if previous and previous != line and first(tags, "desc") == previous:
+            tags["desc"] = [line]
+        tags[LOGLINE] = [line.encode()]
         if had_description:
             fill_description(tags)
     return standardize(tags, names)

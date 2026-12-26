@@ -6,6 +6,48 @@ import XCTest
                           source: "Shelf", route: "Direct", detail: "", collection: false)
     var replies = [@MainActor (Event) -> Void]()
 
+    func testAutomaticSyncIsOptInAndRetriesOnlyPendingBooksWhileIdle() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var actions = [String]()
+        let store = Store(directory: dir) { request, reply in
+            actions.append(request["action"] as? String ?? "")
+            self.replies.append(reply)
+            return Process()
+        }
+        var now = Date()
+        store.now = { now }
+        let pending = dir.appendingPathComponent("Shelf Sync")
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+        try Data().write(to: pending.appendingPathComponent("one.json"))
+        store.run("settings", "Load")
+        replies[0](Event(shelfConnected: true))
+        store.syncShelfIfDue()
+        XCTAssertEqual(actions, ["settings"])
+        store.run("maintenance", "Enable", ["command": "automatic", "automatic": true])
+        replies[1](Event(audit: [], shelfConnected: true, shelfAutomatic: true))
+        store.offline = true
+        store.syncShelfIfDue()
+        XCTAssertEqual(actions.count, 2)
+        store.offline = false
+        store.syncShelfIfDue()
+        XCTAssertEqual(actions.last, "shelf-sync")
+        store.run("maintenance", "Scan", ["command": "scan"])
+        XCTAssertNil(store.maintenance)
+        replies[2](Event(shelfSummary: "1 waiting"))
+        XCTAssertEqual(store.shelfSummary, "1 waiting")
+        store.syncShelfIfDue()
+        XCTAssertEqual(actions.count, 3)
+        now.addTimeInterval(61)
+        store.syncShelfIfDue()
+        XCTAssertEqual(actions.count, 4)
+        replies[3](Event(shelfSummary: "1 in sync"))
+        try FileManager.default.removeItem(at: pending)
+        now.addTimeInterval(61)
+        store.syncShelfIfDue()
+        XCTAssertEqual(actions.count, 4)
+    }
+
     func testSelectedRepairRefreshesFactsWithoutTransferEvidence() async throws {
         let store = Store { _, reply in
             self.replies.append(reply)

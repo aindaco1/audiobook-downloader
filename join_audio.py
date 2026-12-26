@@ -290,9 +290,10 @@ def aac_options():
 
 def encode(pcm, target, rate, channels, chapters, language, progress):
     output_rate = rate if rate in (44100, 48000) else 44100
+    clock, _ = repair.chapter_clock(output_rate, chapters[-1]["end"])
     cmd = ["-f", "s24le",
            "-ar", str(rate), "-ac", str(channels), "-i", str(pcm), "-f", "ffmetadata", "-i", "pipe:0",
-           "-map", "0:a", "-map_chapters", "1", "-movie_timescale", str(output_rate),
+           "-map", "0:a", "-map_chapters", "1", "-movie_timescale", str(clock),
            *aac_options(), "-b:a", "128k", "-ar", str(output_rate), "-metadata:s:a:0", "language=" + language,
            "-f", "ipod", str(target)]
     run_ffmpeg(cmd, chapters[-1]["end"], "Encoding 128 kbps AAC", progress,
@@ -418,11 +419,12 @@ def review_join(target, report, tags, progress):
     initial = tags.copy()
     warnings = []
     remembered = repair_history.recall(tags, report, lambda: repair.packet_hash(target))
-    heard, _ = repair.spoken_review(target, report, tags, names=True, planned=bool(remembered),
+    plan = remembered or chapter_names.recover(target, tags, report, progress=progress)
+    heard, _ = repair.spoken_review(target, report, tags, names=True, planned=bool(plan),
                                     listen=False, lookup=True, progress=progress, warnings=warnings)
-    plan = remembered or heard.get("chapters")
+    plan = plan or heard.get("chapters")
     markers = repair.chapter_plan(report, plan)
-    book_metadata.audiobookshelf(tags)
+    book_metadata.audiobookshelf(tags, plan)
     if tags != initial or markers != report["chapters"]:
         copy = target.with_name("reviewed.m4b")
         remux = markers != report["chapters"]

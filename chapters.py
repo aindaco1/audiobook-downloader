@@ -270,20 +270,20 @@ def table(asin):
 def suggest(tags, report):
     if not any(generic(c["title"]) for c in report["chapters"]):
         return
-    from covers import catalog_asin
-    asin = recording(tags, report, catalog_asin)
+    asin = recording(tags, report)
     if asin:
         return match(asin, report, table(asin))
 
 
-def recording(tags, report, lookup):
+def recording(tags, report, lookup=None):
     asin = edition(tags, report)
     if asin or any(tags.get(k) for k in ID_FIELDS):
         return asin
     def first(key):
         return (tags.get(key) or [""])[0]
     if first("©nam") and first("©ART"):
-        return lookup(first("©nam"), first("©ART"), report["duration"], first("©nrt"))
+        from covers import catalog_asin
+        return (lookup or catalog_asin)(first("©nam"), first("©ART"), report["duration"], first("©nrt"))
 
 
 def enrich(tags, markers, duration):
@@ -313,10 +313,13 @@ def quiet_boundary(path, second):
         for end, length in gaps)
 
 
-def recover(path, tags, report, lookup):
+def recover(path, tags, report, lookup=None, *, progress=None):
     """Never derive chapter counts or boundaries from silence alone."""
-    if not track_list(report["chapters"]) and not missing(report):
+    local = report["chapters"]
+    if not quality(report):
         return
+    if progress:
+        progress("Checking published chapter times against this recording…")
     asin = recording(tags, report, lookup)
     data = table(asin)
     rows = validated(asin, data, report["duration"], 500)
@@ -331,5 +334,17 @@ def recover(path, tags, report, lookup):
         expected += length
     if expected != data["runtimeLengthMs"] or starts[-1] >= report["duration"]:
         return
-    if all(quiet_boundary(path, t) for t in starts[1:]):
-        return dict(asin=asin, starts=starts, titles=titles)
+    # Long numbered tracks sometimes already contain most of the right starts.
+    # Keep those exact offsets. Require a real pause for every missing boundary.
+    numbered = not missing(report) and not track_list(local)
+    if numbered and all(generic(title) for title in titles):
+        return
+    for i, t in enumerate(starts[1:], 1):
+        if numbered:
+            anchor = min(local, key=lambda c: abs(c["start"] - t))["start"]
+            if starts[i-1] < anchor < report["duration"] and abs(anchor - t) <= .15:
+                starts[i] = anchor
+                continue
+        if t <= starts[i-1] or not quiet_boundary(path, t):
+            return
+    return dict(asin=asin, starts=starts, titles=titles)

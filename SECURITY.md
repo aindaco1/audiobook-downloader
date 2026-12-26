@@ -24,7 +24,7 @@ The engine checks candidate M4Bs before indexing. It excludes hidden paths, link
 
 Use [Manage Soulseek Account](docs/user-guide.md#soulseek-account) in the app or the [terminal account menu](docs/terminal.md#soulseek-account). The Mac app and terminal use the same Keychain entry. Automatic app connections never prompt for Keychain access. A replacement or import requires a successful login and reply without sharing. Forgetting the shared login disables Soulseek across all clients. It preserves the remote account and any separate legacy terminal entry.
 
-Audiobookshelf comparisons are opt-in. The server address, library ID and API key share a separate Keychain item. The client requires HTTPS outside loopback, refuses redirects and writes to the server only on confirmed sync. Treat scan results and recording history as private library data.
+Audiobookshelf comparisons are opt-in. The server address, library ID and API key share a separate Keychain item. The client requires HTTPS outside loopback and refuses redirects. Server writes require a confirmed selection or explicit automatic sync for verified saves. Disconnecting cancels pending writes. Treat scan results, pending updates and recording history as private library data.
 
 Preferences, active and completed wishes, exported CSV files, queue rows, recent results, provider identifiers and partial transfers can disclose reading history. See the [storage map](docs/cli-app-contract.md#local-state). Keep those files private. Avoid sharing terminal history, screenshots with usernames, copied links or raw JSON. A separate `M4B_HOME` does not isolate Keychain or the default Desktop folder.
 

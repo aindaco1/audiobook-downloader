@@ -20,10 +20,72 @@ from net import Problem
 import preferences
 import repair
 import repair_history
+from select_books import Book
 import speech_check as speech
 
 
 class Checks(unittest.TestCase):
+    def test_visible_genres_unicode_and_private_logline_survive_another_pass(self):
+        line = "Two stranded pilots have one orbit to find their way home."
+        tags = {"©nam": ["Orbit"], "©gen": ["Fantasy; Fiction"], "aART": ["Renée"],
+                "©ART": ["Rene\u0301e"], meta.ORIGINAL_GENRE: [b"Spoken Word", b"Ficcion"],
+                "desc": [line + " Their ship is losing oxygen."]}
+        def fix(tags):
+            tags = meta.apply(repair.normalize(tags, author="Rene\u0301e"), 600)
+            meta.audiobookshelf(tags)
+            return tags
+        with patch("book_metadata.work", return_value={"logline": line}):
+            updated = fix(tags)
+            self.assertEqual(updated["©ART"], updated["aART"])
+            self.assertEqual(updated["©ART"], ["Renée"])
+            self.assertEqual(updated["©gen"], tags["©gen"])
+            self.assertEqual(updated[meta.ORIGINAL_GENRE], [b"Fantasy", b"Fiction"])
+            self.assertEqual(updated[meta.LOGLINE], [line.encode()])
+            self.assertEqual(updated["©cmt"], [line])
+            self.assertEqual(updated["desc"], tags["desc"])
+            self.assertEqual(fix(updated), updated)
+            self.assertEqual(fix({"©gen": ["Spoken Word"], meta.ORIGINAL_GENRE: [b"History"]})["©gen"],
+                             ["History"])
+
+    def test_lettered_chapters_named_parts_and_isolated_numbers(self):
+        cues = [(10, "Chapter one"), (110, "Chapter 2"), (165, "Chapter 2A"),
+                (230, "Chapter 3"), (340, "Chapter 4")]
+        self.assertEqual(speech.spoken_plan(cues, 420, "en")["titles"][3], "Chapter 2A")
+        for wrong in ("Chapter 1A", "Chapter 2B", "Chapter 3A"):
+            self.assertIsNone(speech.spoken_plan(cues[:2]+[(165, wrong)]+cues[3:], 420, "en"))
+        cues = [(12, "Part 1. The House. Chapter One"), (105, "Chapter two"),
+                (214, "Part 2. The River. Chapter one."), (317, "Chapter two")]
+        self.assertEqual(speech.spoken_plan(cues, 400, "en")["titles"][-1], "Part 2 · Chapter 2")
+        cues = {12: "One", 105: "2", 217: "Three", 330: "Four"}
+        def discover():
+            return speech.discover_plan(list(cues), 400, "en",
+                                        lambda t, length: cues[t]+("." if length == 2 else ". Another day."))
+        self.assertEqual(discover()["starts"], [0, *cues])
+        for wrong in ("There. 3", "Three people", "4"):
+            cues[217] = wrong
+            self.assertIsNone(discover())
+
+    def test_catalog_preserves_local_anchors_and_checks_new_starts(self):
+        asin = "B123456789"
+        report = dict(duration=10800, chapters=repair.timed_chapters(
+            [(0, "Chapter 1"), (3600.06, "Chapter 2"), (7199.96, "Chapter 3")], 10800))
+        data = dict(asin=asin, isAccurate=True, runtimeLengthMs=10800000, chapters=[
+            dict(startOffsetMs=t*1000, lengthMs=n*1000, title=title)
+            for t, n, title in [(0, 40, "Opening"), (40, 3560, "Chapter 1"),
+                                (3600, 3600, "Chapter 2"), (7200, 3600, "Afterword ")]])
+        with patch("chapters.table", return_value=data), patch("chapters.quiet_boundary", return_value=True) as gap:
+            def recover():
+                return chapters.recover("x", {"asin": [asin]}, report, self.fail)
+            plan = recover()
+            self.assertEqual(plan["starts"], [0, 40, 3600.06, 7199.96])
+            self.assertEqual(plan["titles"][-1], "Afterword")
+            gap.assert_called_once_with("x", 40)
+            gap.return_value = False
+            self.assertIsNone(recover())
+            gap.return_value = True
+            report["chapters"][1]["title"] = "Parting Ways"
+            self.assertIsNone(recover())
+
     def test_description_aliases_series_and_real_subtitles(self):
         line = r"A pilot returns.\r\n\nHer team has vanished."
         tags = {"©nam": ["Orbit"], "©ART": ["A. Writer"], "©grp": ["A Writer"],
@@ -189,16 +251,19 @@ class LibraryScan(unittest.TestCase):
     def test_join_review_uses_verified_packets(self):
         old = repair.packet_hash(self.path)
         with patch("repair.spoken_review", return_value=({"chapters": dict(starts=[0, 1], titles=["One", "Two"])}, False)):
-            updated, report = join_audio.review_join(self.path, audio.inspect(self.path), dict(MP4(self.path).tags), print)
+            updated, report = join_audio.review_join(self.path, audio.inspect(self.path), dict(MP4(self.path).tags), Mock())
         self.assertEqual([c["title"] for c in report["chapters"]], ["One", "Two"])
         self.assertEqual(repair.packet_hash(updated), old)
 
-    def test_audiobookshelf_read_then_explicit_sync_and_readback(self):
+    def shelf_item(self, **metadata):
         server = shelf.Server("https://example.invalid", "lib", "fixture")
         item = dict(id="abc", libraryId="lib", relPath="Ann Li/Orbit.m4b", mediaType="book",
                     media=dict(duration=2, audioFiles=[dict(metadata=dict(filename="Orbit.m4b", size=self.path.stat().st_size))],
-                               metadata=dict(authors=[dict(name="Ann Li")], title="Orbit", subtitle="null",
-                                             series=[dict(name="Ann Li")]), chapters=[]))
+                               metadata=dict(authors=[dict(name="Ann Li")], title="Orbit", **metadata), chapters=[]))
+        return server, item
+
+    def test_audiobookshelf_read_then_explicit_sync_and_readback(self):
+        server, item = self.shelf_item(subtitle="null", series=[dict(name="Ann Li")])
         writes = []
         def api(route, method="GET", body=None):
             if route.startswith("libraries/"):
@@ -224,6 +289,133 @@ class LibraryScan(unittest.TestCase):
             self.assertIsNone(self.call()["audit"][0].get("syncToken"))
             server.index.append(item)
             self.assertIn("unique", self.call()["audit"][0]["server"])
+
+    def test_author_folder_source_needs_full_path_on_index_and_readback(self):
+        server, item = self.shelf_item()
+        item.update(relPath="Orbit.m4b", isFile=True, path="/books/Ann Li/Orbit.m4b")
+        other = dict(item, id="other", path="/books/Jo Ann Li/Orbit.m4b")
+        report = audio.inspect(self.path)
+        with patch.object(server, "call", return_value=item) as get:
+            server.index = [other]
+            self.assertEqual(shelf.check(server, self.path, report), (shelf.NOT_INDEXED, None))
+            get.assert_not_called()
+            server.index.append(item)
+            _, token = shelf.check(server, self.path, report)
+            self.assertTrue(token)
+            get.return_value = dict(item, path=other["path"])
+            self.assertEqual(shelf.check(server, self.path, report, token), (shelf.STALE, None))
+            self.assertEqual(get.call_count, 2)
+            server.index.append(dict(item, id="copy"))
+            self.assertEqual(shelf.check(server, self.path, report), (shelf.NOT_INDEXED, None))
+
+    def test_automatic_sync_waits_for_index_and_rechecks_local_and_remote_state(self):
+        server, item = self.shelf_item()
+        size = self.path.stat().st_size
+        writes = []
+        def api(route, method="GET", body=None):
+            if method == "GET":
+                return deepcopy(item)
+            writes.append((route, method))
+            item["media"]["metadata"].update(body["metadata"])
+
+        (self.home/"audiobookshelf.on").touch()
+        report = audio.inspect(self.path)
+        self.assertIsNone(shelf.enqueue(self.path, report))
+        self.assertTrue(self.call("automatic", automatic=True)["shelfAutomatic"])
+        server.index = []
+        with patch.object(server, "call", api), patch.object(shelf, "account", return_value=server), \
+             patch("wishlist.fulfill") as fulfill:
+            engine.report(self.path, report)
+            self.call()
+            self.assertFalse(shelf.pending().exists())
+            result = engine.report(self.path, report, "Repaired and verified", saved_digest=repair.file_hash(self.path))
+            self.assertEqual(result["facts"]["Audiobookshelf"], shelf.QUEUED)
+            self.assertIn("1 waiting", engine.run({"action": "shelf-sync"})["shelfSummary"])
+            server.index = [item]
+            item["media"]["audioFiles"][0]["metadata"]["size"] += 1
+            self.assertIn("1 waiting", shelf.flush()["shelfSummary"])
+            self.assertFalse(writes)
+            item["media"]["audioFiles"][0]["metadata"]["size"] = size
+            self.assertIn("1 in sync", shelf.flush()["shelfSummary"])
+            self.assertEqual(writes, [("items/abc/media", "PATCH")])
+            self.assertFalse(list(shelf.pending().glob("*.json")))
+            item["media"]["metadata"].pop("description")
+            shelf.enqueue(self.path, report)
+            self.path.touch()
+            self.assertIn("1 to review", shelf.flush()["shelfSummary"])
+            shelf.enqueue(self.path, report)
+            item["media"]["metadata"]["subtitle"] = "A Real Subtitle"
+            self.assertIn("1 to review", shelf.flush()["shelfSummary"])
+            self.assertEqual(len(writes), 1)
+            fulfill.assert_not_called()
+            shelf.enqueue(self.path, report)
+            self.call("automatic", automatic=False)
+            self.assertFalse(list(shelf.pending().glob("*.json")))
+            self.assertEqual(shelf.flush(), {})
+
+    def test_server_genres_only_replace_empty_or_format_labels(self):
+        tags = {"©nam": ["Orbit"], "©ART": ["Ann Li"], "©gen": ["Fiction; Fantasy"]}
+        metadata = dict(authors=[dict(name="Ann Li")], title="Orbit")
+        for genres in ([], ["Spoken Word"], ["Audiobook"], ["History"], ["Drama", "Fiction"]):
+            metadata["genres"] = genres
+            changes = shelf.differences(tags, dict(chapters=[]), dict(metadata=metadata))
+            if genres in (["History"], ["Drama", "Fiction"]):
+                self.assertEqual(changes, {})
+            else:
+                self.assertEqual(changes, {"metadata": {"genres": ["Fiction", "Fantasy"]}})
+
+    def test_only_verified_saves_queue_and_reconnecting_cancels_pending_sync(self):
+        server = shelf.Server("https://example.invalid", "lib", "fixture")
+        server.index = []
+        with patch("keyring.backends.macOS.Keyring"), patch.object(shelf.Server, "items", return_value=[]):
+            args = dict(url="https://example.invalid", libraryID="lib", password="fixture", automatic=True)
+            self.call("connect", **args)
+            with patch.object(shelf, "account", return_value=server), patch("wishlist.fulfill", return_value=[]) as fulfill:
+                client = Mock(transfer_book=None, workspace=None)
+                book = Book("Orbit", "Ann Li")
+                report = audio.inspect(self.path)
+                with patch("book_actions.fix", side_effect=Problem("repair failed")):
+                    engine.finish_download(client, book, self.path, report, self.fail, True)
+                self.assertFalse(shelf.pending().exists())
+                row, = self.call()["audit"]
+                self.call("repair", selected={row["id"]: ""})
+                entry, = shelf.pending().glob("*.json")
+                self.assertEqual(preferences.read(entry, {})["digest"], repair.file_hash(self.path))
+                fulfill.assert_not_called()
+                engine.finish_download(client, book, self.path, audio.inspect(self.path), self.fail, False)
+                fulfill.assert_called_once()
+                self.assertEqual(list(shelf.pending().glob("*.json")), [entry])
+            previous = shelf.automatic()
+            self.call("connect", **dict(args, libraryID="different"))
+            self.assertNotEqual(previous, shelf.automatic())
+            self.assertFalse(entry.exists())
+
+    def test_automatic_sync_verifies_chapter_readback_and_stops_on_changed_server(self):
+        markers = repair.timed_chapters([(0, "Opening"), (1, "Main text")], 2)
+        tags = {"©nam": ["Orbit"], "©ART": ["Ann Li"]}
+        copy = self.home/"review.m4b"
+        repair.write_copy(self.path, copy, tags, markers, "eng", True)
+        copy.replace(self.path)
+        server, item = self.shelf_item()
+        item["relPath"] = "Ann Li"
+        item["media"]["chapters"] = [dict(start=0, end=2, title="Chapter 1")]
+        server.index = [item]
+        (self.home/"audiobookshelf.on").touch()
+        shelf.configure(True)
+        report = audio.inspect(self.path)
+        with patch.object(shelf, "account", return_value=server), patch.object(server, "call") as api:
+            shelf.enqueue(self.path, report)
+            api.side_effect = [item, dict(item, updatedAt=10)]
+            self.assertIn("1 to review", shelf.flush()["shelfSummary"])
+            self.assertEqual(api.call_count, 2)
+            shelf.enqueue(self.path, report)
+            api.side_effect = [item, item, None, item]
+            self.assertIn("1 to review", shelf.flush()["shelfSummary"])
+            expected = [dict(c, id=i) for i, c in enumerate(markers)]
+            api.assert_any_call("items/abc/chapters", "POST", {"chapters": expected})
+            shelf.enqueue(self.path, report)
+            api.side_effect = [item, item, None, dict(item, media=dict(item["media"], chapters=expected))]
+            self.assertIn("1 in sync", shelf.flush()["shelfSummary"])
 
     def test_server_chapters_need_safe_local_markers_and_generic_server_labels(self):
         report = dict(duration=180, warnings=[], chapters=[dict(start=0, end=180, title="Arrival")])

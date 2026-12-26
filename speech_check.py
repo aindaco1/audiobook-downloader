@@ -12,7 +12,9 @@ MEDIA = Path(sys.executable).parent.parent / "Media"
 MODEL = MEDIA / "ggml-base.bin"
 SPEECH = MEDIA / "lib/libSpeech.dylib"
 WEIGHTS = Path.home() / ".cache/whisper/base.pt"
-HEADING = re.compile(r"^\s*(?:(?:book|libro|part|parte)\s+(\w+)[\s.,:–—-]+)?(chapter|cap[ií]tulo)[\s.:–—-]+(\w+(?:[- ]\w+)?)", re.I)
+HEADING = re.compile(r"^\s*(?:(?:book|libro|part|parte)\s+(\w+)[\s.,:–—-]+"
+                     r"(?:(?!(?:chapter|cap[ií]tulo)\b)[^\W\d_]+[ .,:–—-]+){0,6})?"
+                     r"(chapter|cap[ií]tulo)[\s.:–—-]+(\w+(?:[- ]\w+)?)", re.I)
 WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 SPANISH = "cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte".split()
 TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
@@ -83,7 +85,7 @@ def pauses(path, level, seconds, duration):
 def candidates(path, duration, *, tapes=False):
     """Bound the number of clips. A short book heading can precede a longer pause."""
     level, minimum = (-29, .6) if tapes else (-39, 1.5)
-    gaps = [(start, end) for start, end in pauses(path, level, minimum, duration) if 1 < end < duration - 10]
+    gaps = [(start, end) for start, end in pauses(path, level, minimum, duration) if 1 < end < duration - 4]
     clips = set()
     for i, (start, end) in enumerate(gaps):
         if tapes:
@@ -98,6 +100,10 @@ def candidates(path, duration, *, tapes=False):
             clips.add(end)
             if i and start - gaps[i-1][1] < 4:
                 clips.add(gaps[i-1][1])
+    if tapes and len(clips) < 300:
+        # A part heading can run directly into the chapter announcement.
+        longest = sorted((a-b, b) for a, b in gaps if b-a >= 3.5 and b not in clips)
+        clips.update(end for _, end in longest[:min(30, 300-len(clips))])
     return [0] + [round(end - .3, 3) for end in sorted(clips)] if len(clips) <= 300 else []
 
 
@@ -107,7 +113,9 @@ def headings(clips):
             lang = "es" if heading[2].lower().startswith("cap") else "en"
             division = (number(heading[1]) or 0) if heading[1] else None
             part = bool(re.match(r"\s*part(?:e)?\b", cue, re.I))
-            yield start, (lang, number(heading[3]), division, part)
+            lettered = re.fullmatch(r"(\d+)([a-z])", heading[3].split()[0], re.I)
+            n = int(lettered[1]) if lettered else number(heading[3])
+            yield start, (lang, n, division, part, lettered[2].upper() if lettered else "")
 
 
 def spoken_plan(clips, duration, language):
@@ -117,11 +125,12 @@ def spoken_plan(clips, duration, language):
     parts = None
     resets = None
     spanish = language == "es"
-    for start, (lang, n, division, part) in headings(clips):
+    suffix = ""
+    for start, (lang, n, division, part, letter) in headings(clips):
         # Overlapping clips can hear "Book III. Chapter 19." and then just "Chapter 19."
         if lang != language:
             return
-        if starts and n == previous and division is None:
+        if starts and (n, letter) == (previous, suffix) and division is None:
             gap = start - starts[-1]
             if " · " in titles[-1] and 0 < gap < 6:
                 continue
@@ -131,7 +140,7 @@ def spoken_plan(clips, duration, language):
                 continue
         if starts and start - starts[-1] < 15:
             return
-        label = ("Capítulo " if spanish else "Chapter ") + str(n)
+        label = ("Capítulo " if spanish else "Chapter ") + str(n) + letter
         if division is not None:
             if division != book+1 or (parts is not None and part != parts):
                 return
@@ -147,9 +156,13 @@ def spoken_plan(clips, duration, language):
         elif parts or resets:
             prefix = ("Parte" if spanish else "Part") if parts else ("Libro" if spanish else "Book")
             label = f"{prefix} {book} · {label}"
-        if n != previous + 1:
+        if letter:
+            expected = chr(ord(suffix) + 1) if suffix else "A"
+            if not previous or n != previous or letter != expected or division is not None:
+                return
+        elif n != previous + 1:
             return
-        previous = n
+        previous, suffix = n, letter
         starts.append(start)
         titles.append(label)
     if len(starts) < 4 or starts[0] > 600 or duration - starts[-1] > duration / 3:
@@ -162,8 +175,9 @@ def spoken_plan(clips, duration, language):
 
 
 END = re.compile(r"^(?:this concludes (?:the |our )?(?:reading|recording|production)|"
+                 r"this has been (?:a|an) .{1,55} (?:production|presentation)\b|"
                  r"the end[.! ,]+you(?:['’]ve| have) been listening|you have been listening to )", re.I)
-PREVIEW = re.compile(r"^(?:(?:please )?(?:enjoy|listen to) (?:a |this |an )?(?:free )?(?:preview|sample|excerpt)|"
+PREVIEW = re.compile(r"^(?:and now[,.]? )?(?:(?:please )?(?:enjoy|listen to) (?:a |this |an )?(?:free )?(?:preview|sample|excerpt)|"
                      r"(?:a |an )?(?:preview|sample|excerpt) (?:of|from)|publisher[’']?s? preview)\b", re.I)
 
 
@@ -190,11 +204,32 @@ def discover_plan(starts, duration, language, cue):
     return sequence(clips, duration, language, cue)
 
 
+def isolated_numbers(clips, language, cue):
+    """Require the same number alone in a short clip and at the start of the longer one."""
+    def isolated(text):
+        words = text.strip(" .,!?:").casefold().replace("-", " ").split()
+        if (len(words) == 1 and (words[0].isdecimal() or words[0] in WORDS + SPANISH + TENS)
+                or len(words) == 2 and words[0] in TENS and words[1] in WORDS[1:10]):
+            return number(" ".join(words))
+
+    prefix = "Capítulo" if language == "es" else "Chapter"
+    for start, text in clips:
+        n = isolated(re.split(r"[.,!?:]", text, 1)[0])
+        if n is not None and n == isolated(cue(start, 2)):
+            yield start, f"{prefix} {n}"
+
+
+def read_sequence(clips, duration, language, cue):
+    if not any(headings(clips)):
+        clips = isolated_numbers(clips, language, cue)
+    return spoken_plan(clips, duration, language)
+
+
 def sequence(clips, duration, language, cue):
     starts = [t for t, _ in clips]
-    plan = spoken_plan(clips, duration, language)
+    plan = read_sequence(clips, duration, language, cue)
     heard = list(headings(clips))
-    if not heard:
+    if not plan and not heard:
         return
     # A short heading can disappear into the following sentence. Each retry
     # must stand on its own and agree with every previously heard number.
@@ -422,7 +457,7 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
             limit = (plan["starts"][plan["titles"].index("Closing Credits")]
                      if "Closing Credits" in plan["titles"] else duration)
             clips = [(t, cue(t, 9)) for t in plan["starts"] if t < limit]
-            check = spoken_plan(clips, limit, lang)
+            check = read_sequence(clips, limit, lang, cue)
             if not check or check["starts"] != [t for t, name in zip(plan["starts"], plan["titles"])
                                                 if name not in ("Closing Credits", "Publisher Preview", "Epilogue", "Epílogo")]:
                 plan = None

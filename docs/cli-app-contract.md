@@ -6,8 +6,9 @@
 
 | Action | Important inputs | Final response |
 | --- | --- | --- |
-| `settings` | None | Effective `settings`, Soulseek `enabled` and optional `shelfConnected` |
-| `maintenance` | `command` of scan, repair, sync, connect or disconnect | Optional `audit`, `auditSummary`, `shelfConnected` and `refreshed` |
+| `settings` | None | Effective `settings`, Soulseek `enabled` and optional `shelfConnected` and `shelfAutomatic` |
+| `maintenance` | `command` of scan, repair, sync, connect, automatic or disconnect | Optional `audit`, `auditSummary`, `shelfConnected`, `shelfAutomatic` and `refreshed` |
+| `shelf-sync` | None | Optional `shelfSummary` for pending automatic updates |
 | `wishlist` | `command` of list, add, remove, clear, clearCompleted, import or export. Add takes `title` and optional `author`. Remove takes `wish`. CSV commands take `path`. | Active `wishes`, optional `completedWishes` and CSV summary in `message` |
 | `find` | `field`, `query`, `expanded`. Optional `sources`, author filter, `literal`, `queue`, `wishID` and legacy `page` | `books`, `ticket`, `hidden`, `more`, `warnings` and optional `recommendedID` |
 | `saved` | Optional `wish` or exact BitTorrent `release` | Same result envelope for local listings |
@@ -57,7 +58,9 @@ The packaged engine also uses a private `--speech-check` subprocess for one loca
 
 A scan takes optional boolean `force`. Each audit row has an opaque `id`, display `title`, string array `issues`, booleans `review` and `repairable`, and optional `server` and `syncToken` strings. Repair and sync take a `selected` map keyed by row ID. Values are empty strings for local repair and the displayed row's token for sync. Selection replies replace just the selected rows. The optional `refreshed` array contains local reports with zero transfer bytes. Maintenance cannot fulfill wishes.
 
-Connect takes `url`, `libraryID` and `password` (API key) over stdin. Disconnect removes the Keychain entry. The optional `Audiobookshelf` fact describes a comparison. Only explicit sync can write server metadata or chapters.
+Connect takes `url`, `libraryID`, `password` (API key) and an optional boolean `automatic` over stdin. Automatic sync defaults off. The `automatic` command takes the same boolean for a connected library. Turning it off or disconnecting cancels pending updates. Disconnect also removes the Keychain entry.
+
+The optional `Audiobookshelf` fact describes a comparison or queued update. Only verified Mac app downloads and verified repairs inside the library can queue automatic updates. The app checks for pending work once a minute while idle and online. The engine rechecks the file digest, reads its tags and chapters, confirms the same server changes as a manual sync and reads back the result. Scans never queue work. Sync has no transfer or wishlist authority.
 
 ## Soulseek account
 
@@ -82,7 +85,8 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 | Relative path | Owner and use |
 | --- | --- |
 | `library-scan.json`, `Repair History/` | Private scan index and verified recording corrections. Regenerable, never transfer evidence. |
-| `audiobookshelf.on` | Empty opt-in flag. Connection details live in a separate Keychain item. |
+| `audiobookshelf.on` | A connection flag. Empty or JSON null means manual sync. Automatic sync uses a random ID specific to this opt-in. Connection details live in Keychain. |
+| `Shelf Sync/*.json` | Private pending updates with the opt-in ID, file path, stamp, digest, creation time and chapter report. |
 | `settings.json` | Swift writes preferences atomically. Python validates types and absolute paths. |
 | `book-metadata.json` | Optional private array of work overrides. See [terminal guide](terminal.md#private-book-metadata). |
 | `wishlist.json` and `wishlist.lock` | Shared locked edit path. Optional `completedAt` in Unix seconds marks completed wishes. An internal `reopened` flag exempts a reactivated wish from historical completion. `saved.json` can supply the initial shortlist. |

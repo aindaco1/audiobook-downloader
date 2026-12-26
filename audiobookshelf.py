@@ -1,29 +1,59 @@
-"""Optional Audiobookshelf comparison. Writes require a selected, unchanged diff."""
+"""Compare and recheck a safe diff before a selected or opted-in server update."""
 import hashlib
 import json
 import math
+from pathlib import Path
 import re
+import time
 import unicodedata
+import uuid
 from urllib.parse import urlsplit
 
 from mutagen import MutagenError
 from mutagen.mp4 import MP4
 import requests
 
+import audio
 import book_metadata as meta
 import chapters
 import library
 from net import Problem
 import preferences
+import repair
 from select_books import norm
 
 MATCH = "Audiobookshelf matches"
 SERVICE = "Audiobook Downloader - Audiobookshelf"
 UNAVAILABLE = "Audiobookshelf unavailable. Check the address, library ID and API key."
+NOT_INDEXED = "No unique Audiobookshelf file. Rescan the server library."
+STALE = "Audiobookshelf file differs. Rescan the server library."
+QUEUED = "Queued for automatic sync"
 
 
 def enabled():
     return (preferences.HOME / "audiobookshelf.on").is_file()
+
+
+def automatic():
+    # Older connections have an empty flag and remain comparison-only.
+    value = preferences.read(preferences.HOME / "audiobookshelf.on", None)
+    return value if isinstance(value, str) and re.fullmatch("[0-9a-f]{32}", value) else None
+
+
+def pending():
+    return preferences.HOME / "Shelf Sync"
+
+
+def configure(auto):
+    if not enabled() or type(auto) is not bool:
+        raise Problem("Connect to Audiobookshelf before changing automatic sync.")
+    if auto == bool(automatic()):
+        return
+    # Rotate the consent ID so outstanding work cannot move to another server.
+    preferences.save_json(preferences.HOME / "audiobookshelf.on", uuid.uuid4().hex if auto else None)
+    if not auto:
+        for entry in pending().glob("*.json"):
+            entry.unlink(missing_ok=True)
 
 
 def account(request=None):
@@ -37,15 +67,21 @@ def account(request=None):
         if request is None:
             return Server(**json.loads(vault.get_password(SERVICE, "library")))
         if request["command"] == "disconnect":
+            if enabled():
+                configure(False)
             if vault.get_password(SERVICE, "library") is not None:
                 vault.delete_password(SERVICE, "library")
             flag.unlink(missing_ok=True)
             return
         data = {k: request[k].strip() for k in ("url", "libraryID", "password")}
         Server(**data).items()
+        if enabled():
+            configure(False)
         vault.set_password(SERVICE, "library", json.dumps(data))
         flag.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         flag.touch(mode=0o600)
+        if request.get("automatic") is True:
+            configure(True)
     except Problem:
         raise
     except Exception:
@@ -73,6 +109,9 @@ def differences(tags, report, media):
     if (len(series) == 1 and norm(series[0]["name"]) == norm(author)
             and not meta.first(tags, meta.FREE+"SERIES") and not series[0].get("sequence")):
         values["series"] = []
+    genres = meta.subjects(tags.get("©gen", []))
+    if genres and not meta.subjects(current.get("genres") or []):
+        values["genres"] = genres
     description = current.get("description") or ""
     if not description and (line := meta.first(tags, "desc")) and meta.english_line(line):
         values["description"] = meta.clean_description(line)
@@ -130,34 +169,43 @@ class Server:
             self.index = data["results"]
         return self.index
 
-    def compare(self, path, report, tags, approved=None):
+    def compare(self, path, report, tags, approved=None, current=None):
         def canonical(text):
             return unicodedata.normalize("NFC", text)
-        relative = path.relative_to(library.root())
-        candidates = {canonical(relative.as_posix()), canonical(relative.parent.as_posix())}
-        matches = [i["id"] for i in self.items() if canonical(i["relPath"]) in candidates and not i.get("isMissing")]
+        relative = Path(canonical(path.relative_to(library.root()).as_posix()))
+        def same_path(item):
+            name = canonical(item["relPath"])
+            if name in (relative.as_posix(), relative.parent.as_posix()):
+                return True
+            # Each author can be a separate source folder within the same library.
+            # In that layout relPath loses the author. Require the full suffix too.
+            return (item.get("isFile") is True and name == relative.name
+                    and canonical(item.get("path", "")).endswith("/" + relative.as_posix()))
+        matches = [i["id"] for i in self.items() if not i.get("isMissing") and same_path(i)]
         if len(matches) != 1 or not re.fullmatch(r"[\w-]+", matches[0]):
-            raise Problem("No unique Audiobookshelf file. Rescan the server library.")
+            raise Problem(NOT_INDEXED)
         route = "items/" + matches[0]
         item = self.call(route+"?expanded=1")
         media = item["media"]
         files = media["audioFiles"]
-        if (item["id"] != matches[0] or item.get("libraryId") != self.library or canonical(item["relPath"]) not in candidates
-                or item.get("isMissing") or item.get("mediaType") != "book" or len(files) != 1
+        if (item["id"] != matches[0] or item.get("libraryId") != self.library or not same_path(item)
+                or item.get("isMissing") or item.get("isInvalid") or item.get("mediaType") != "book" or len(files) != 1
                 or canonical(files[0]["metadata"]["filename"]) != canonical(path.name)
                 or files[0]["metadata"]["size"] != path.stat().st_size
                 or not math.isclose(media["duration"], report["duration"], abs_tol=.1)):
-            raise Problem("Audiobookshelf file differs. Rescan the server library.")
+            raise Problem(STALE)
         changes = differences(tags, report, media)
         if not changes:
             return MATCH, None
-        state = [self.base, self.library, item["id"], item.get("updatedAt"), media["metadata"],
+        state = [self.base, self.library, item["id"], item.get("updatedAt"), files[0]["metadata"], media["metadata"],
                  media.get("chapters"), changes]
         token = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
         if approved:
             if approved != token:
                 raise Problem("Server details changed. Scan again before syncing.")
             for key, data in changes.items():
+                if current and not current():
+                    raise Problem("File or connection changed. Scan again before syncing.")
                 if key == "metadata":
                     self.call(route+"/media", "PATCH", {key: data})
                 else:
@@ -169,11 +217,73 @@ class Server:
         return "Audiobookshelf differs · " + ", ".join(fields), token
 
 
-def check(server, path, report, approved=None):
+def check(server, path, report, approved=None, current=None):
     try:
         server = server or account()
-        return server.compare(path, report, MP4(path).tags or {}, approved)
+        return server.compare(path, report, MP4(path).tags or {}, approved, current)
     except Problem as error:
         return str(error), None
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OSError, MutagenError):
         return "Could not confirm the Audiobookshelf edition.", None
+
+
+def enqueue(path, report, digest=None):
+    """Only verified saves reach this point. A server outage must not fail the save."""
+    try:
+        consent = automatic()
+        if not consent or path.is_symlink() or not path.resolve().is_relative_to(library.root().resolve()):
+            return
+        stamp = library.media_stamp(path)
+        digest = digest or repair.file_hash(path)
+        if stamp != library.media_stamp(path):
+            raise Problem("File changed before sync. Scan the library.")
+        key = hashlib.sha256((str(path) + digest).encode()).hexdigest()
+        summary = {k: report[k] for k in ("chapters", "duration", "warnings")}
+        preferences.save_json(pending() / (key + ".json"), dict(
+            path=str(path), stamp=stamp, digest=digest, report=summary, consent=consent, created=time.time()))
+        return QUEUED
+    except (OSError, Problem, ValueError, KeyError):
+        return "Could not queue Audiobookshelf sync. Scan the library."
+
+
+def flush():
+    """Retry delayed indexing across app launches. Never write from a scan or a stale selection."""
+    consent = automatic()
+    if not consent:
+        return {}
+    synced = review = waiting = 0
+    server = account()
+    if not server:
+        return {}
+    server.items()
+    for entry in sorted(pending().glob("*.json")):
+        try:
+            job = preferences.read(entry, {})
+            path = Path(job["path"])
+            def current():
+                return (job["consent"] == consent == automatic() and not path.is_symlink()
+                        and path.resolve().is_relative_to(library.root().resolve())
+                        and list(library.media_stamp(path)) == job["stamp"])
+
+            if not current():
+                raise Problem("File or connection changed.")
+            status, token = check(server, path, job["report"])
+            if token:
+                if repair.file_hash(path) != job["digest"] or not current():
+                    raise Problem("File changed.")
+                # Only write the diff reconstructed from the verified file itself.
+                status, _ = check(server, path, audio.inspect(path), token, current)
+            if status == MATCH:
+                synced += 1
+            elif status in (NOT_INDEXED, STALE, UNAVAILABLE) and time.time() - job["created"] < 86400:
+                waiting += 1
+                continue
+            else:
+                review += 1
+        except (Problem, KeyError, TypeError, ValueError, IndexError, MutagenError):
+            review += 1
+        except OSError:
+            waiting += 1
+            continue
+        entry.unlink(missing_ok=True)
+    return dict(shelfSummary=f"{synced} in sync · {waiting} waiting · {review} to review in Scan & Repair")

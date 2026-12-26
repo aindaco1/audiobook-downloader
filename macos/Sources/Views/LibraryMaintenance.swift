@@ -8,9 +8,10 @@ struct LibraryMaintenance: View {
     @State private var url = ""
     @State private var libraryID = ""
     @State private var password = ""
+    @State private var automatic = false
     @State private var confirmation: String?
 
-    private var busy: Bool { store.foregroundBusy || store.transferring }
+    private var busy: Bool { store.foregroundBusy || store.transferring || store.activities[.shelfSync] != nil }
 
     private func run(_ command: String, _ args: [String: Any] = [:]) {
         guard !busy else { return }
@@ -81,7 +82,14 @@ struct LibraryMaintenance: View {
             Divider()
             DisclosureGroup(store.shelfConnected ? "Audiobookshelf connected" : "Audiobookshelf (optional)") {
                 VStack(alignment: .leading) {
-                    Text("Compare files with this server after download, repair or scan. Server writes require a separate selection.")
+                    Toggle("Automatically sync verified downloads and repairs", isOn: Binding(
+                        get: { store.shelfConnected ? store.shelfAutomatic : automatic },
+                        set: { value in
+                            if store.shelfConnected { run("automatic", ["automatic": value]) }
+                            else { automatic = value }
+                        }))
+                    Text(store.activities[.shelfSync]?.message ?? store.shelfSummary ??
+                         "Fill missing details and replace generic chapters. Conflicts stay for review.")
                         .foregroundStyle(.secondary)
                     if store.shelfConnected {
                         Button("Disconnect and remove key") { run("disconnect") }
@@ -91,7 +99,8 @@ struct LibraryMaintenance: View {
                             TextField("Library ID", text: $libraryID)
                             SecureField("API key", text: $password)
                             Button("Connect") {
-                                run("connect", ["url": url, "libraryID": libraryID, "password": password])
+                                run("connect", ["url": url, "libraryID": libraryID, "password": password,
+                                                "automatic": automatic])
                                 password = ""
                             }.disabled(url.isEmpty || libraryID.isEmpty || password.isEmpty)
                         }

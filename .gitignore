@@ -25,5 +25,6 @@ Cache/
 
 library-records.sqlite3*
 Repair History/
+Shelf Sync/
 library-scan.json
 audiobookshelf.on

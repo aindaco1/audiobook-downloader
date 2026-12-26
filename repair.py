@@ -4,6 +4,7 @@ from functools import cache
 import hashlib
 from itertools import zip_longest
 import json
+import math
 import os
 import re
 import shutil
@@ -248,6 +249,21 @@ def movie_clock(source):
     return SourceTags(source).info.sample_rate, None
 
 
+def chapter_clock(scale, duration, edit=None):
+    """Keep QuickTime chapter ticks within signed 32 bits without rounding an audio edit."""
+    ticks = max(math.ceil(duration * scale), edit[1] if edit else 0)
+    if ticks < 2**31:
+        return scale, edit
+    # Only the movie duration uses this clock. The delay is in audio samples.
+    common = math.gcd(scale, edit[1]) if edit else scale
+    minimum = math.ceil(ticks / (2**31 - 1))
+    for divisor in range(minimum, min(common, scale // 1000) + 1):
+        if common % divisor == 0:
+            return scale // divisor, (edit[0], edit[1] // divisor, edit[2]) if edit else None
+    # Some clocks are irreducible. Both indexes and packet timing must still verify.
+    return scale, edit
+
+
 def padded_aac_tail(stream, atoms, movie, media, wanted):
     """Did the muxer extend a partial last AAC frame to its full encoded end?"""
     length, scale = movie[2:]
@@ -343,6 +359,8 @@ def write_audio_language(target, code):
 def write_copy(source, target, tags, chapters, language, remux, *, codec="aac", trim=None):
     if remux:
         timescale, original = movie_clock(source)
+        if chapters:
+            timescale, original = chapter_clock(timescale, chapters[-1]["end"], original)
         # Write both QuickTime text and Nero chapters. No audio encoder runs.
         cmd = ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-y", "-protocol_whitelist", "file",
                "-i", str(source), "-f", "ffmetadata", "-i", "pipe:0", "-map", "0:a:0",
@@ -655,12 +673,16 @@ def normalize(tags, *, title="", author="", reader=""):
     # Keep subject classifications available without allowing duplicate
     # freeform GENRE tags to override the standard iTunes musical genre.
     book_metadata.standardize(updated, [reader])
-    old = updated.pop(book_metadata.FREE+"GENRE", [])
+    extra = updated.pop(book_metadata.FREE+"GENRE", [])
     key = book_metadata.ORIGINAL_GENRE
-    if not tags.get(key) and first("©gen") and norm(first("©gen")) not in ("audiobook", "audiobooks", "audio book"):
-        old = [*old, *(str(g).encode() for g in tags["©gen"])]
-    if old:
-        updated[key] = list(dict.fromkeys([*tags.get(key, []), *old]))
+    # A corrected player genre takes precedence over a stale import backup.
+    visible = book_metadata.subjects(tags.get("©gen", []))
+    saved = book_metadata.subjects(tags.get(key, []))
+    genres = book_metadata.subjects([*(visible or saved), *extra])
+    if not genres:
+        updated.pop(key, None)
+    elif genres != saved or extra:
+        updated[key] = [g.encode() for g in genres]
     return updated
 
 
@@ -819,12 +841,8 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         if plan := recording_labels(recording, before):
             rule = dict(rule, chapters=plan)
     tags = book_metadata.apply(tags, before["duration"], online=lookup, listed_title=title, recording=recording)
-    missing = chapter_names.missing(before)
-    if names and (tracks or missing) and not rule.get("chapters"):
-        import covers
-        progress("Checking published chapter times against this recording…")
-        plan = chapter_names.recover(path, tags, before, covers.catalog_asin)
-        if plan:
+    if names and not rule.get("chapters"):
+        if plan := chapter_names.recover(path, tags, before, progress=progress):
             rule = dict(rule, chapters=plan)
     warnings = []
     speech, extend = spoken_review(path, before, tags, names=names, planned=bool(rule.get("chapters")),

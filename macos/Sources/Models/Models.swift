@@ -138,6 +138,8 @@ struct Event: Decodable {
     var audit: [AuditRow]?
     var auditSummary: String?
     var shelfConnected: Bool?
+    var shelfAutomatic: Bool?
+    var shelfSummary: String?
     var refreshed: [Event]?
     var account: SoulseekAccount?
     var settings: Options?
