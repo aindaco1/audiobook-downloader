@@ -720,7 +720,7 @@ def confirm_credits(tags, credits, seconds, online, warnings):
     return False
 
 
-def spoken_review(path, before, tags, *, names, planned, listen, lookup, progress, warnings):
+def spoken_review(path, before, tags, *, names, planned, listen, lookup, progress, warnings, artwork=False):
     discover = names and not planned and bool(chapter_names.quality(before))
     closing = speech_check.credit_start(before)
     short = names and not planned and speech_check.short_credits(before)
@@ -744,6 +744,9 @@ def spoken_review(path, before, tags, *, names, planned, listen, lookup, progres
     if speech.pop("review", False) and not chapter_names.quality(before):
         warnings.append("Spoken chapter numbers differ. Check the existing chapter markers.")
     credits = speech.pop("credits", None)
+    notice = speech.pop("performance", None)
+    if lookup and notice and not credits:
+        book_metadata.apply_performance(tags, notice, before["duration"], artwork)
     confirmed = confirm_credits(tags, credits, before["duration"], lookup, warnings)
     extend = short and confirmed and credits.get("extend_credits") and not speech.get("chapters")
     if not (listen or automatic):
@@ -856,7 +859,7 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
             rule = dict(rule, chapters=plan)
     warnings = []
     speech, extend = spoken_review(path, before, tags, names=names, planned=bool(rule.get("chapters")),
-                                   listen=listen, lookup=lookup, progress=progress, warnings=warnings)
+                                   listen=listen, lookup=lookup, progress=progress, warnings=warnings, artwork=artwork)
     rule = {**speech, **rule}
     if artwork:
         import covers

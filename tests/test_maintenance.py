@@ -269,8 +269,25 @@ class Checks(unittest.TestCase):
              patch.object(speech, "native_recognizer", return_value=recognize) as recognizer, \
              patch.object(speech, "candidates", return_value=list(statements)):
             self.assertEqual(speech.analyze("", 1600, labels, True)["chapters"]["starts"], list(statements))
+            credit = "Orbit by Ann Li. Read by Robin Day. Performance copyright 1998 by Audio Press."
+            clips = {(0, 24): credit, (1525, 30): credit, (50, 14): "One. Chapter one",
+                     (440, 14): "", (440, 8): "", (800, 9): ""}
+            recognizer.return_value = lambda p, *a: clips.get(p, recognize(p, *a))
+            result = speech.analyze("", 1600, labels, True, title="Orbit", author="Ann Li", check_credits=True)
+            self.assertEqual(result["chapters"]["starts"], list(statements))
+            self.assertEqual(result["performance"], dict(reader="robin day", year="1998"))
             recognizer.return_value = lambda p, *a: "Chapter Six" if p == (440, 9) else recognize(p, *a)
             self.assertNotIn("chapters", speech.analyze("", 1600, labels, True))
+
+    def test_spoken_parts_after_a_long_intro_and_a_split_track_heading(self):
+        gaps = [(700, 701.5), (702, 702.7), (704, 705.5)]
+        with patch.object(speech, "pauses", return_value=gaps):
+            self.assertIn(701.2, speech.candidates("sample", 9000, tapes=True))
+        clips = [(701.2, "Part 1. Sector X-2. Chapter 1."), (2700, "Chapter two"),
+                 (5400, "Chapter three"), (7500, "Chapter four")]
+        self.assertEqual(speech.spoken_plan(clips, 9000, "en")["starts"], [0, 701.2, 2700, 5400, 7500])
+        self.assertIsNone(speech.spoken_plan([(701.2, "Chapter 1"), *clips[1:]], 9000, "en"))
+        self.assertIsNone(speech.spoken_plan([(1200, clips[0][1]), *clips[1:]], 9000, "en"))
 
     def test_credits_cannot_use_another_cast_or_unverified_reader(self):
         tags = {"©nrt": ["Old Name"], "©wrt": ["Old Name"], "©nam": ["Orbit"],

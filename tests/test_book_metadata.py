@@ -147,6 +147,54 @@ class Metadata(unittest.TestCase):
             with patch("covers.lookup", return_value={"product": dict(row, **change)}):
                 self.assertFalse(meta.apply_credits(tags, credits, online=True))
 
+    def test_spoken_performance_can_confirm_a_different_cut_without_its_id(self):
+        from speech_check import performance_credit
+        title = "Orbit The Return"
+        intro = ("Orbit. The Return by Ann Li. Copyright 1981 by Ann Li. "
+                 "Read by Robin Day. Performance copyright 1998 by Audio Press.")
+        def hear(end):
+            return performance_credit(title, "Ann Li", intro, 4500, lambda *args: "Our production of " + end)
+        proof = hear(intro)
+        self.assertEqual(proof, dict(reader="robin day", year="1998"))
+        for word in ("Orbit", "Ann", "Robin", "1998"):
+            self.assertIsNone(hear(intro.replace(word, "Other")))
+        row = dict(title="Orbit", subtitle="The Return", authors=[dict(name="Ann Li")],
+                   narrators=[dict(name="Robin Day")], publisher_name="Audio Press",
+                   runtime_length_min=70, asin="B012345678",
+                   publisher_summary="It has been twenty years since its release. " + LINE + " ℗ 1998 by Audio Press.")
+        source = {"©nam": [title], "©ART": ["Ann Li"]}
+        with patch("covers.lookup", return_value={"products": [row]}), patch("covers.upgrade", return_value=b"art") as art:
+            self.assertIsNone(covers.catalog_product(title, "Ann Li", 4500))
+            for extra in ({"©nrt": ["Other"]}, {"©wrt": ["Other"]}, {"©pub": ["Other"]}, {"asin": ["B987654321"]}):
+                tags = {**source, **extra}
+                meta.apply_performance(tags, proof, 4500, True)
+                self.assertEqual(tags, {**source, **extra})
+            art.assert_not_called()
+            tags = dict(source)
+            meta.apply_performance(tags, proof, 4500, True)
+            meta.audiobookshelf(tags)
+            self.assertEqual(tags["©nam"], ["Orbit"])
+            self.assertEqual(tags[meta.FREE+"SUBTITLE"], [b"The Return"])
+            self.assertEqual(tags["©wrt"], tags["©nrt"])
+            self.assertEqual(tags["©nrt"], ["Robin Day"])
+            self.assertEqual(tags["©pub"], ["Audio Press"])
+            self.assertEqual(tags["©cmt"], tags["desc"])
+            self.assertEqual(tags["desc"], [LINE])
+            self.assertEqual(tags["covr"], [b"art"])
+            self.assertIsNone(chapters.identifier(tags))
+            self.assertNotIn("©day", tags)
+            private = {**source, "©cmt": ["A private synopsis."]}
+            meta.apply_performance(private, proof, 4500, False)
+            self.assertEqual(private["©cmt"], ["A private synopsis."])
+            art.assert_called_once()
+        for rows in ([row, row], [dict(row, publisher_name="Other")], [dict(row, subtitle="Other")],
+                     [dict(row, authors=[])], [dict(row, narrators=[dict(name="Jo Day")])],
+                     [dict(row, publisher_summary="℗ 2002 by Audio Press.")]):
+            with patch("covers.lookup", return_value={"products": rows}):
+                tags = dict(source)
+                meta.apply_performance(tags, proof, 4500, False)
+                self.assertEqual(tags, source)
+
     def test_translation_date_requires_independent_work_evidence_and_stays_fixed(self):
         row = dict(id="Q123", label="Orbit", description="novel by Ann Li")
         credits = dict(narrator="Anna Preston", publisher="Random House Audio",
@@ -453,6 +501,16 @@ class Metadata(unittest.TestCase):
             tags = meta.apply({**self.tags, "©nam":["Orbit: The Return"]}, 3600, online=True)
             self.assertEqual(tags["©day"], ["1981"])
             self.assertEqual(tags["©nam"], ["Orbit: The Return"])
+
+    def test_catalog_restores_only_a_missing_title_separator(self):
+        edition = dict(title="Orbit", subtitle="The Return", authors=[dict(name="Ann Li")],
+                       runtime_length_min=60, narrators=[dict(name="Jo Day")])
+        with patch("book_metadata.published_work", return_value={"year": "1981"}), \
+                patch("covers.lookup", return_value={"products": [edition]}):
+            for title, expected in [("Orbit the Return", "Orbit: The Return"), ("Orbit", "Orbit"),
+                                    ("Orbit! The Return", "Orbit! The Return")]:
+                tags = meta.apply({**self.tags, "©nam": [title]}, 3600, online=True)
+                self.assertEqual(tags["©nam"], [expected])
 
     def test_short_print_title_requires_matching_filename_and_recording(self):
         title = "Orbit: The Return"

@@ -251,7 +251,7 @@ def sentences(value):
     blocks = re.sub(r"<(?:br\b[^>]*|/p)>", "\n", html.unescape(value[:8192]), flags=re.I)
     clean = re.sub(r"<[^>]*>", " ", blocks)
     boundary = (r'(?<!\bMr\.)(?<!Mrs\.)(?<!\bDr\.)(?<!\b[A-Z]\.)'
-                r'(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-ZÁÉÍÓÚÑ¿¡])|[\r\n]+')
+                r'(?:(?<=[.!?])|(?<=[.!?]["”]))\s+(?=[A-ZÁÉÍÓÚÑ¿¡℗©])|[\r\n]+')
     return re.split(boundary, clean)
 
 
@@ -270,11 +270,11 @@ def synopsis(value):
         if (35 <= len(line) <= 240 and line.isprintable() and ending.endswith((".", "!", "?"))
                 and not ending.endswith("..") and not re.search(r"\b[A-Z]\.$", ending)
                 and not line.startswith(('"', '“'))
-                and not re.search(r"https?://|www\.|@|\[|\]|©|\b(?:download|audiobook|narrated|"
+                and not re.search(r"https?://|www\.|@|\[|\]|©|℗|\b(?:download|audiobook|narrated|"
                                   r"unabridged|copyright|bestseller|praise for|read by|performed by|torrent|"
                                   r"one of the most (?:important|acclaimed|celebrated)|^the (?:novel|title) (?:is|was)|"
                                   r"first published|is an? (?:\d+ )?(?:\w+ )?novel|written by|"
-                                  r"^presents the original text|^it was among|^only once in a|"
+                                  r"^presents the original text|^it was among|^only once in a|^it has been .{1,40} years since|"
                                   r"^at last,? one of|^for (?:more than |over )?.{1,30} years,? .{1,40}publish\w*)\b",
                                   line, re.I)
                 and english(line)):
@@ -464,6 +464,42 @@ def apply_credits(tags, credits, *, online):
     return True
 
 
+def catalog_line(row):
+    return synopsis(row.get("publisher_summary")) or synopsis(row.get("merchandising_summary"))
+
+
+def restore_separator(tags, row):
+    """Restore a missing colon only when the file already has the entire catalog title."""
+    title = first(tags, "©nam")
+    main, sub = text(row.get("title")), text(row.get("subtitle"))
+    if (main and valid_subtitle(sub) and not split_title(title)[1] and not first(tags, FREE+"SUBTITLE")
+            and title.casefold() == f"{main} {sub}".casefold()):
+        set_title(tags, title_case(full_title(main, sub)))
+
+
+def apply_performance(tags, notice, seconds, artwork):
+    """A different cut can confirm the performance, but never supplies an ID or timing."""
+    if any(tags.get(k) for k in chapters.ID_FIELDS):
+        return
+    title = full_title(first(tags, "©nam"), first(tags, FREE+"SUBTITLE"))
+    author = first(tags, "©ART")
+    row = covers.performance_product(title, author, **notice)
+    if not row:
+        return
+    credits = dict(narrator=row["narrators"][0]["name"], publisher=row["publisher_name"])
+    if (first(tags, "©pub") not in ("", credits["publisher"])
+            or first(tags, "©wrt") not in ("", credits["narrator"])
+            or not apply_credits(tags, credits, online=True)):
+        return
+    restore_separator(tags, row)
+    if not first(tags, "©cmt") and (line := catalog_line(row)):
+        tags["©cmt"] = [line]
+        tags[LOGLINE] = [line.encode()]
+    if artwork and not tags.get("covr") and row.get("asin"):
+        if image := covers.upgrade(tags, seconds, jacket_asin=row["asin"]):
+            tags["covr"] = [image]
+
+
 def series_title_matches(album, short):
     return bool(norm(short)) and norm(album) in (norm(short), norm("The " + short))
 
@@ -580,6 +616,7 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
         tags[FREE+"SERIES"] = [text(info["series"]).encode()]
         if re.fullmatch(r"\d+(?:\.\d+)?", str(info.get("position"))):
             tags[FREE+"SERIES-PART"] = [str(info["position"]).encode()]
+    restore_separator(tags, edition)
     recording_id(tags, edition.get("asin"))
     readers = edition.get("narrators")
     names = [r.get("name") if isinstance(r, dict) else r for r in readers] if isinstance(readers, list) else []
@@ -587,8 +624,7 @@ def apply(tags, seconds, *, online=False, listed_title="", recording=None, track
         tags["©pub"] = [text(edition["publisher_name"])]
     # Prefer the exact edition, then the work and the last verified English logline.
     if not local:
-        line = (synopsis(edition.get("publisher_summary")) or synopsis(edition.get("merchandising_summary"))
-                or line or synopsis(first(tags, LOGLINE)))
+        line = catalog_line(edition) or line or synopsis(first(tags, LOGLINE))
     had_description = "desc" in tags
     line = descriptions(tags, line)
     if line:

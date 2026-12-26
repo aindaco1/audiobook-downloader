@@ -144,7 +144,7 @@ Existing backups and reused track sets stay in place. If the originals change, a
 
 If the folder is unavailable, reconnect the drive or choose another folder. Joins require a usable location. A downloaded M4B stays unchanged if its backup fails.
 
-**Standardize metadata** splits a book title at the first colon followed by a space. For *Orbit: The Return*, Title, Album and existing sort titles contain *Orbit*. Subtitle contains *The Return*, visible in **File details**. The app ignores empty subtitles and the placeholder “null”, including in *Orbit: null*. When no real subtitle remains, it omits the tag. If two real subtitles conflict, the app keeps both original texts.
+**Standardize metadata** splits a book title at the first colon followed by a space. It can restore a missing colon when a verified catalog entry divides the same words into a title and subtitle. For *Orbit: The Return*, Title, Album and existing sort titles contain *Orbit*. Subtitle contains *The Return*, visible in **File details**. The app ignores empty subtitles and the placeholder “null”, including in *Orbit: null*. When no real subtitle remains, it omits the tag. If two real subtitles conflict, the app keeps both original texts.
 
 [Audiobookshelf](https://audiobookshelf.org/docs/documentation/libraries/book-library/directory-structure/#file-metadata) can retain an old subtitle after a file repair. If a player still displays “null”, [sync the book](#compare-with-audiobookshelf) and refresh the player’s library.
 
@@ -186,11 +186,13 @@ On QuickTime books assembled from multiple segments, the decoder can repeat time
 
 When a downloaded M4B has missing or suspect markers, the app can also listen for spoken headings. It samples short clips around pauses in English or Spanish recordings at least five minutes long. It requires at least four consecutive headings starting at Chapter 1. It recognizes part divisions and lettered chapters such as 2A. A number spoken alone must agree across short and long clips. A separate opening gets its own marker. Pauses alone never create chapters.
 
-If the app hears headings but cannot confirm their order, it retries with shorter clips. This can separate a disc announcement from the chapter that follows. A shorter pass must confirm all earlier headings and form a complete sequence. Overlapping clips can identify the same heading twice. An epilogue needs confirmation from two clip lengths.
+The app can recognize a numbered part after a long introduction and a chapter number separated from its title by a short pause. If a heading is unclear, the app retries with shorter clips. A shorter pass must confirm all earlier headings and form a complete sequence. Overlapping clips can identify the same heading twice. An epilogue needs confirmation from two clip lengths.
 
 For English recordings from Recorded Books, the app can fill in missing credits when both the opening and closing announcements identify the same book, author and narrator. When both readings support a spelling in Composer, the app can use that spelling. Composer alone is insufficient. On an unchaptered recording, a confirmed closing announcement can get an End Credits marker.
 
 With **Find missing chapters** enabled, the Mac app checks for a closing marker in the last three minutes. If the narrator or publisher is missing and there's no closing marker, a recognized publisher announcement at the start can trigger a check after pauses near the end. This credit check leaves chapter times alone. If the two announcements don't confirm the recording, missing credits stay blank.
+
+Some recordings repeat the title, author, reader and performance copyright year at both ends. When a single catalog listing confirms all four and identifies the publisher, the app can fill missing credits, restore a subtitle and look for a synopsis and cover. A different cut of the same performance never supplies a recording ID or chapter times.
 
 The app also checks Outro markers, including numbered disc tracks. For Random House Audio, the opening must identify the title, author and reader. The reader must identify themselves at the end and name the same author and edition. A repeated anniversary edition can confirm a small spelling difference in the closing title.
 

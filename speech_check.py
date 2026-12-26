@@ -13,7 +13,7 @@ MODEL = MEDIA / "ggml-base.bin"
 SPEECH = MEDIA / "lib/libSpeech.dylib"
 WEIGHTS = Path.home() / ".cache/whisper/base.pt"
 HEADING = re.compile(r"^\s*(?:(?:book|libro|part|parte)\s+(\w+)[\s.,:–—-]+"
-                     r"(?:(?!(?:chapter|cap[ií]tulo)\b)[^\W\d_]+[ .,:–—-]+){0,6})?"
+                     r"(?:(?!(?:chapter|cap[ií]tulo)\b)[^\W_]+[ .,:–—-]+){0,6})?"
                      r"(chapter|cap[ií]tulo)[\s.:–—-]+(\w+(?:[- ]\w+)?)", re.I)
 WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 SPANISH = "cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte".split()
@@ -93,7 +93,10 @@ def candidates(path, duration, *, tapes=False):
             # Cassette noise masks quiet gaps. Prefer short, isolated announcements.
             if i+1 < len(gaps):
                 a, b = gaps[i+1]
-                if end-start >= 1.45 and .3 <= a-end <= 3.5 and b-a >= .85:
+                # A short pause can split the number from a separately spoken title.
+                split = (i+2 < len(gaps) and .3 <= gaps[i+2][0]-b <= 3.5
+                         and gaps[i+2][1]-gaps[i+2][0] >= 1.2)
+                if end-start >= 1.35 and .3 <= a-end <= 3.5 and (b-a >= .85 or (b-a >= .65 and split)):
                     clips.add(end)
             if end-start >= 2.4 and (end < 180 or end > duration-2400):
                 clips.add(end)
@@ -166,7 +169,9 @@ def spoken_plan(clips, duration, language):
         previous, suffix = n, letter
         starts.append(start)
         titles.append(label)
-    if len(starts) < 4 or starts[0] > 600 or duration - starts[-1] > duration / 3:
+    # A numbered opening part can follow an author's introduction and foreword.
+    intro = max(600, duration / 10) if titles and " · " in titles[0] else 600
+    if len(starts) < 4 or starts[0] > intro or duration - starts[-1] > duration / 3:
         return
     if starts[0] > 0:
         starts.insert(0, 0)
@@ -301,6 +306,22 @@ def short_credits(report):
 def words(value):
     folded = unicodedata.normalize("NFKD", value.casefold())
     return " ".join(re.findall(r"[^\W_]+", "".join(c for c in folded if not unicodedata.combining(c))))
+
+
+def performance_credit(title, author, opening, duration, cue):
+    """A repeated performance notice can identify a reader, never a timeline."""
+    if not title or not author or duration < 300:
+        return
+    book = f"{words(title)} by {words(author)} "
+    notice = re.escape(book) + (r"(?:copyright \d{4} .{1,120}? )?(?:read|narrated) by "
+                                r"(\w+(?: \w+){1,3}) performance copyright (\d{4}) by\b")
+    first = re.match(notice, words(opening))
+    if first:
+        # Overlapping windows keep the notice intact even over closing music.
+        for offset in range(30, 121, 15):
+            last = re.search(r"\b" + notice, words(cue(duration - offset, 30, 110)))
+            if last and first.groups() == last.groups():
+                return dict(reader=first[1], year=first[2])
 
 
 def penguin_credits(title, author, composer, opening, closing):
@@ -479,12 +500,21 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
     if discover:
         replacing = len(labels) > 1
         starts = candidates(path, duration, tapes=True) if replacing else candidates(path, duration)
-        plan = discover_plan(starts, duration, lang, cue, title=title if not replacing else "", author=author)
+
+        def heading_cue(start, length, limit=15):
+            text = cue(start, length, limit)
+            # Retry an empty or clipped heading. Never replace a heard number.
+            if replacing and length == 14 and (not text or (
+                    not HEADING.match(text) and re.search(r"\b(?:chapter|cap[ií]tulo)\b", text, re.I))):
+                return cue(start, 8) or cue(start, 5) or text
+            return text
+
+        plan = discover_plan(starts, duration, lang, heading_cue, title=title if not replacing else "", author=author)
         if replacing and plan:
             # A replacement must survive a second pass over the proposed headings.
             limit = (plan["starts"][plan["titles"].index("Closing Credits")]
                      if "Closing Credits" in plan["titles"] else duration)
-            clips = [(t, cue(t, 9)) for t in plan["starts"] if t < limit]
+            clips = [(t, cue(t, 9) or cue(t, 6)) for t in plan["starts"] if t < limit]
             check = read_sequence(clips, limit, lang, cue)
             if not check or check["starts"] != [t for t, name in zip(plan["starts"], plan["titles"])
                                                 if name not in ("Closing Credits", "Publisher Preview", "Epilogue", "Epílogo")]:
@@ -505,8 +535,10 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
                         plan["starts"].append(t)
                         plan["titles"].append("End Credits")
                     break
-    if lang == "en" and "credits" not in changes and (closing is not None or (check_credits and not discover)):
+    if lang == "en" and "credits" not in changes and (closing is not None or check_credits):
         opening = cue(0, 24, 80)
+        if check_credits and (notice := performance_credit(title, author, opening, duration, cue)):
+            changes["performance"] = notice
         ends = [closing] if closing is not None else []
         # A closing announcement may be inside the last chapter. Never move a marker for it.
         if not ends and title and author and opening.casefold().startswith(

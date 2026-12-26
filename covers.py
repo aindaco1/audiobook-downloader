@@ -72,7 +72,7 @@ def picture(data):
         return
 
 
-def upgrade(tags, seconds, progress=lambda line: None):
+def upgrade(tags, seconds, progress=lambda line: None, *, jacket_asin=None):
     """Return a verified replacement or leave the original tag alone."""
     old = tags.get("covr", [])
     if len(old) > 1 or (old and len(old[0]) > LIMIT):
@@ -89,7 +89,9 @@ def upgrade(tags, seconds, progress=lambda line: None):
     title, author = library.title_name(book), library.author_name(book.author)
     progress("Checking cover art for " + title + "…")
     try:
-        for url, expected in options(tags, book, title, author, seconds):
+        choices = (catalog_jacket(jacket_asin, book.title, author) if jacket_asin
+                   else options(tags, book, title, author, seconds))
+        for url, expected in choices:
             if expected and old and hashlib.sha256(old[0]).hexdigest() == expected:
                 return
             cached = preferences.CACHE / f"cover-{expected}.jpg"
@@ -172,28 +174,56 @@ def original_title(row):
     return match[1] if match else ""
 
 
-def reissue(row, title, author, reader):
-    """Only an explicit original title and a confirmed solo reader link a retitled edition."""
-    return (norm(row.get("title")) and norm(reader) and norm(title) and norm(original_title(row)) == norm(title)
+def solo_credits(row, author, reader):
+    return (norm(author) and norm(reader)
             and [norm(a["name"]) for a in row.get("authors", [])] == [norm(author)]
             and [norm(n["name"]) for n in row.get("narrators", [])] == [norm(reader)])
+
+
+def reissue(row, title, author, reader):
+    """Only an explicit original title and a confirmed solo reader link a retitled edition."""
+    return (norm(row.get("title")) and norm(title) and norm(original_title(row)) == norm(title)
+            and solo_credits(row, author, reader))
+
+
+def catalog_rows(title, author, asin=None):
+    for url in AUDIBLE_CATALOGS.values():
+        params = catalog_params(title, author)
+        params["response_groups"] += ",product_desc,product_extended_attrs,series"
+        if asin:
+            data = lookup(url + "/" + asin, response_groups=params["response_groups"])
+            row = data.get("product")
+            products = [row] if isinstance(row, dict) and row.get("asin") == asin else []
+        else:
+            products = lookup(url, **params).get("products", [])
+        if isinstance(products, (list, tuple)):
+            yield products
+
+
+def performance_product(title, author, reader, year):
+    """Corroborate both spoken notices against a single publisher credit, not an edition ID."""
+    for products in catalog_rows(title, author):
+        try:
+            found = [r for r in products
+                     if norm(r.get("title")) and norm(f"{r['title']} {r.get('subtitle') or ''}") == norm(title)
+                     and solo_credits(r, author, reader)
+                     and r.get("publisher_name")
+                     and re.search(r"℗\s*" + re.escape(year) + r"\s+by\s+" +
+                                   re.escape(r["publisher_name"]) + r"\b", r.get("publisher_summary", ""), re.I)]
+        except (TypeError, KeyError, AttributeError):
+            continue
+        if found:
+            return found[0] if len(found) == 1 else None
 
 
 def catalog_product(title, author, seconds, narrator="", *, asin=None, composer=""):
     """An embedded ID selects the edition to check. Never substitute another recording."""
     if not title or not author or norm(author) == "unknown author":
         return
-    for url in AUDIBLE_CATALOGS.values():
-        params = catalog_params(title, author)
-        params["response_groups"] += ",product_desc,product_extended_attrs,series"
-        if asin:
-            data = lookup(url + "/" + asin, response_groups=params["response_groups"])
-            products = [data.get("product") or {}]
-        else:
-            products = lookup(url, **params).get("products", [])
+    for products in catalog_rows(title, author, asin):
         try:
-            results = [r for r in products if (not asin or r.get("asin") == asin)
-                       and r.get("runtime_length_min") and abs(int(r["runtime_length_min"])*60-seconds) <= 90
+            results = [r for r in products if r.get("runtime_length_min")
+                       and abs(int(r["runtime_length_min"])*60-seconds) <= 90
                        and (matches(r, title, author) or reissue(r, title, author, narrator or composer))
                        and (not narrator or norm(narrator) ==
                             norm(", ".join(n["name"] for n in r.get("narrators", []))))]
@@ -207,15 +237,19 @@ def catalog_asin(title, author, seconds, narrator=""):
     return (catalog_product(title, author, seconds, narrator) or {}).get("asin")
 
 
-def discover(tags, book, title, author, seconds):
-    """Exact edition, then a matching public catalog recording, then a book jacket."""
-    asin = chapters.identifier(tags) or catalog_asin(title, author, seconds, book.narrator)
-    if asin and re.fullmatch(r"[A-Z0-9]{10}", asin):
+def catalog_jacket(asin, title, author):
+    if isinstance(asin, str) and re.fullmatch(r"[A-Z0-9]{10}", asin):
         data = lookup("https://api.audnex.us/books/" + asin)
         url = data.get("image", "")
         if (data.get("asin") == asin and matches(data, title, author)
                 and url.startswith("https://m.media-amazon.com/images/I/")):
             yield url, None
+
+
+def discover(tags, book, title, author, seconds):
+    """Exact edition, then a matching public catalog recording, then a book jacket."""
+    asin = chapters.identifier(tags) or catalog_asin(title, author, seconds, book.narrator)
+    yield from catalog_jacket(asin, title, author)
     from book_metadata import work_author
     data = lookup("https://openlibrary.org/search.json", title=title, author=author,
                   fields="title,author_name,author_alternative_name,cover_i", limit=5)

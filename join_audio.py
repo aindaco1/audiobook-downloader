@@ -434,14 +434,14 @@ def listing(book):
     return next((r for r in rules().values() if matches_source(r, book)), None)
 
 
-def review_join(target, report, tags, progress):
+def review_join(target, report, tags, progress, *, artwork=False):
     """Review the encoded timeline once. A second AAC encode is never necessary."""
     initial = tags.copy()
     warnings = []
     remembered = repair_history.recall(tags, report, lambda: repair.packet_hash(target))
     plan = remembered or chapter_names.recover(target, tags, report, progress=progress)
     heard, _ = repair.spoken_review(target, report, tags, names=True, planned=bool(plan),
-                                    listen=False, lookup=True, progress=progress, warnings=warnings)
+                                    listen=False, lookup=True, progress=progress, warnings=warnings, artwork=artwork)
     plan = plan or heard.get("chapters")
     markers = repair.chapter_plan(report, plan)
     book_metadata.audiobookshelf(tags, plan)
@@ -570,7 +570,7 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
         output_rate = encode(pcm, target, rate, channels, plan, code, progress)
         report = finalize(target, tags, plan, output_rate, channels, code, progress)
         if metadata and names and not rule and not matched and report["duration"] >= 300:
-            target, report = review_join(target, report, tags, progress)
+            target, report = review_join(target, report, tags, progress, artwork=artwork)
             plan = report["chapters"]
         if metadata:
             report["warnings"].extend(book_metadata.field_warnings(tags))

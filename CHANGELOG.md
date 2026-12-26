@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.20.6 · 2026-12-26
+
+- Recover missing narrator and publisher credits, a synopsis and cover art when the opening and closing credits agree with a catalog listing for the same performance. A different cut never supplies the recording ID or chapter times.
+- Restore a missing colon when a verified listing separates the same words into a title and subtitle.
+- Recognize more spoken chapters after long introductions and when a pause separates a chapter number from its name. Recheck the sequence before replacing existing markers.
+
 ## 1.20.5 · 2026-12-26
 
 - Keep accented names consistent in new author folders and tags. Audiobookshelf sync can correct a split accent on a single author with an empty profile. It leaves profiles with a photo, biography or identifier for review.
