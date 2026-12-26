@@ -174,7 +174,7 @@ For known recordings, the app can confirm credits by checking the audio packets 
 
 **Standardize metadata** also renames numbered fragments such as “Fragment 01” to “Chapter 1” at the same position. It keeps named stories, subtitles and credits.
 
-For plays, **Join** keeps ordered act and scene titles when every MP3 has a matching heading. If a recording has only a single placeholder chapter, the app can recover numbered acts when two speech checks agree on the act, play and writer. For collections, a short heading and the next story can share one label when the catalog matches the existing track boundaries.
+For plays, **Join** keeps ordered act and scene titles, including an optional final Epilogue, when every MP3 has a matching heading. If a recording has only a single placeholder chapter, the app can recover numbered acts when two speech checks agree on the act, play and writer. For collections, a short heading and the next story can share one label when the catalog matches the existing track boundaries.
 
 Some older QuickTime books stop playback partway through the final AAC frame. When writing chapters exposes the rest of that frame, the app restores the original endpoint if the timing table confirms it. The audio stays intact. Choose **Retry Repair** for a book previously skipped with “Audio format or duration changed.”
 

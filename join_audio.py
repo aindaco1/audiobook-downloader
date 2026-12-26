@@ -242,10 +242,12 @@ def scene_titles(tracks):
     titles = []
     previous = (0, 0, "")
     for i, track in enumerate(tracks, 1):
-        heading = re.fullmatch(r"(?:(\d+)\s*[-–—]\s*)?Act (\d+|[ivxl]+)[, ]+Scene (\d+|[ivxl]+)([ab]?)",
+        heading = re.fullmatch(r"(?:(\d+)\s*[-–—]\s*)?(?:Act (\d+|[ivxl]+)[, ]+Scene (\d+|[ivxl]+)([ab]?)|Epilogue)",
                                str(track.get("TIT2") or "").strip(), re.I)
         if not heading or (heading[1] and int(heading[1]) != i):
             return
+        if heading[2] is None:
+            return titles + ["Epilogue"] if titles and i == len(tracks) else None
         act, scene = number(heading[2]), number(heading[3])
         suffix = heading[4].lower()
         if not act or not scene or (act, scene, suffix) <= previous:

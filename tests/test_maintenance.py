@@ -59,7 +59,12 @@ class Checks(unittest.TestCase):
         plan = join_audio.chapter_plan(10, [0, 230, 880, 1100], {}, tracks=tracks)
         self.assertEqual([c["start"] for c in plan], [0, 23, 88])
         self.assertEqual([c["title"] for c in plan], ["Act 1, Scene 1", "Act 1, Scene 2a", "Act 1, Scene 2b"])
-        for other in ("A Scene", "04 - Act II Scene i", "Act I Scene i", "Act 1 Scene 2"):
+        epilogue = dict(TIT2="04 - Epilogue")
+        ending = join_audio.chapter_plan(10, [0, 230, 880, 1100, 1200], {}, tracks=tracks + [epilogue])
+        self.assertEqual(ending, plan + [dict(start=110, end=120, title="Epilogue")])
+        self.assertIsNone(join_audio.scene_titles([dict(TIT2="Epilogue")]))
+        self.assertIsNone(join_audio.scene_titles(tracks + [epilogue, dict(TIT2="Act II Scene i")]))
+        for other in ("A Scene", "04 - Act II Scene i", "Act I Scene i", "Act 1 Scene 2", "04 - Epilogue"):
             self.assertIsNone(join_audio.scene_titles(tracks[:2]+[dict(TIT2=other)]))
 
     def test_recalled_labels_do_not_move_an_aac_padded_endpoint(self):
