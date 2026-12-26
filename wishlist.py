@@ -15,26 +15,35 @@ import finder
 import library
 import preferences
 from net import Client, Problem
-from select_books import Book, full_title, norm, preferred_files
+from select_books import Book, full_title, norm, rank_by
+
+CSV_FIELDS = ("title", "author")
 
 
 def key(value):
     return norm(value).replace(" ", "")
 
 
+def _by(author):
+    name = key(library.author_name(author)) if isinstance(author, str) and author else ""
+    return "" if name == "unknownauthor" else name
+
+
 def work_id(title, author):
     return hashlib.sha256(f"{key(title)}\0{key(author)}".encode()).hexdigest()[:16]
 
 
-def entry(title, author=""):
+def entry(title, author="", *, legacy=False):
     title, author = (" ".join(s.split()) for s in (title, author))
+    if not legacy and not _by(author):
+        raise Problem("Enter the book’s author.")
     if not key(title) or (author and not key(author)) or max(len(title), len(author)) > 400:
-        raise Problem("Enter a book title and, optionally, its author. Use up to 400 characters per field.")
+        raise Problem("Enter a book title and author. Use up to 400 characters per field.")
     return dict(id=work_id(title, author), title=title, author=author)
 
 
 def edition_entry(book):
-    return entry(library.title_name(book), library.author_name(book.author) if book.author else "")
+    return entry(library.title_name(book), library.author_name(book.author) if book.author else "", legacy=True)
 
 
 @contextmanager
@@ -45,12 +54,12 @@ def _locked(seeds):
     with (home / "wishlist.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            rows = json.loads(path.read_text()) if path.exists() else [edition_entry(b) for b in seeds]
+            rows = json.loads(path.read_text()) if path.exists() else [edition_entry(b) for b in seeds if _by(b.author)]
             if not isinstance(rows, list):
                 raise ValueError
             items = {}
             for row in rows:
-                item = entry(row["title"], row["author"])
+                item = entry(row["title"], row["author"], legacy=True)
                 if row["id"] != item["id"]:
                     raise ValueError
                 if "completedAt" in row:
@@ -69,22 +78,20 @@ def _locked(seeds):
             Client(home).store(path, list(items.values()))
 
 
-def _by(author):
-    return key(library.author_name(author)) if isinstance(author, str) and author else ""
-
-
 def _complete_matches(items, book, metadata, *, history=False):
     titles = {key(library.title_name(book))}
     author = book.author
     if not author or book.inferred:
         author = metadata.get("author") or author
     by = _by(author)
+    if not by:
+        return []
     # A verified recording can have a corrected title after catalog matching.
-    if by and _by(metadata.get("author")) == by and metadata.get("title") and not book.collection:
+    if _by(metadata.get("author")) == by and metadata.get("title") and not book.collection:
         titles.add(key(audio.recording_title(metadata)))
     matched = [ident for ident, row in items.items() if "completedAt" not in row
                and not (history and row.get("reopened")) and key(row["title"]) in titles
-               and (not row["author"] or _by(row["author"]) == by)]
+               and _by(row["author"]) == by]
     now = time.time()
     for ident in matched:
         items[ident] = dict(items[ident], completedAt=now)
@@ -148,7 +155,8 @@ def _verified_download(job, book, size):
 
 def _library_matches(items, *, reconcile=False):
     """Match tagged files for ownership. Only verified jobs can move history."""
-    wanted = {(key(r["title"]), _by(r["author"])): r["id"] for r in items.values() if "completedAt" not in r}
+    wanted = {(key(r["title"]), _by(r["author"])): r["id"] for r in items.values()
+              if "completedAt" not in r and r["author"]}
     owned, verified = set(), []
     if not wanted:
         return owned, verified
@@ -157,12 +165,11 @@ def _library_matches(items, *, reconcile=False):
     if not isinstance(rows, list):
         rows = []
     jobs = {r["path"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("path"), str)}
-    for path, stamp, book in library.tagged_books(lambda name: "" in authors or _by(name) in authors):
-        title, author = key(library.title_name(book)), _by(book.author)
-        matches = {wanted[t] for t in ((title, author), (title, "")) if t in wanted}
-        if not matches:
+    for path, stamp, book in library.tagged_books(lambda name: _by(name) in authors):
+        ident = wanted.get((key(library.title_name(book)), _by(book.author)))
+        if not ident:
             continue
-        owned.update(matches)
+        owned.add(ident)
         if _verified_download(jobs.get(str(path), {}), book, stamp[2]):
             verified.append((path, stamp, book))
     return owned, verified
@@ -178,7 +185,7 @@ def _read_csv(path):
                 if not fields or (len(fields) == 1 and not fields[0].strip()):
                     continue
                 if not header:
-                    if [s.strip().lower() for s in fields] != ["title", "author"]:
+                    if tuple(s.strip().lower() for s in fields) != CSV_FIELDS:
                         raise Problem("Expected the header title,author.")
                     header = True
                 elif len(fields) != 2 or any("\0" in s for s in fields):
@@ -198,13 +205,16 @@ def _export(path, rows):
     try:
         with Path(path).expanduser().open("x", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream)
-            writer.writerow(("title", "author"))
+            writer.writerow(CSV_FIELDS)
             writer.writerows((row["title"], row["author"]) for row in rows)
     except FileExistsError as exc:
         raise Problem("Choose a new CSV filename. The existing file was left untouched.") from exc
 
 
 def update(command="list", *, title="", author="", ident="", path=""):
+    if command == "template":
+        _export(path, [])
+        return dict(message="Saved a blank wishlist template")
     incoming = _read_csv(path) if command == "import" else []
     seeds = book_actions.shortlist()
     saved = {edition_entry(b)["id"] for b in seeds}
@@ -212,19 +222,25 @@ def update(command="list", *, title="", author="", ident="", path=""):
     with _locked(seeds) as items:
         if command in ("list", "export"):
             _completed_batch(items, seeds)
-        elif command == "add":
-            row = entry(title, author)
-            # An explicit add can reopen a wish. Bulk imports never do.
-            if row["id"] not in items or "completedAt" in items[row["id"]]:
+        elif command in ("add", "import"):
+            if command == "add":
+                incoming = [entry(title, author)]
+                if ident:  # Fill in the author on a legacy title-only wish.
+                    previous = items.get(ident)
+                    if not previous or previous["author"] or "completedAt" in previous or previous["title"] != title:
+                        raise Problem("This wishlist item changed. Refresh the list.")
+                    del items[ident]
+            added = result["addedWishIDs"] = []
+            for row in incoming:
                 if row["id"] in items:
+                    # Only explicit individual additions can reopen a completed wish.
+                    if command == "import" or "completedAt" not in items[row["id"]]:
+                        continue
                     row["reopened"] = True
                 items[row["id"]] = row
-        elif command == "import":
-            before = len(items)
-            for row in incoming:
-                items.setdefault(row["id"], row)
-            added = len(items) - before
-            result["message"] = f"Added {added} · Skipped {len(incoming) - added} duplicates"
+                added.append(row["id"])
+            if command == "import":
+                result["message"] = f"Added {len(added)} · Skipped {len(incoming) - len(added)} duplicates"
         elif command == "remove":
             if ident not in items or "completedAt" in items[ident]:
                 raise Problem("This wishlist item no longer exists. Refresh the list.")
@@ -251,8 +267,8 @@ def update(command="list", *, title="", author="", ident="", path=""):
         done = "completedAt" in row
         row.pop("reopened", None)
         try:
-            owned = not done and (row["id"] in in_library
-                                  or library.destination(Book(row["title"], row["author"])).is_file())
+            owned = not done and bool(row["author"]) and (
+                row["id"] in in_library or library.destination(Book(row["title"], row["author"])).is_file())
         except OSError as exc:
             # A valid CSV title can exceed the filesystem's limit for a single filename.
             if exc.errno != errno.ENAMETOOLONG:
@@ -297,12 +313,13 @@ def check_recording(book, info):
 
 def recommend(books, rows, title, author, unavailable=()):
     """Keep the ticket index. Only rank exact, eligible single-file recordings."""
-    matches = [(b, row) for b, row in zip(books, rows) if key(library.title_name(b)) == key(title) and b.author
-               and (not author or key(library.author_name(b.author)) == key(library.author_name(author)))]
-    if len({key(library.author_name(b.author)) for b, _ in matches}) != 1:
+    by, wanted = _by(author), key(title)
+    if not by:
         return
     candidates = []
-    for b, row in matches:
+    for b, row in zip(books, rows):
+        if key(library.title_name(b)) != wanted or _by(b.author) != by:
+            continue
         if row["route"] in ("Active", "Saved"):
             return
         if (row["route"] in ("Direct", "Soulseek", "P2P", "Resume") and not b.collection
@@ -310,10 +327,13 @@ def recommend(books, rows, title, author, unavailable=()):
                 and b.single_m4b and finder.provider_id(b) not in unavailable
                 and b.lang in ("English", "Spanish") and b.edition in ("", "unabridged")
                 and b.chapters not in ("0", "1", "none") and (row.get("completedBytes") or 0) > 0):
-            chapter = 2 if b.named or b.chapters == "named" else int(bool(b.chapters))
-            evidence = sum(map(bool, (b.narrator, b.tags, b.cover, b.seconds, b.edition == "unabridged")))
-            candidates.append(((row["completedBytes"], chapter, evidence), b))
+            candidates.append(b)
+
+    def quality(b):
+        chapter = 2 if b.named or b.chapters == "named" else int(bool(b.chapters))
+        evidence = sum(map(bool, (b.narrator, b.tags, b.cover, b.seconds, b.edition == "unabridged")))
+        return b.lang == "English", chapter, evidence
+
     if candidates:
-        best = max(score for score, _ in candidates)
-        tied = sorted((b for score, b in candidates if score == best), key=lambda b: b.release)
-        return books.index(preferred_files(tied)[0])
+        candidates.sort(key=lambda b: b.release)
+        return books.index(rank_by(candidates, quality, finder.completed_size)[0])

@@ -45,7 +45,7 @@ import XCTest
         store.wishAuthor = wish.author
         store.wishlist("add")
         XCTAssertEqual(requests[0]["title"] as? String, wish.title)
-        replies[0](Event(wishes: [wish]))
+        replies[0](Event(wishes: [wish], addedWishIDs: [wish.id]))
         XCTAssertEqual(store.tab, .wishlist)
         XCTAssertEqual(store.wishTitle, "")
         store.endpoints = [Endpoint(name: "Soulseek", state: "Reachable", detail: "", ms: 5, source: "soulseek")]
@@ -54,18 +54,32 @@ import XCTest
         XCTAssertEqual(requests[1]["sources"] as? [String], ["soulseek"])
         replies[1](Event(recommendedID: 0, books: [edition], ticket: "old"))
         XCTAssertTrue(store.downloads.isEmpty)
-        store.find(wish, queue: true)
-        XCTAssertEqual(requests[2]["sources"] as? [String], ["soulseek"])
+        let other = Wish(id: "2", title: "Other", author: "Author", cached: false, owned: false)
+        store.wishes = [other, wish]
+        store.checkWishlist(only: [wish.id])
+        XCTAssertEqual(requests[2]["wishID"] as? String, wish.id)
         replies[2](Event(books: [edition], ticket: "ambiguous"))
         XCTAssertTrue(store.downloads.isEmpty)
-        store.find(wish, queue: true)
+        store.checkWishlist(only: [wish.id])
         replies[3](Event(recommendedID: 0, books: [edition], ticket: "new"))
-        XCTAssertEqual(store.tab, .downloads)
+        XCTAssertEqual(store.tab, .search)
+        XCTAssertEqual(store.results?.ticket, "old")
         XCTAssertEqual(requests[4]["ticket"] as? String, "new")
         store.wishlist("clear")
         replies[5](Event(wishes: []))
         XCTAssertTrue(store.wishes.isEmpty)
         XCTAssertEqual(store.downloads.count, 1)
+    }
+
+    func testUnknownAuthorBookmarkOpensTheFormWithoutAdding() async {
+        let store = makeStore()
+        let unknown = Edition(id: 0, title: "New", author: "Unknown author", narrator: "", source: "Shelf",
+                              route: "Direct", detail: "", collection: false)
+        store.wishlist("add", book: unknown)
+        XCTAssertEqual(store.tab, .wishlist)
+        XCTAssertEqual(store.wishTitle, "New")
+        XCTAssertTrue(store.wishAuthor.isEmpty)
+        XCTAssertTrue(requests.isEmpty)
     }
 
     func testRouteSwitchAndReconnectAreDistinctFromInitialAndDuplicateSignals() async {
@@ -218,24 +232,29 @@ extension WishlistTests {
         XCTAssertEqual(options.checkHours, 12)
         XCTAssertFalse(options.checksWishlist)
         store.checkWishlistIfDue()
+        XCTAssertTrue(requests.isEmpty)
         options.checksWishlist = true
         store.save(options)
+        XCTAssertEqual(requests.first?["command"] as? String, "list")
+        replies[0](Event(wishes: []))
+        XCTAssertEqual(store.options?.wishlistNextCheck, 100 + 12 * 3600)
         clock.addTimeInterval(12 * 3600 - 1)
         store.checkWishlistIfDue()
-        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(requests.count, 1)
         clock.addTimeInterval(1)
         store.offline = true
         store.checkWishlistIfDue()
-        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(requests.count, 1)
         store.offline = false
         store.checkWishlistIfDue()
         store.checkWishlistIfDue()
-        XCTAssertEqual(requests.count, 1)
-        replies[0](Event(wishes: []))
+        XCTAssertEqual(requests.count, 2)
+        replies[1](Event(wishes: []))
         XCTAssertEqual(store.options?.wishlistNextCheck, 100 + 24 * 3600)
         options = try XCTUnwrap(store.options)
         options.checkHours = 3
         store.save(options)
+        XCTAssertEqual(store.options?.wishlistNextCheck, clock.timeIntervalSince1970 + 3 * 3600)
         options.checksWishlist = false
         store.save(options)
         let file = folder.appendingPathComponent("settings.json")
@@ -244,16 +263,83 @@ extension WishlistTests {
         XCTAssertNil(options.wishlistNextCheck)
         options.checksWishlist = true
         store.save(options)
+        replies[2](Event(wishes: []))
         let restored = scheduledStore(directory: folder)
         restored.options = try JSONDecoder().decode(Options.self, from: Data(contentsOf: file))
         XCTAssertEqual(restored.options?.wishlistNextCheck, clock.timeIntervalSince1970 + 3 * 3600)
         clock.addTimeInterval(50 * 3600)
         restored.now = { clock }
         restored.checkWishlistIfDue()
-        replies[1](Event(wishes: []))
+        replies[3](Event(wishes: []))
         restored.checkWishlistIfDue()
-        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.count, 4)
         XCTAssertEqual(restored.options?.wishlistNextCheck, clock.timeIntervalSince1970 + 3 * 3600)
+    }
+
+    func testAutoQueueNewWishesOnlyWithoutMovingFullDeadline() async throws {
+        let store = scheduledStore()
+        store.now = { Date(timeIntervalSince1970: 200) }
+        store.options?.checksWishlist = true
+        store.options?.wishlistNextCheck = 500
+        let old = Wish(id: "old", title: "Older", author: "Writer", cached: false, owned: false)
+        let next = Wish(id: "next", title: "Next", author: "Writer", cached: false, owned: false)
+        let json = Data(#"{"addedWishIDs":["1"]}"#.utf8)
+        var event = try JSONDecoder().decode(Event.self, from: json)
+        event.wishes = [old, wish]
+        store.wishlist("import", path: "first.csv")
+        replies[0](event)
+        XCTAssertEqual(requests.last?["wishID"] as? String, wish.id)
+        store.wishlist("add")
+        replies[2](Event(wishes: [old, wish, next], addedWishIDs: [next.id]))
+        XCTAssertEqual(requests.count, 3)
+        replies[1](Event(books: []))
+        store.offline = true
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.count, 3)
+        store.offline = false
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.last?["wishID"] as? String, next.id)
+        replies[3](Event(books: []))
+        store.wishlist("import", path: "first.csv")
+        replies[4](Event(wishes: [wish, old, next], addedWishIDs: []))
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.count, 5)
+        XCTAssertEqual(store.options?.wishlistNextCheck, 500)
+    }
+
+    func testChangingHoursDuringFirstCheckKeepsItRunning() async throws {
+        let store = scheduledStore()
+        store.now = { Date(timeIntervalSince1970: 100) }
+        var options = try XCTUnwrap(store.options)
+        options.checksWishlist = true
+        store.save(options)
+        replies[0](Event(wishes: [wish]))
+        XCTAssertEqual(requests.last?["wishID"] as? String, wish.id)
+        options = try XCTUnwrap(store.options)
+        options.checkHours = 4
+        store.save(options)
+        replies[1](Event(books: []))
+        XCTAssertEqual(store.wishlistSummary, "Checked 1 · Queued 0")
+        XCTAssertEqual(store.options?.wishlistNextCheck, 100 + 4 * 3600)
+    }
+
+    func testImportDuringFullReadIsNotLostOrSearchedTwice() async {
+        let store = scheduledStore()
+        store.options?.checksWishlist = true
+        store.options?.wishlistNextCheck = 100
+        store.checkWishlistIfDue()
+        store.wishlist("import", path: "new.csv")
+        let other = Wish(id: "2", title: "Other", author: "Writer", cached: false, owned: false)
+        replies[1](Event(wishes: [wish, other], addedWishIDs: [wish.id, other.id]))
+        replies[0](Event(wishes: [wish]))
+        XCTAssertEqual(store.wishes.count, 2)
+        XCTAssertEqual(requests.last?["wishID"] as? String, wish.id)
+        replies[2](Event(books: []))
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.last?["wishID"] as? String, other.id)
+        replies[3](Event(books: []))
+        store.checkWishlistIfDue()
+        XCTAssertEqual(requests.count, 4)
     }
 
     func testScheduledCheckRecoversUnavailableProvidersWithoutRepeatedProbes() async throws {

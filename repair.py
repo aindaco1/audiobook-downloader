@@ -720,8 +720,10 @@ def spoken_review(path, before, tags, *, names, planned, listen, lookup, progres
     discover = names and not planned and bool(chapter_names.quality(before))
     closing = speech_check.credit_start(before)
     short = names and not planned and speech_check.short_credits(before)
+    check_credits = names and before["duration"] >= 300 and not (
+        book_metadata.first(tags, "©nrt") and book_metadata.first(tags, "©pub"))
     automatic = speech_check.BUNDLED and names and (
-        closing is not None or not before["metadata"].get("language") or
+        closing is not None or check_credits or not before["metadata"].get("language") or
         (not planned and speech_check.numbered(before["chapters"])))
     if not (listen or discover or automatic):
         return {}, False
@@ -729,7 +731,7 @@ def spoken_review(path, before, tags, *, names, planned, listen, lookup, progres
     try:
         composer = book_metadata.first(tags, "©wrt") if len(tags.get("©wrt", [])) == 1 else ""
         speech = speech_check.suggest(path, before, check_numbers=not planned, discover=discover,
-                                      closing=closing, composer=composer)
+                                      closing=closing, composer=composer, check_credits=check_credits)
     except Problem as exc:
         if listen:
             raise

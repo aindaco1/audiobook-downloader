@@ -2,6 +2,15 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.20.2 · 2026-12-26
+
+- Name verified library files from their final title and optional subtitle. **Scan & Repair** also finds outdated filenames and can hide Finder extensions without changing the audio.
+- Use **Check now** for a single Wishlist pass or turn on **Auto-queue** to check immediately, check new additions and repeat every 12 hours by default. Change the interval at any time. Wishlist remembers its scroll position when switching tabs.
+- Save a [blank CSV template](https://github.com/aindaco1/audiobook-downloader/blob/v1.20.2/docs/wishlist-template.csv) from Wishlist. New wishes require a title and author. Older wishes without an author stay available for correction.
+- Queue one matching M4B per wish. Prefer English, chapter information, richer metadata and higher bitrate for comparable audio before using file size to break ties.
+- Check for spoken credits inside the last chapter when the narrator or publisher is missing. Keep named chapters intact.
+- Restore missing author suffixes and correct AAC padding offsets in Audiobookshelf when the recording and server data confirm the change.
+
 ## 1.20.1 · 2026-12-26
 
 - Keep corrected genres, use consistent author spelling across players and copy English loglines to both Comments and Logline while preserving longer descriptions.

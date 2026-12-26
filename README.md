@@ -20,7 +20,7 @@ On an Apple silicon Mac with macOS 15 or later, download the release ZIP, unzip 
 2. Compare the language, chapter information, recording, size and source. Individual novels come first. The app favors English, then Spanish, with a preference for chaptered, single-file M4Bs. [**Join**](docs/user-guide.md#files-chapters-and-sound) converts ordered tracks into one M4B. To retain all source tracks and repair backups, turn off **Move verified originals to Trash** in Settings.
 3. Choose **Download**. Follow progress in **Downloads** or return to Search while the book transfers. The default destination is `~/Desktop/Audiobooks/Author Name/Full Title.m4b`.
 
-[**Wishlist**](docs/user-guide.md#keep-a-wishlist) accepts individual books, bookmarks and CSV files. Check your list now or enable automatic checks every 12 hours while the Mac app is open. You can change the interval. Each check queues the largest eligible single M4B per work. Verified wishes move to Completed.
+[**Wishlist**](docs/user-guide.md#keep-a-wishlist) accepts a title and author, bookmarks or a [CSV template](docs/wishlist-template.csv). Check once or enable Auto-queue to check immediately, on new additions and every 12 hours by default while the Mac app is open. Each check queues up to one matching M4B per work. Verified wishes move to Completed.
 
 ## Before connecting
 

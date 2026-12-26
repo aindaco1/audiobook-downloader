@@ -55,10 +55,9 @@ struct MainWindow: View {
                 // Keep the native scroll views alive across tab switches. Only a
                 // new set of results should reset the search position.
                 page(.search).id(store.results?.ticket)
+                page(.wishlist)
                 page(.downloads)
-                if store.tab == .wishlist || store.tab == .network {
-                    page(store.tab).id(store.tab)
-                }
+                if store.tab == .network { page(.network) }
             }
         }
         .padding(.horizontal, 24).padding(.top, 16)

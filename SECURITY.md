@@ -5,7 +5,7 @@
 | Action | Exposure |
 | --- | --- |
 | Search or download | The Mac app sends search terms to selected providers. Download fallback can search other enabled providers. Direct hosts see your network address. |
-| Wishlist checks | Opting in sends active titles and authors to selected providers and starts matching downloads while the app is open. Network choices reset at launch. CSV import and export are local. |
+| Wishlist checks | Checks send titles and authors to selected providers and can start downloads. Auto-queue checks immediately on enablement, when you add or import new wishes in the app and at the chosen interval. Network choices reset at launch. The CSV file stays local. |
 | Provider check | The Mac app checks search providers at startup, on refresh and after network changes without sending search terms. It checks the enabled Soulseek server without signing in. The Network tab also checks metadata services and can sign in briefly to Soulseek without searching or sharing. |
 | Book metadata, cover or chapter lookup | Book titles and authors can go to Open Library and Audible. Titles can go to Wikidata for publication years. Public edition identifiers can go to Audible and Audnexus. The app checks runtime and narration locally. Optional speech checking runs locally with a separately installed model. |
 | BitTorrent | Trackers and peers can see swarm participation and your IP. Transfers can exchange pieces. |

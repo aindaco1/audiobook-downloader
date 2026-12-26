@@ -9,7 +9,7 @@
 | `settings` | None | Effective `settings`, Soulseek `enabled` and optional `shelfConnected` and `shelfAutomatic` |
 | `maintenance` | `command` of scan, repair, sync, connect, automatic or disconnect | Optional `audit`, `auditSummary`, `shelfConnected`, `shelfAutomatic` and `refreshed` |
 | `shelf-sync` | None | Optional `shelfSummary` for pending automatic updates |
-| `wishlist` | `command` of list, add, remove, clear, clearCompleted, import or export. Add takes `title` and optional `author`. Remove takes `wish`. CSV commands take `path`. | Active `wishes`, optional `completedWishes` and CSV summary in `message` |
+| `wishlist` | `command` of list, add, remove, clear, clearCompleted, import, export or template. Add requires `title` and `author`. It accepts `wish` only to correct an active title-only row. Remove takes `wish`. CSV commands take `path`. | Active `wishes`, optional `completedWishes` and CSV summary in `message`. Add and import return optional `addedWishIDs` for newly inserted or reopened rows. Template writes just the CSV headings and returns only `message`. |
 | `find` | `field`, `query`, `expanded`. Optional `sources`, author filter, `literal`, `queue`, `wishID` and legacy `page` | `books`, `ticket`, `hidden`, `more`, `warnings` and optional `recommendedID` |
 | `saved` | Optional `wish` or exact BitTorrent `release` | Same result envelope for local listings |
 | `copy`, `probe` | `ticket` and edition `id` | A link or a peer report |
@@ -56,7 +56,7 @@ The packaged engine also uses a private `--speech-check` subprocess for one loca
 
 ## Library maintenance
 
-A scan takes optional boolean `force`. Each audit row has an opaque `id`, display `title`, string array `issues`, booleans `review` and `repairable`, and optional `server` and `syncToken` strings. Repair and sync take a `selected` map keyed by row ID. Values are empty strings for local repair and the displayed row's token for sync. Selection replies replace just the selected rows. The optional `refreshed` array contains local reports with zero transfer bytes. Maintenance cannot fulfill wishes.
+A scan takes optional boolean `force`. Each audit row has an opaque `id`, display `title`, string array `issues`, booleans `review` and `repairable`, and optional `server` and `syncToken` strings. Repair and sync take a `selected` map keyed by row ID. Values are empty strings for local repair and the displayed row's token for sync. Selection replies replace just the selected rows. The optional `refreshed` array contains local reports with zero transfer bytes. When a file is renamed, the report includes optional `previousPath` alongside the final `path` so Downloads can update the matching completed row. Maintenance cannot fulfill wishes.
 
 Connect takes `url`, `libraryID`, `password` (API key) and an optional boolean `automatic` over stdin. Automatic sync defaults off. The `automatic` command takes the same boolean for a connected library. Turning it off or disconnecting cancels pending updates. Disconnect also removes the Keychain entry.
 
@@ -100,7 +100,7 @@ The reply contains `username`, `scope`, `enabled`, `sharing`, `eligible`, `sessi
 
 `trashOriginals` and `trimSilence` default to true. A verified repair or join can include `facts.Originals` describing retention or a move to Trash. Silence trimming always retains the source and reports the number of seconds removed in that field. Inspection has no cleanup side effects.
 
-`wishlistAutoCheck` defaults off. `wishlistIntervalHours` accepts positive integers and defaults to 12. The optional `wishlistNextCheck` is a Unix timestamp in seconds. Swift updates it on enablement, interval changes and completion of each pass.
+`wishlistAutoCheck` defaults off. `wishlistIntervalHours` accepts positive integers and defaults to 12. The optional `wishlistNextCheck` is a Unix timestamp in seconds. Enabling sets it to the current time. Interval changes and full checks reset the countdown. Checks of individual or newly added wishes leave it unchanged.
 
 `concurrentDownloads` defaults to 3 and accepts 1–8. `expanded` and `stayConnected` default off. `sharing`, `auto`, `artwork`, `names`, `repair`, `hide` and `retryOnNetworkChange` default on. The Soulseek provider starts off independently of `sharing`. A partial settings file without valid sharing data disables sharing. Update both Python defaults and Swift decoding when changing these fields.
 

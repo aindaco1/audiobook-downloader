@@ -146,6 +146,7 @@ struct Event: Decodable {
     var enabled: Bool?
     var wishes: [Wish]?
     var completedWishes: [Wish]?
+    var addedWishIDs: [String]?
     var removedWishIDs: [String]?
     var verifiedBytes: Int64?
     var pendingRepairSHA256: String?
@@ -157,6 +158,7 @@ struct Event: Decodable {
     var network: [Endpoint]?
     var unavailable: [String: String]?
     var progress, message, detail, link, path, error, prompt: String?
+    var previousPath: String?
     var fraction: Double?
     var peerIdle: Int?
     var facts: [String: String]?

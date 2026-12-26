@@ -66,11 +66,13 @@ import XCTest
         XCTAssertEqual(store.audit.count, 2)
         XCTAssertTrue(store.shelfConnected)
         store.run("maintenance", "Repair", ["command": "repair", "selected": ["one": ""]])
-        let updated = Event(verifiedBytes: 0, path: "/test/fixture.m4b", facts: ["Title": "Orbit"])
+        let moved = #"{"verifiedBytes":0,"previousPath":"/test/fixture.m4b","path":"/test/Orbit.m4b","facts":{"Title":"Orbit"}}"#
+        let updated = try JSONDecoder().decode(Event.self, from: Data(moved.utf8))
         replies[1](Event(audit: [], refreshed: [updated]))
         XCTAssertEqual(store.audit.map(\.id), ["two"])
         XCTAssertEqual(store.audit.first?.syncToken, "abc")
         XCTAssertEqual(store.downloads.first?.completedTitle, "Orbit")
+        XCTAssertEqual(store.downloads.first?.path, "/test/Orbit.m4b")
         XCTAssertEqual(store.downloads.first?.verifiedBytes, 42)
         XCTAssertNil(store.maintenance)
     }

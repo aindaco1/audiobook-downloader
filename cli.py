@@ -12,6 +12,7 @@ import audio
 import fallback
 from select_books import edition_title
 import preferences
+import library
 import library_records
 import recovery
 import network
@@ -173,10 +174,11 @@ def save(client, ident, directory, repair=False, listen=False, names=False, auto
 
 
 def finish(book, path, report, repair, listen=False, names=False, artwork=True, source=None):
-    print("Saved " + safe(path))
     if repair and not book.parts:
         fixed = fix(path, listen=listen, names=names, artwork=artwork, source=source or book)
         report = fixed.get("report") or audio.inspect(path)
+    path = library.organize(path, report)
+    print("Saved " + safe(path))
     wishlist.fulfill(book, report)
     print_report(report)
 
@@ -236,10 +238,10 @@ def main():
     prefs = preferences.settings()
     commands.add_parser("network", help="Check provider connectivity")
     wishes = commands.add_parser("wishlist", help="Manage active wishes and import or export CSV")
-    wishes.add_argument("action", choices=("list", "add", "remove", "clear", "import", "export", "clear-completed"),
+    wishes.add_argument("action", choices=("list", "add", "remove", "clear", "import", "export", "template", "clear-completed"),
                         nargs="?", default="list")
     wishes.add_argument("value", nargs="?", help="Title, item ID or CSV file")
-    wishes.add_argument("--author", default="")
+    wishes.add_argument("--author", default="", help="Required for add")
     wishes.add_argument("--yes", action="store_true", help="Confirm clearing the selected list")
     lookup = commands.add_parser("find", help="Search by author, title or both")
     lookup.add_argument("--author", default="")
@@ -295,10 +297,11 @@ def main():
     elif args.command == "wishlist":
         if args.action in ("clear", "clear-completed") and not args.yes:
             parser.error(f"Use wishlist {args.action} --yes to confirm.")
-        if bool(args.value) != (args.action in ("add", "remove", "import", "export")):
-            parser.error("Supply a title for add, an ID for remove or a CSV file for import or export.")
+        if bool(args.value) != (args.action in ("add", "remove", "import", "export", "template")):
+            parser.error("Supply a title for add, an ID for remove or a CSV file for import, export or template.")
         command = "clearCompleted" if args.action == "clear-completed" else args.action
-        result = wishlist.update(command, title=args.value, author=args.author, ident=args.value, path=args.value)
+        result = wishlist.update(command, title=args.value, author=args.author,
+                                 ident=args.value if command == "remove" else "", path=args.value)
         if "message" in result:
             print(result["message"])
             return
@@ -321,7 +324,12 @@ def main():
         finish(*result, args.repair, names=prefs["names"], artwork=prefs["artwork"])
     elif args.command == "repair":
         for path in args.files:
-            fix(path, args.dry_run, args.listen, args.names, artwork=not args.no_cover)
+            result = fix(path, args.dry_run, args.listen, args.names, artwork=not args.no_cover)
+            if not args.dry_run and path.parent.parent == library.root():
+                info = result.get("report") or audio.inspect(path)
+                final = library.organize(path, info)
+                if final != path:
+                    print("Renamed to " + safe(final.name))
     elif args.command == "check":
         report = audio.inspect(args.file)
         m = report["metadata"]

@@ -43,6 +43,13 @@ def gapless_samples(value):
             return delay, padding, samples
 
 
+def padded_clock(gapless, rate, first, last, end):
+    """A Nero index on the padded AAC clock must agree at both ends to the sample."""
+    delay, _, samples = gapless
+    return (round(first * rate) == delay and round(end * rate) == delay + sum(gapless)
+            and last < (delay + samples) / rate)
+
+
 def playback_timing(stream, tags, duration, chapters):
     # Unedited Nero files include encoder delay and padding in the stream duration.
     gapless = gapless_samples(tags.get("itunsmpb", ""))
@@ -59,11 +66,8 @@ def playback_timing(stream, tags, duration, chapters):
         delay, padding, samples = gapless
         if delay == stream.get("start_pts") and sum(gapless) == stream.get("duration_ts"):
             playable = round(samples / rate, 6)
-            # Nero can timestamp the index on the padded stream clock. Only
-            # translate it when both ends agree with that clock to the sample.
-            if (chapters and round(float(chapters[0]["start_time"]) * rate) == delay
-                    and round(float(chapters[-1]["end_time"]) * rate) == delay + sum(gapless)
-                    and float(chapters[-1]["start_time"]) < (delay + samples) / rate):
+            if chapters and padded_clock(gapless, rate, float(chapters[0]["start_time"]),
+                                         float(chapters[-1]["start_time"]), float(chapters[-1]["end_time"])):
                 return playable, float(chapters[0]["start_time"])
             return playable, 0
     return duration, 0

@@ -1,10 +1,13 @@
 """One local path for each author and title, independent of the provider."""
+import ctypes as c
 from dataclasses import replace
 import errno
 import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
+import sys
+import unicodedata
 import preferences
 from mutagen import MutagenError
 from mutagen.mp4 import MP4
@@ -232,11 +235,9 @@ def staging():
     return DESKTOP if root() == DESKTOP / "Audiobooks" else root()
 
 
-def hide_extension(path):
-    """Set the per-file Finder flag. Preserve the real extension and other flags."""
-    import ctypes as c
-    import sys
-    if sys.platform != "darwin" or not preferences.settings()["hide"] or path.is_symlink():
+def _extension_flag(path, *, hide=False):
+    """Read or set Finder's per-file flag without touching the real extension."""
+    if sys.platform != "darwin" or path.is_symlink():
         return False
     try:
         cf = c.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -249,12 +250,72 @@ def hide_extension(path):
         if not url:
             return False
         try:
+            key = ptr.in_dll(cf, "kCFURLHasHiddenExtensionKey")
+            yes = ptr.in_dll(cf, "kCFBooleanTrue")
+            if not hide:
+                read = cf.CFURLCopyResourcePropertyForKey
+                read.argtypes = [ptr, ptr, c.POINTER(ptr), ptr]
+                read.restype = c.c_bool
+                value = ptr()
+                if not read(url, key, c.byref(value), None) or not value:
+                    return False
+                cf.CFRelease(value)
+                return value.value == yes.value
             set_value = cf.CFURLSetResourcePropertyForKey
             set_value.argtypes = [ptr, ptr, ptr, ptr]
             set_value.restype = c.c_bool
-            return set_value(url, ptr.in_dll(cf, "kCFURLHasHiddenExtensionKey"),
-                             ptr.in_dll(cf, "kCFBooleanTrue"), None)
+            return set_value(url, key, yes, None)
         finally:
             cf.CFRelease(ptr(url))
     except (OSError, AttributeError, ValueError):
         return False
+
+
+def hide_extension(path):
+    return preferences.settings()["hide"] and _extension_flag(path, hide=True)
+
+
+def rename_exclusive(path, target):
+    """Same-directory rename with an atomic no-replace check on macOS."""
+    if path.parent != target.parent or path.is_symlink() or not path.is_file():
+        raise Problem("Choose a regular file in the same author folder.")
+    if sys.platform == "darwin":
+        rename = c.CDLL(None, use_errno=True).renamex_np
+        rename.argtypes = [c.c_char_p, c.c_char_p, c.c_uint]
+        if rename(os.fsencode(path), os.fsencode(target), 0x00000004):  # RENAME_EXCL
+            err = c.get_errno()
+            raise OSError(err, os.strerror(err))
+    else:
+        os.link(path, target)
+        path.unlink()
+
+
+def file_plan(path, report):
+    """Only organize files in the managed library. Never move an author folder."""
+    if path.parent.parent != root() or path.parent.is_symlink() or path.is_symlink():
+        return path, False
+    metadata = report["metadata"]
+    title = full_title(metadata.get("title") or "", metadata.get("subtitle"))
+    stem = component(title, "").replace(" – ", " - ")
+    target = path
+    if (stem and metadata.get("author") and norm(author_name(metadata["author"])) == norm(path.parent.name)
+            and unicodedata.normalize("NFC", path.stem) != unicodedata.normalize("NFC", stem)):
+        target = path.with_name(stem + ".m4b")
+    hide = sys.platform == "darwin" and preferences.settings()["hide"] and not _extension_flag(path)
+    return target, hide
+
+
+def organize(path, report):
+    """Run after verification, before recording the final path or syncing it."""
+    target, hide = file_plan(path, report)
+    if target != path:
+        try:
+            rename_exclusive(path, target)
+            path = target
+        except FileExistsError:
+            report["warnings"].append("Filename already in use. Both files kept.")
+        except (OSError, Problem):
+            report["warnings"].append("Could not rename the file. Kept the current name.")
+    if hide and (not hide_extension(path) or not _extension_flag(path)):
+        report["warnings"].append("Finder could not hide the filename extension.")
+    return path

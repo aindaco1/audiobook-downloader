@@ -62,6 +62,9 @@ def offer(b, index):
 
 def report(path, info=None, status="Checked", *, downloaded=None, retry=False, saved_digest=None):
     r = info or audio.inspect(path)
+    previous = path
+    if downloaded or saved_digest or status == "Unchanged":
+        path = library.organize(path, r)
     m = r["metadata"]
     count = len(r["chapters"])
     hours, minutes = divmod(round(r["duration"]/60), 60)
@@ -90,7 +93,8 @@ def report(path, info=None, status="Checked", *, downloaded=None, retry=False, s
         if status_text not in (audiobookshelf.MATCH, audiobookshelf.QUEUED):
             warnings = [*warnings, status_text]
     removed = wishlist.fulfill(downloaded, r, history=retry) if downloaded else []
-    return dict(path=str(path), message=status + " · " + (m.get("title") or path.stem), facts=facts, removedWishIDs=removed,
+    return dict(path=str(path), previousPath=str(previous) if path != previous else None,
+                message=status + " · " + (m.get("title") or path.stem), facts=facts, removedWishIDs=removed,
                 verifiedBytes=size if downloaded else 0,
                 detail=" · ".join(facts.values()), warnings=warnings,
                 chapters=[c["title"] for c in r["chapters"]])

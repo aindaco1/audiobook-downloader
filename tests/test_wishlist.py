@@ -78,27 +78,69 @@ class Wishlist(unittest.TestCase):
         self.assertTrue(item["cached"])
         self.assertEqual(len(engine.run(dict(action="saved", wish=item["id"]))["books"]), 2)
         self.assertEqual(len(wishlist.edit("add", title=" órbit ", author="a writer")), 1)
-        self.assertEqual(len(wishlist.edit("add", title="Next")), 2)
+        self.assertEqual(len(wishlist.edit("add", title="Next", author="Writer")), 2)
         self.assertEqual(wishlist.edit("remove", ident=item["id"])[0]["title"], "Next")
         self.assertNotIn("example.org", (self.home/"wishlist.json").read_text())
         self.assertEqual(wishlist.edit("clear"), [])
         self.assertEqual(wishlist.edit(), [])
-        self.assertRaises(Problem, wishlist.edit, "add", title="...")
+        self.assertRaises(Problem, wishlist.edit, "add", title="...", author="Writer")
 
     def test_bad_list_is_not_overwritten(self):
         path = self.home/"wishlist.json"
         path.write_text("{")
-        self.assertRaises(Problem, wishlist.edit, "add", title="Book")
+        self.assertRaises(Problem, wishlist.edit, "add", title="Book", author="Writer")
         self.assertEqual(path.read_text(), "{")
+
+    def test_template_creates_only_headers_and_never_replaces_a_file(self):
+        path = self.home / "Wishlist Template.csv"
+        request = dict(action="wishlist", command="template", path=str(path))
+        self.assertNotIn("wishes", engine.run(request))
+        self.assertEqual(path.read_text(), "title,author\n")
+        self.assertFalse((self.home / "wishlist.json").exists())
+        self.assertEqual(engine.run(dict(request, command="import"))["addedWishIDs"], [])
+        path.write_text("mine")
+        self.assertRaises(Problem, engine.run, request)
+        self.assertEqual(path.read_text(), "mine")
+
+    def test_cli_add_and_remove_use_separate_title_and_id(self):
+        with patch("sys.argv", ["m4b", "wishlist", "add", "Next", "--author", "Writer"]), patch("builtins.print"):
+            cli.main()
+        ident = wishlist.work_id("Next", "Writer")
+        self.assertIn(ident, [row["id"] for row in wishlist.edit()])
+        with patch("sys.argv", ["m4b", "wishlist", "remove", ident]), patch("builtins.print"):
+            cli.main()
+        self.assertEqual([row["title"] for row in wishlist.edit()], ["Orbit"])
+
+    def test_author_required_and_legacy_wishes_can_be_corrected(self):
+        state = self.home / "wishlist.json"
+        ident = wishlist.work_id("Orbit", "")
+        state.write_text(json.dumps([dict(id=ident, title="Orbit", author="")]))
+        for author in ("", "  ", "Unknown author", "?"):
+            with self.assertRaisesRegex(Problem, "author"):
+                wishlist.update("add", title="Orbit", author=author)
+        self.assertEqual(wishlist.edit()[0]["author"], "")
+        self.assertFalse(wishlist.fulfill(self.book, {"metadata": {}}))
+        request = dict(action="wishlist", command="add", title="Orbit", author=self.book.author, wish=ident)
+        self.assertRaises(Problem, engine.run, dict(request, title="Elsewhere"))
+        result = engine.run(request)
+        new = wishlist.edition_entry(self.book)["id"]
+        self.assertEqual(result["addedWishIDs"], [new])
+        self.assertEqual([w["id"] for w in result["wishes"]], [new])
+        self.assertRaises(Problem, engine.run, request)
+        self.assertEqual(wishlist.update("add", title="Orbit", author=self.book.author)["addedWishIDs"], [])
+        self.assertEqual(wishlist.fulfill(self.book, {"metadata": {}}), [new])
+        self.assertEqual(wishlist.update("add", title="Orbit", author=self.book.author)["addedWishIDs"], [new])
 
     def test_csv_round_trip_and_completed_rows_are_not_imported_again(self):
         source = self.home / "input.csv"
         source.write_text('\ufefftitle,author\r\n\n"First, ""Last""",Zoë Quinn\r\nOrbit,A Writer\n'
-                          'First Last,Zoe Quinn\nAnother,\n')
+                          'First Last,Zoe Quinn\nAnother,Writer\n')
         request = dict(action="wishlist", command="import", path=str(source))
         result = engine.run(request)
         self.assertEqual(result["message"], "Added 2 · Skipped 2 duplicates")
         self.assertEqual(len(result["wishes"]), 3)
+        self.assertCountEqual(result["addedWishIDs"], [w["id"] for w in result["wishes"] if w["title"] != "Orbit"])
+        self.assertEqual(engine.run(request)["addedWishIDs"], [])
         self.assertEqual(engine.run(request)["wishes"], result["wishes"])
         item = wishlist.edition_entry(self.book)
         with patch("wishlist.time.time", return_value=100):
@@ -112,7 +154,7 @@ class Wishlist(unittest.TestCase):
         with patch("sys.argv", ["m4b", "wishlist", "export", str(output)]), patch("builtins.print"):
             cli.main()
         with output.open(newline="") as stream:
-            self.assertEqual(list(csv.reader(stream)), [["title", "author"], ["Another", ""],
+            self.assertEqual(list(csv.reader(stream)), [["title", "author"], ["Another", "Writer"],
                                                         ['First, "Last"', "Zoë Quinn"]])
         original = output.read_bytes()
         self.assertRaises(Problem, wishlist.update, "export", path=output)
@@ -143,7 +185,8 @@ class Wishlist(unittest.TestCase):
         state = self.home / "wishlist.json"
         old = state.read_bytes()
         path = self.home / "input.csv"
-        for bad in (',Writer', 'Incomplete', 'Too,many,columns', '"unclosed,quote', 'x'*401 + ',Writer'):
+        for bad in (',Writer', 'Book,', 'Book,  ', 'Book,Unknown author', 'Incomplete', 'Too,many,columns',
+                    '"unclosed,quote', 'x'*401 + ',Writer'):
             path.write_text("title,author\nGood,Writer\n" + bad)
             with self.subTest(row=bad), self.assertRaisesRegex(Problem, "line 3"):
                 wishlist.update("import", path=path)
@@ -172,12 +215,11 @@ class Wishlist(unittest.TestCase):
         self.assertEqual(len(wishlist.edit("add", title="Orbit", author="A. Writer")), 2)
         self.assertEqual(len(wishlist.update()["completedWishes"]), 1)
 
-    def test_only_matching_work_and_title_only_wishes_leave_the_list(self):
-        wishlist.edit("add", title="Orbit")
+    def test_only_matching_work_leaves_the_list(self):
         wishlist.edit("add", title="Orbit", author="Another Writer")
         wishlist.edit("add", title="Orbit II", author="A Writer")
         book = replace(self.book, title="05 Órbit (read by Jo)")
-        self.assertEqual(len(wishlist.fulfill(book, {"metadata": {}})), 2)
+        self.assertEqual(len(wishlist.fulfill(book, {"metadata": {}})), 1)
         self.assertEqual(wishlist.fulfill(book, {"metadata": {}}), [])
         self.assertEqual([(w["title"], w["author"]) for w in wishlist.edit()],
                          [("Orbit", "Another Writer"), ("Orbit II", "A Writer")])
@@ -217,10 +259,9 @@ class Wishlist(unittest.TestCase):
                        dict(recovery="verify"), dict(edition=dict(author=None))):
             self.assertEqual(apply(**dict({"verifiedBytes": size}, **change))["wishes"], [active])
         wishlist.edit("add", title="Orbit", author="Someone Else")
-        wishlist.edit("add", title="Orbit")
         result = apply(verifiedBytes=size)
         self.assertEqual([w["author"] for w in result["wishes"]], ["Someone Else"])
-        self.assertEqual(len(result["completedWishes"]), 2)
+        self.assertEqual(len(result["completedWishes"]), 1)
         self.assertEqual(wishlist.update(), result)
         wishlist.edit("add", title="Orbit", author=self.book.author)
         self.assertEqual(len(wishlist.edit()), 2)  # Reopening survives the next history refresh.
@@ -263,7 +304,7 @@ class Wishlist(unittest.TestCase):
     def test_simultaneous_completions_do_not_restore_or_drop_other_wishes(self):
         books = [Book(f"Book {i}", "Writer") for i in range(8)]
         for book in books:
-            wishlist.edit("add", title=book.title)
+            wishlist.edit("add", title=book.title, author=book.author)
         with ThreadPoolExecutor(max_workers=4) as pool:
             removed = list(pool.map(lambda b: wishlist.fulfill(b, {"metadata": {}}), books))
         self.assertEqual([len(ids) for ids in removed], [1] * len(books))
@@ -373,7 +414,7 @@ class Wishlist(unittest.TestCase):
              patch("cli.print_report"), patch("builtins.print"):
             cli.save(Client(), "id", self.home)
         self.assertFalse(wishlist.edit())
-        wishlist.edit("add", title="Orbit")
+        wishlist.edit("add", title="Orbit", author=self.book.author)
         with patch("tui.message"), patch("audio.inspect", return_value=info):
             tui.process(None, path, False)
             self.assertTrue(wishlist.edit())
@@ -381,7 +422,7 @@ class Wishlist(unittest.TestCase):
             self.assertFalse(wishlist.edit())
 
     def page(self, books, **kwargs):
-        request = dict(action="find", query="Orbit", page=1, expanded=False, queue=True, field="title")
+        request = dict(action="find", query="Orbit", author=self.book.author, page=1, expanded=False, queue=True, field="title")
         with patch("finder.find", return_value=([books], 0, False)):
             return engine.run(dict(request, **kwargs))
 
@@ -392,7 +433,8 @@ class Wishlist(unittest.TestCase):
         self.assertEqual(self.page([es, self.book, named])["recommendedID"], 2)
         self.assertEqual(self.page([es])["recommendedID"], 0)
         self.assertEqual(self.page([named, other], author="B Writer")["recommendedID"], 1)
-        self.assertIsNone(self.page([named, other])["recommendedID"])
+        self.assertIsNone(self.page([named, other], author="")["recommendedID"])
+        self.assertIsNone(self.page([named], author="")["recommendedID"])
         self.assertIsNone(self.page([named], queue=False)["recommendedID"])
         for fields in (dict(title="Orbit Stories"), dict(bundle=True), dict(chapters="0"), dict(parts=4),
                        dict(lang="German"), dict(files=["1.m4b", "2.m4b"])):
@@ -408,7 +450,7 @@ class Wishlist(unittest.TestCase):
         self.assertEqual(len(result["books"]), 6)
         self.assertIsNone(result["recommendedID"])
 
-    def test_largest_audio_then_chapters_then_evidence_and_stable_release(self):
+    def test_language_chapters_metadata_and_comparable_bitrate_before_size(self):
         rich = replace(self.book, chapters="12", named=True, tags=True, cover=True, narrator="Jo", seconds=300)
         big = replace(self.book, size=101, lang="Spanish")
         bad = [replace(rich, size=900, **kw) for kw in (
@@ -417,14 +459,22 @@ class Wishlist(unittest.TestCase):
             dict(lang=""), dict(lang="French"), dict(author="Another Writer"))]
         def choice(*books):
             return self.page(list(books), author="A Writer")["recommendedID"]
-        self.assertEqual(choice(rich, big, *bad), 1)
+        self.assertEqual(choice(rich, big, *bad), 0)
+        self.assertEqual(choice(rich, replace(rich, size=900, lang="Spanish")), 0)
+        self.assertEqual(choice(replace(rich, size=900, cover=False), rich), 1)
+        lower = replace(rich, size=200, codec="aac", channels=2, kbps=64)
+        higher = replace(lower, size=100, kbps=128)
+        self.assertEqual(choice(lower, higher), 1)
+        self.assertEqual(choice(lower, replace(higher, channels=1)), 0)
+        self.assertEqual(choice(lower, replace(higher, codec="mp3")), 0)
+        self.assertEqual(choice(rich, replace(rich, size=200)), 1)
         self.assertEqual(choice(replace(rich, named=False, chapters="50"), replace(self.book, chapters="named")), 1)
         self.assertEqual(choice(replace(rich, narrator="", chapters="60"), rich), 1)
         self.assertEqual(choice(replace(rich, release="z"), replace(rich, release="a")), 1)
         self.assertIsNone(choice(replace(rich, size=0, reported={"Torrent total": "2 GB"})))
-        self.assertEqual(choice(rich, replace(self.book, size=0, reported={"Size": "2 MB"})), 1)
+        self.assertEqual(choice(rich, replace(self.book, size=0, reported={"Size": "2 MB"})), 0)
         self.assertEqual(choice(big, replace(rich, size=0)), 0)
-        self.assertIsNone(wishlist.recommend([rich], [engine.offer(rich, 0)], "Orbit", "", {"bay": "offline"}))
+        self.assertIsNone(wishlist.recommend([rich], [engine.offer(rich, 0)], "Orbit", rich.author, {"bay": "offline"}))
 
     def test_removed_wish_cannot_queue_on_late_search_result(self):
         wish, = wishlist.edit()

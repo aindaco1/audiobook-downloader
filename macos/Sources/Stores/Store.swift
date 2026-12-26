@@ -23,6 +23,7 @@ import AppKit
     @Published var wishlistCheck: WishlistCheck?
     @Published var wishlistSummary: String?
     var wishlistNetworkRetry: Date?
+    var newWishIDs = Set<String>()
     var now: () -> Date = Date.init
     private var wishlistRead: Date?
     private var completedBatch = Set<String>()
@@ -119,8 +120,12 @@ import AppKit
 
     func save(_ updated: Options) {
         var new = updated
-        let scheduleChanged = new.checksWishlist != options?.checksWishlist || new.checkHours != options?.checkHours
-        if scheduleChanged || (new.checksWishlist && new.wishlistNextCheck == nil) {
+        let toggled = new.checksWishlist != options?.checksWishlist
+        let scheduleChanged = toggled || new.checkHours != options?.checkHours
+        let enabling = new.checksWishlist && toggled
+        if enabling {
+            new.wishlistNextCheck = now().timeIntervalSince1970
+        } else if scheduleChanged || (new.checksWishlist && new.wishlistNextCheck == nil) {
             new.scheduleWishlist(from: now())
         }
         do {
@@ -137,8 +142,10 @@ import AppKit
             }
             let connectionChanged = new.keepSoulseekOpen != options?.keepSoulseekOpen
             if scheduleChanged { wishlistNetworkRetry = nil }
-            if scheduleChanged || new.download != options?.download { cancelWishlistCheck(reschedule: false) }
+            if toggled || new.download != options?.download { cancelWishlistCheck(reschedule: false) }
             options = new
+            if !new.checksWishlist { newWishIDs.removeAll() }
+            if enabling { checkWishlistIfDue() }
             if connectionChanged { syncSoulseek() }
             pump()
         } catch {
@@ -252,6 +259,7 @@ import AppKit
                 }
                 if let options = event.settings { self.options = options; self.expanded = options.expanded }
                 if let items = event.wishes {
+                    if event.addedWishIDs != nil { self.wishlistRead = self.wishlistDate }
                     self.wishes = items
                     self.completedWishes = event.completedWishes ?? []
                     if args["command"] as? String == "add" {
@@ -260,6 +268,10 @@ import AppKit
                             self.wishAuthor = ""
                         }
                         self.tab = .wishlist
+                    }
+                    if self.options?.checksWishlist == true, let added = event.addedWishIDs, !added.isEmpty {
+                        self.newWishIDs.formUnion(added)
+                        self.checkWishlistIfDue()
                     }
                 }
                 if let enabled = event.enabled {
@@ -274,10 +286,7 @@ import AppKit
                         self.checked = args["searchOnly"] as? Bool == true ? nil : Date()
                     }
                 }
-                if event.books != nil {
-                    self.results = event
-                    self.queueRecommendation(event, args: args, background: false)
-                }
+                if event.books != nil { self.results = event }
                 self.markUnavailable(event.unavailable)
                 if let prompt = event.prompt, let edition, let selection {
                     self.confirm = Confirmation(edition: edition, ticket: selection, message: prompt)
@@ -384,7 +393,7 @@ import AppKit
              "author":field == "title" ? authorFilter : "", "queue":false, "literal":false])
     }
 
-    func find(_ wish: Wish, queue: Bool = false, saved: Bool = false) {
+    func find(_ wish: Wish, saved: Bool = false) {
         query = wish.title
         authorFilter = wish.author
         showAuthorFilter = !wish.author.isEmpty
@@ -392,16 +401,21 @@ import AppKit
         tab = .search
         results = nil
         if saved { run("saved", "Reading saved editions…", ["wish":wish.id]) }
-        else { searchWish(wish, queue: queue) }
+        else { searchWish(wish, queue: false) }
     }
 
     func wishlist(_ command: String = "list", id: String = "", book: Edition? = nil, path: String? = nil) {
         if command == "clear" || command == "remove" { cancelWishlistCheck() }
-        let by = book?.author ?? wishAuthor
+        if let book, book.author.isEmpty || book.author == "Unknown author" {
+            wishTitle = book.title
+            wishAuthor = ""
+            tab = .wishlist
+            return
+        }
         wishlistRead = wishlistDate
         info = nil
         var args: [String: Any] = ["command":command, "wish":id, "title":book?.title ?? wishTitle,
-                                  "author":by == "Unknown author" ? "" : by, "fromForm":book == nil]
+                                  "author":book?.author ?? wishAuthor, "fromForm":book == nil]
         args["path"] = path
         run("wishlist", "Updating wishlist…", args)
     }

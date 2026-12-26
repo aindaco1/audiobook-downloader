@@ -26,7 +26,12 @@ def inspect(path):
 def row_for(path, entry, pending):
     report = entry["report"]
     warnings = report["warnings"]
-    fixes = entry["fixes"]
+    fixes = entry["fixes"].copy()
+    target, hide = library.file_plan(path, report)
+    if target != path:
+        fixes.append("Rename to " + target.name)
+    if hide:
+        fixes.append("Hide Finder extension")
     if pending:
         fixes, warnings = [], ["Use Retry Repair in Downloads to verify this transfer."]
     return dict(id=entry["id"], title=str(path.relative_to(library.root()).with_suffix("")),
@@ -78,7 +83,7 @@ def run(request, progress, describe):
     for i, path in enumerate(paths, 1):
         label = f"{i} of {len(paths)} · {path.stem}"
         progress(label)
-        key = str(path)
+        previous = key = str(path)
         entry = saved.get(key)
         try:
             stamp = list(library.media_stamp(path))
@@ -94,9 +99,15 @@ def run(request, progress, describe):
                 result = book_actions.fix(path, lambda msg: progress(label + " · " + msg),
                                           expected_sha256=entry["digest"], maintenance=True)
                 verified = result["status"] == "verified"
-                repaired += int(verified)
                 entry = dict(report=result["report"], fixes=[],
                              digest=result["repaired_sha256"] if verified else entry["digest"])
+                _, hide = library.file_plan(path, entry["report"])
+                path = library.organize(path, entry["report"])
+                key = str(path)
+                if previous != key:
+                    index.pop(previous, None)
+                    verified = True  # The repair rechecked the selected digest before renaming.
+                repaired += int(verified or (hide and not library.file_plan(path, entry["report"])[1]))
                 stamp = list(library.media_stamp(path))
             elif command == "sync":
                 if not selected[entry["id"]] or repair.file_hash(path) != entry["digest"]:
@@ -122,7 +133,10 @@ def run(request, progress, describe):
                 elif approved:
                     synced += 1
             if update:
-                refreshed.append(describe(path, entry["report"]))
+                detail = describe(path, entry["report"])
+                if key != previous:
+                    detail["previousPath"] = previous
+                refreshed.append(detail)
             index[key] = entry
             if row["issues"] or row.get("server"):
                 rows.append(row)

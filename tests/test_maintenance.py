@@ -25,6 +25,48 @@ import speech_check as speech
 
 
 class Checks(unittest.TestCase):
+    def test_unmarked_end_needs_matching_spoken_credits_and_keeps_named_chapters(self):
+        intro = "Recorded Books presents an unabridged recording of Orbit by Ann Li, narrated by Tom West."
+        end = "The end. You have been listening to Orbit by Ann Li, narrated by Tom West."
+        labels = [dict(title="Foreword", start=0, end=10), dict(title="Flight", start=10, end=600)]
+        def analyze(opening, closing):
+            with patch("speech_check.BUNDLED", True), patch("speech_check.native_recognizer") as native, \
+                    patch("speech_check.subprocess.run"), patch("speech_check.pauses", return_value=[(568, 570)]) as gaps:
+                native.return_value = Mock(side_effect=["en"]*3 + [opening, closing])
+                result = speech.analyze("sample", 600, labels, False, "Orbit", author="Ann Li", check_credits=True)
+                if opening == intro:
+                    gaps.assert_called_once_with("sample", -39, 1.5, 600, offset=420)
+                else:
+                    gaps.assert_not_called()
+                return result
+        self.assertEqual(analyze(intro, end), dict(language="eng", credits=dict(
+            narrator="Tom West", publisher="Recorded Books")))
+        for opening, closing in [("Foreword", end), (intro, ""), (intro, end.replace("West", "East")),
+                                 (intro, end.replace("Orbit", "The Planet"))]:
+            self.assertEqual(analyze(opening, closing), dict(language="eng"))
+
+    def test_server_named_chapters_require_exact_aac_padding_and_every_label(self):
+        tags = {"©nam": ["Orbit"], "©ART": ["Ann Li"],
+                meta.FREE+"iTunSMPB": [b"00000000 00000400 000003BC 000000000000AC44"]}
+        report = dict(duration=1, warnings=[], chapters=repair.timed_chapters([(0, "Intro"), (.5, "Flight")], 1))
+        offset = 1024/44100
+        raw = [dict(title="Intro", start=offset, end=.5+offset),
+               dict(title="Flight", start=.5+offset, end=47104/44100)]
+        def diff(index, rate=44100):
+            media = dict(metadata=dict(title="Orbit", authors=[dict(name="Ann Li")]), chapters=index)
+            return shelf.differences(tags, report, media, rate)
+        self.assertEqual(diff(raw)["chapters"], [dict(m, id=i) for i, m in enumerate(report["chapters"])])
+        self.assertEqual(diff(report["chapters"]), {})
+        for i, change in [(1, dict(title="Story")), (0, dict(start=0)), (1, dict(end=1)),
+                          (0, dict(end=.5)), (1, dict(start=.5))]:
+            invalid = deepcopy(raw)
+            invalid[i].update(change)
+            self.assertRaises(Problem, diff, invalid)
+        self.assertRaises(Problem, diff, raw, 0)
+        self.assertRaises(Problem, diff, raw, 48000)
+        del tags[meta.FREE+"iTunSMPB"]
+        self.assertRaises(Problem, diff, raw)
+
     def test_visible_genres_unicode_and_private_logline_survive_another_pass(self):
         line = "Two stranded pilots have one orbit to find their way home."
         tags = {"©nam": ["Orbit"], "©gen": ["Fantasy; Fiction"], "aART": ["Renée"],
@@ -207,6 +249,67 @@ class LibraryScan(unittest.TestCase):
     def call(self, command="scan", **kwargs):
         return engine.run(dict(action="maintenance", command=command, **kwargs))
 
+    def test_organize_after_verified_save_uses_title_and_subtitle_before_sync(self):
+        report = audio.inspect(self.path)
+        report["metadata"].update(title="Orbit", subtitle="A Return")
+        target = self.path.with_name("Orbit - A Return.m4b")
+        stamp = library.media_stamp(self.path)
+        with patch.object(shelf, "enabled", return_value=True), patch.object(shelf, "enqueue", return_value=shelf.QUEUED) as sync:
+            result = engine.report(self.path, report, downloaded=Book("Orbit", "Ann Li"))
+            self.assertEqual(sync.call_args.args[0], target)
+        self.assertEqual(result["previousPath"], str(self.path))
+        self.assertEqual(result["path"], str(target))
+        self.assertEqual(library.media_stamp(target), stamp)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(library.file_plan(target, report), (target, False))
+
+    def test_organize_never_overwrites_an_edition_or_changes_unmanaged_files(self):
+        report = audio.inspect(self.path)
+        source = self.path.with_name("001 Orbit.m4b")
+        source.write_bytes(b"other recording")
+        original = self.path.read_bytes()
+        self.assertEqual(library.organize(source, report), source)
+        self.assertEqual(source.read_bytes(), b"other recording")
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertIn("already in use", report["warnings"][-1])
+        self.assertEqual(library.file_plan(self.home/"Other.m4b", report), (self.home/"Other.m4b", False))
+        report["metadata"]["subtitle"] = "null"
+        self.assertEqual(library.file_plan(source, report)[0], self.path)
+        report["metadata"]["author"] = "Someone Else"
+        self.assertEqual(library.file_plan(source, report)[0], source)
+
+    @unittest.skipUnless(library.sys.platform == "darwin", "Finder flag")
+    def test_extension_only_repair_honors_setting_and_keeps_file_contents(self):
+        report = audio.inspect(self.path)
+        stamp = library.media_stamp(self.path)
+        self.assertEqual(library.file_plan(self.path, report), (self.path, True))
+        with patch.object(preferences, "settings", return_value=dict(download=str(self.root), hide=False)):
+            self.assertEqual(library.file_plan(self.path, report), (self.path, False))
+            library.organize(self.path, report)
+        self.assertFalse(library._extension_flag(self.path))
+        self.assertEqual(library.organize(self.path, report), self.path)
+        self.assertTrue(library._extension_flag(self.path))
+        self.assertEqual(library.media_stamp(self.path), stamp)
+
+    def test_scan_is_read_only_and_filename_only_repair_refreshes_the_correct_path(self):
+        old = self.path.with_name("1981 - Orbit (reader) 64kbps.m4b")
+        self.path.rename(old)
+        before = library.media_stamp(old)
+        report = audio.inspect(old)
+        row, = self.call()["audit"]
+        self.assertIn("Rename to Orbit.m4b", row["issues"])
+        self.assertEqual(library.media_stamp(old), before)
+        self.assertFalse(self.path.exists())
+        with patch("book_actions.fix", return_value=dict(status="unchanged", report=report)):
+            result = self.call("repair", selected={row["id"]: ""})
+        self.assertIn("1 repaired", result["auditSummary"])
+        refreshed, = result["refreshed"]
+        self.assertEqual(refreshed["previousPath"], str(old))
+        self.assertEqual(refreshed["path"], str(self.path))
+        self.assertEqual(refreshed["verifiedBytes"], 0)
+        self.assertEqual(library.media_stamp(self.path), before)
+        self.assertEqual(list(preferences.read(self.home/"library-scan.json", {})), [str(self.path)])
+
     def test_local_scan_cache_selective_repair_and_backup(self):
         data = self.path.read_bytes()
         packet = repair.packet_hash(self.path)
@@ -308,8 +411,38 @@ class LibraryScan(unittest.TestCase):
             server.index.append(dict(item, id="copy"))
             self.assertEqual(shelf.check(server, self.path, report), (shelf.NOT_INDEXED, None))
 
+    def test_dropped_suffix_requires_one_identified_edition_and_an_empty_profile(self):
+        tags = MP4(self.path)
+        tags["©ART"] = ["Ann Li Jr."]
+        tags["©nrt"] = ["Tom West"]
+        tags[meta.FREE+"ASIN"] = [b"B012345678"]
+        tags.save()
+        server, item = self.shelf_item(asin="B012345678", narrators=["Tom West"])
+        author, = item["media"]["metadata"]["authors"]
+        author["id"] = "old"
+        profile = dict(author, libraryId="lib", imagePath=None, description=None, asin=None)
+        server.index = [item]
+        report = audio.inspect(self.path)
+        def api(route, method="GET", body=None):
+            if route == "authors/old":
+                return profile
+            if method == "PATCH":
+                item["media"]["metadata"].update(body["metadata"])
+            return item
+        with patch.object(server, "call", api):
+            for change in (dict(asin=None), dict(asin="B098765432"), dict(narrators=["Someone Else"]),
+                           dict(authors=[author, dict(name="Jo Doe")]), dict(authors=[dict(name="Ann Li Sr.")])):
+                with patch.dict(item["media"]["metadata"], change):
+                    self.assertIn("Check the author", shelf.check(server, self.path, report)[0])
+            status, token = shelf.check(server, self.path, report)
+            self.assertIn("authors", status)
+            with patch.dict(profile, imagePath="portrait.jpg"):
+                self.assertIn("author profile", shelf.check(server, self.path, report, token)[0])
+            self.assertEqual(shelf.check(server, self.path, report, token), (shelf.MATCH, None))
+            self.assertEqual(item["media"]["metadata"]["authors"], [dict(name="Ann Li Jr.")])
+
     def test_automatic_sync_waits_for_index_and_rechecks_local_and_remote_state(self):
-        server, item = self.shelf_item()
+        server, item = self.shelf_item(series=[dict(name="Ann Li")])
         size = self.path.stat().st_size
         writes = []
         def api(route, method="GET", body=None):
@@ -338,6 +471,7 @@ class LibraryScan(unittest.TestCase):
             item["media"]["audioFiles"][0]["metadata"]["size"] = size
             self.assertIn("1 in sync", shelf.flush()["shelfSummary"])
             self.assertEqual(writes, [("items/abc/media", "PATCH")])
+            self.assertEqual(item["media"]["metadata"]["series"], [])
             self.assertFalse(list(shelf.pending().glob("*.json")))
             item["media"]["metadata"].pop("description")
             shelf.enqueue(self.path, report)

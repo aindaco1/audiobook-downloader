@@ -19,7 +19,7 @@ Record failures and skipped tests. Check the full output after changing FFmpeg o
 | Area | First checks |
 | --- | --- |
 | Search and provider facts | `test_finder.py`, `test_listing_facts.py`, `test_sources.py` |
-| Wishlist, automatic selection and fallback | `test_wishlist.py`, `test_fallback.py` and `WishlistTests.swift` |
+| Wishlist, automatic selection, fallback and scroll memory | `test_wishlist.py`, `test_fallback.py`, `WishlistTests.swift` and `TabScrollTests.swift` |
 | Account storage, session checks and sharing | `test_account.py`, `test_soulseek_session.py`, `test_app.py` and `test_sources.py` |
 | Joins, audio fidelity, chapter timing and covers | `test_join.py`, `test_soulseek_parts.py`, `test_postprocessing.py` and `test_covers.py` |
 | Queue, retained files and reconnection | `test_recovery.py`, `Tests.swift` and `WishlistTests.swift` |
@@ -50,7 +50,7 @@ After assembling the bundle, run the [offline scenario](../script/verify_bundle.
 .venv/bin/python script/verify_bundle.py "${BUILD_DIR:-dist}/Audiobook Downloader.app"
 ~~~
 
-The isolated speech worker must reject a non-speech clip with no user model cache. Expect the helper to reject changed sources and identical audio while preserving three wishes. With valid sources it should create one two-chapter book, move the matching author and title-only wishes to Completed, retain the other author, and leave the originals unchanged. Re-adding a wish and inspecting the output must keep the wish.
+The isolated speech worker must reject a non-speech clip with no user model cache. Expect the helper to save a blank CSV template, reject a row without an author and import two wishes once each. Changed sources and identical audio must preserve both wishes. With valid sources it should create one two-chapter book, move the matching wish to Completed, retain the other author and leave the originals unchanged. Re-adding a wish and inspecting the output must keep the wish.
 
 ## Manual acceptance
 

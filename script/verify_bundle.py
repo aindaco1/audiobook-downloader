@@ -60,12 +60,17 @@ def verify(app, home):
     (home/"Cache").mkdir(exist_ok=True)
     (home/"Cache"/f"window-{ticket}.json").write_text(json.dumps(dict(ticket=ticket, books=[asdict(book)])))
     csv = home / "input.csv"
-    csv.write_text("title,author\nOrbit,A. Writer\nOrbit,\nOrbit,Other Author\n")
+    run("wishlist", command="template", path=str(csv))
+    assert csv.read_text() == "title,author\n"
     def load_wishes():
         return run("wishlist", command="import", path=str(csv))
-    wishes = load_wishes()["wishes"]
-    assert load_wishes()["wishes"] == wishes
-    assert len(wishes) == 3
+    csv.write_text("title,author\nOrbit,A. Writer\nOrbit,\n")
+    assert "line 3" in load_wishes()["error"]
+    csv.write_text("title,author\nOrbit,A. Writer\nOrbit,Other Author\n")
+    initial = load_wishes()
+    wishes = initial["wishes"]
+    assert len(initial["addedWishIDs"]) == len(wishes) == 2
+    assert not load_wishes()["addedWishIDs"]
     assert "error" in run("get", id=0, ticket=ticket) and not dest.exists()
     assert run("wishlist")["wishes"] == wishes
     # A valid source checksum alone cannot establish a complete recording.
@@ -78,7 +83,10 @@ def verify(app, home):
     assert join_audio.fingerprint(tracks) == digest
     marker.write_text(digest)
     result = run("get", id=0, ticket=ticket)
+    assert result.get("previousPath") == str(dest) and not dest.exists(), result.get("error")
+    dest = dest.with_name("Orbit.m4b")
     assert result.get("path") == str(dest), result.get("error")
+    assert library._extension_flag(dest)
     assert result["verifiedBytes"] == dest.stat().st_size
     assert join_audio.fingerprint(tracks) == digest
     assert result["facts"]["Published"] == "1981" and result["facts"]["Comments"] == line
@@ -98,12 +106,12 @@ def verify(app, home):
     assert set(result["removedWishIDs"]) == {w["id"] for w in wishes if w["author"] != "Other Author"}
     state = load_wishes()
     assert [w["author"] for w in state["wishes"]] == ["Other Author"]
-    assert len(state["completedWishes"]) == 2
+    assert len(state["completedWishes"]) == 1
     exported = home / "active.csv"
     run("wishlist", command="export", path=str(exported))
     assert exported.read_text() == "title,author\nOrbit,Other Author\n"
     assert "error" in run("wishlist", command="export", path=str(exported))
-    run("wishlist", command="add", title="Orbit")
+    run("wishlist", command="add", title="Orbit", author=book.author)
     assert run("check", path=str(dest))["chapters"] == result["chapters"]
     assert len(run("wishlist")["wishes"]) == 2
     assert not run("wishlist", command="clearCompleted")["completedWishes"]

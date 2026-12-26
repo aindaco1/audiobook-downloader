@@ -56,7 +56,7 @@ class Recovery(unittest.TestCase):
         self.enterContext(patch("peer.probe", side_effect=AssertionError("probe")))
 
     def test_index_restored_without_refetch_or_lost_wish(self):
-        wishlist.edit("add", title=self.book.title)
+        wishlist.edit("add", title=self.book.title, author=self.book.author)
         raw = bytearray(self.raw)
         pos = raw.index(b"mdat")
         raw[pos-4:pos] = bytes(4)
@@ -114,8 +114,9 @@ class Recovery(unittest.TestCase):
         for wish in rows:
             title, ident = wish["title"], wish["id"]
             winner = replace(self.book, title=title, files=[title + ".m4b"], lang="English")
-            smaller = replace(winner, size=len(self.raw) - 1, named=True, chapters="12")
-            with patch("finder.find", return_value=([[smaller, winner]], 0, False)):
+            larger = replace(winner, size=len(self.raw) + 1)
+            winner = replace(winner, named=True, chapters="12")
+            with patch("finder.find", return_value=([[larger, winner]], 0, False)):
                 page = engine.run(dict(action="find", field="title", query=title, author=wish["author"],
                                        expanded=False, queue=True, literal=True, wishID=ident))
             self.assertEqual(page["recommendedID"], 1)

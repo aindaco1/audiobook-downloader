@@ -88,15 +88,49 @@ def account(request=None):
         raise Problem("Could not access the Audiobookshelf connection in Keychain.") from None
 
 
-def differences(tags, report, media):
-    """Only offer missing fields, obvious export errors and generic server indexes."""
+def missing_suffix(tags, current, author):
+    """Only restore a dropped suffix for one writer on the same identified recording."""
+    authors = current["authors"]
+    asin = chapters.identifier(tags)
+    reader = meta.first(tags, "©nrt")
+    return (len(authors) == len(tags["©ART"]) == 1 and asin and asin == current.get("asin")
+            and meta.first(tags, "©nam") == current.get("title")
+            and norm(reader) not in ("", "various")
+            and norm(reader) == norm(", ".join(current.get("narrators") or []))
+            and re.fullmatch(r"[\w.’' -]+,? (?:Jr|Sr)\.?", author, re.I)
+            and norm(author).rsplit(" ", 1)[0] == norm(authors[0]["name"])
+            and not norm(authors[0]["name"]).endswith((" jr", " sr")))
+
+
+def padded_chapters(tags, report, old, rate):
+    """Recognize the raw AAC index only when every named boundary is accounted for."""
+    local = report["chapters"]
+    gapless = audio.gapless_samples(meta.first(tags, meta.FREE+"iTunSMPB"))
+    if not rate or not gapless or not old or len(old) != len(local):
+        return False
+    delay, _, samples = gapless
+    if (local[0]["start"] != 0 or local[-1]["end"] != report["duration"]
+            or round(report["duration"] * rate) != samples
+            or not audio.padded_clock(gapless, rate, old[0]["start"], old[-1]["start"], old[-1]["end"])):
+        return False
+    return all(a["title"] == b["title"] and round((a["start"] - b["start"]) * rate) == delay
+               and (i == len(old)-1 or round((a["end"] - b["end"]) * rate) == delay)
+               for i, (a, b) in enumerate(zip(old, local)))
+
+
+def differences(tags, report, media, rate=0):
+    """Only offer missing fields, proven export errors and generic server indexes."""
     current = media["metadata"]
     values = {}
     title = meta.first(tags, "©nam")
     author = meta.first(tags, "©ART")
     sub = meta.first(tags, meta.FREE+"SUBTITLE")
-    if not title or not author or norm(author) != norm(", ".join(a["name"] for a in current["authors"])):
+    if not title or not author:
         raise Problem("Check the author on Audiobookshelf.")
+    if norm(author) != norm(", ".join(a["name"] for a in current["authors"])):
+        if not missing_suffix(tags, current, author):
+            raise Problem("Check the author on Audiobookshelf.")
+        values["authors"] = [dict(name=author)]
     if current.get("title") != title:
         if norm(current.get("title") or "") not in (norm(title), norm(title+" "+sub)):
             raise Problem("Check the title on Audiobookshelf.")
@@ -130,7 +164,8 @@ def differences(tags, report, media):
     if local and (len(old) != len(local) or any(
             a["title"] != b["title"] or abs(a["start"]-b["start"]) > .002 or abs(a["end"]-b["end"]) > .002
             for a, b in zip(old, local))):
-        if (not all(chapters.generic(c["title"]) for c in old) or chapters.quality(report)
+        if (not (all(chapters.generic(c["title"]) for c in old) or padded_chapters(tags, report, old, rate))
+                or chapters.quality(report)
                 or any("chapter" in w.lower() or "unmarked" in w.lower() for w in report["warnings"])):
             raise Problem("Review the differing chapter indexes on Audiobookshelf.")
         changes["chapters"] = [dict(c, id=i) for i, c in enumerate(local)]
@@ -169,7 +204,7 @@ class Server:
             self.index = data["results"]
         return self.index
 
-    def compare(self, path, report, tags, approved=None, current=None):
+    def compare(self, path, report, book, approved=None, current=None):
         def canonical(text):
             return unicodedata.normalize("NFC", text)
         relative = Path(canonical(path.relative_to(library.root()).as_posix()))
@@ -194,7 +229,17 @@ class Server:
                 or files[0]["metadata"]["size"] != path.stat().st_size
                 or not math.isclose(media["duration"], report["duration"], abs_tol=.1)):
             raise Problem(STALE)
-        changes = differences(tags, report, media)
+        rate = book.info.sample_rate if book.info.codec.startswith("mp4a.40.") else 0
+        changes = differences(book.tags or {}, report, media, rate)
+        if "authors" in changes.get("metadata", {}):
+            # Audiobookshelf may remove the original author when the last book moves.
+            author, = media["metadata"]["authors"]
+            if not re.fullmatch(r"[\w-]+", author["id"]):
+                raise Problem("Check the author on Audiobookshelf.")
+            profile = self.call("authors/" + author["id"])
+            if (profile["id"] != author["id"] or profile["libraryId"] != self.library
+                    or profile["name"] != author["name"] or any(profile[k] for k in ("asin", "description", "imagePath"))):
+                raise Problem("Review the existing author profile on Audiobookshelf.")
         if not changes:
             return MATCH, None
         state = [self.base, self.library, item["id"], item.get("updatedAt"), files[0]["metadata"], media["metadata"],
@@ -210,7 +255,7 @@ class Server:
                     self.call(route+"/media", "PATCH", {key: data})
                 else:
                     self.call(route+"/chapters", "POST", {key: data})
-            return self.compare(path, report, tags)
+            return self.compare(path, report, book)
         fields = list(changes.get("metadata", {}))
         if "chapters" in changes:
             fields.append("chapters")
@@ -220,7 +265,7 @@ class Server:
 def check(server, path, report, approved=None, current=None):
     try:
         server = server or account()
-        return server.compare(path, report, MP4(path).tags or {}, approved, current)
+        return server.compare(path, report, MP4(path), approved, current)
     except Problem as error:
         return str(error), None
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OSError, MutagenError):

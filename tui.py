@@ -184,6 +184,8 @@ def process(win, path, fix, joined=None, *, downloaded=None, source=None):
     r = r or audio.inspect(path)
     if r.get("originals"):
         status += " · Originals · " + r["originals"]
+    if fix or downloaded:
+        path = storage.organize(path, r)
     if downloaded:
         wishlist.fulfill(downloaded, r)
     m = r["metadata"]
@@ -226,13 +228,15 @@ def wishes(win):
                   for row in rows]
         index = min(index, max(0, len(rows)-1))
         key, index = choose(win, "Wishlist", labels, "Enter Find   + Add   - Remove   C Clear   Esc Back",
-                            index, empty=["Press + to add a book title."])
+                            index, empty=["Press + to add a title and author."])
         if key in BACK:
             return
         if key == "+":
             title = prompt(win, "Book title")
             if title:
-                wishlist.edit("add", title=title, author=prompt(win, "Author (optional)"))
+                author = prompt(win, "Author (required)")
+                if author:
+                    wishlist.edit("add", title=title, author=author)
         elif rows and key == "-":
             wishlist.edit("remove", ident=rows[index]["id"])
         elif rows and key == "c":

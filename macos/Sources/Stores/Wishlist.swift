@@ -10,6 +10,7 @@ extension Options {
 
 extension Store {
     struct WishlistCheck {
+        let full: Bool
         var remaining = ArraySlice<Wish>()
         var searched = 0
         var queued = 0
@@ -29,23 +30,22 @@ extension Store {
         }
     }
 
-    func searchWish(_ wish: Wish, queue: Bool, background: Bool = false) {
+    func searchWish(_ wish: Wish, queue: Bool) {
         var args: [String: Any] = ["query": wish.title, "author": wish.author, "field": "title",
                                    "sources": selectedSources, "expanded": expanded, "literal": true, "queue": queue]
         if queue { args["wishID"] = wish.id }
-        run("find", queue ? "Checking " + wish.title : "Searching…", args, checkingWishes: background)
+        run("find", queue ? "Checking " + wish.title : "Searching…", args, checkingWishes: queue)
     }
 
-    @discardableResult
-    func queueRecommendation(_ event: Event, args: [String: Any], background: Bool) -> Bool {
-        guard !quitting, args["queue"] as? Bool == true, let id = args["wishID"] as? String,
+    private func queueRecommendation(_ event: Event, args: [String: Any]) -> Bool {
+        guard !quitting, let id = args["wishID"] as? String,
               let wish = wishes.first(where: { $0.id == id }), !wish.owned, !hasDownload(wish),
               let sources = args["sources"] as? [String], sources == selectedSources, !sources.isEmpty,
               let ticket = event.ticket, let selected = event.recommendedID,
               let book = event.books?.first(where: { $0.id == selected }),
               book.singleM4B == true, (book.completedBytes ?? 0) > 0, !book.collection,
               ["P2P", "Direct", "Soulseek", "Resume"].contains(book.route) else { return false }
-        return enqueue(book, ticket: ticket, wishID: id, background: background)
+        return enqueue(book, ticket: ticket, wishID: id)
     }
 
     // The window's existing refresh task runs on every tab and after wake.
@@ -53,7 +53,8 @@ extension Store {
         guard !quitting, let options, options.checksWishlist, wishlistCheck == nil else { return }
         guard let due = options.wishlistNextCheck else { save(options); return }
         let date = now()
-        guard due <= date.timeIntervalSince1970, !checkingNetwork, !offline, !foregroundBusy else { return }
+        let full = due <= date.timeIntervalSince1970
+        guard full || !newWishIDs.isEmpty, !checkingNetwork, !offline, !foregroundBusy else { return }
         // Recheck failed providers once per interval, even if every search source went down.
         if date >= (wishlistNetworkRetry ?? .distantPast), endpoints.contains(where: {
             guard let source = $0.source else { return false }
@@ -63,14 +64,24 @@ extension Store {
             run("network", "Checking providers…", ["searchOnly": true, "wishlistRefresh": true])
             return
         }
-        checkWishlist()
+        checkWishlist(only: full ? nil : newWishIDs)
     }
 
-    func checkWishlist() {
+    func checkWishlist(only ids: Set<String>? = nil) {
         guard !quitting, wishlistCheck == nil, activities[.wishlistCheck] == nil,
               !foregroundBusy, !selectedSources.isEmpty else { return }
-        wishlistCheck = WishlistCheck()
-        run("wishlist", "Reading wishlist…", ["command": "list"], checkingWishes: true)
+        if let ids {
+            // The add/import response already contains the reconciled list.
+            // The engine rechecks each wish before and after provider lookup.
+            newWishIDs.subtract(ids)
+            let pass = WishlistCheck(full: false, remaining: wishes.filter { ids.contains($0.id) }[...])
+            wishlistCheck = pass
+            checkNextWish(pass)
+        } else {
+            newWishIDs.removeAll()
+            wishlistCheck = WishlistCheck(full: true)
+            run("wishlist", "Reading wishlist…", ["command": "list"], checkingWishes: true)
+        }
     }
 
     func continueWishlistCheck(_ event: Event, args: [String: Any]) {
@@ -80,14 +91,22 @@ extension Store {
                 endWishlistCheck(event.error ?? "Could not read the wishlist.")
                 return
             }
-            wishes = rows
-            completedWishes = event.completedWishes ?? []
+            // An add/import may have returned a newer list while this read was in flight.
+            if newWishIDs.isEmpty {
+                wishes = rows
+                completedWishes = event.completedWishes ?? []
+            }
             pass.remaining = rows[...]
         } else {
             if event.error != nil || !(event.unavailable ?? [:]).isEmpty { pass.errors += 1 }
-            if event.error == nil && queueRecommendation(event, args: args, background: true) { pass.queued += 1 }
+            if event.error == nil && queueRecommendation(event, args: args) { pass.queued += 1 }
             markUnavailable(event.unavailable)
         }
+        checkNextWish(pass)
+    }
+
+    private func checkNextWish(_ check: WishlistCheck) {
+        var pass = check
         while let wish = pass.remaining.popFirst() {
             guard !wish.owned, !wish.author.isEmpty, !hasDownload(wish),
                   wishes.contains(where: { $0.id == wish.id }) else { continue }
@@ -96,8 +115,9 @@ extension Store {
                 return
             }
             pass.searched += 1
+            newWishIDs.remove(wish.id)
             wishlistCheck = pass
-            searchWish(wish, queue: true, background: true)
+            searchWish(wish, queue: true)
             return
         }
         let errors = pass.errors == 0 ? "" : " · \(pass.errors) with errors"
@@ -111,9 +131,10 @@ extension Store {
     }
 
     func endWishlistCheck(_ message: String, reschedule: Bool = true) {
+        let full = wishlistCheck?.full == true
         wishlistCheck = nil
         wishlistSummary = message
-        if reschedule, var options, options.checksWishlist, !quitting {
+        if full, reschedule, var options, options.checksWishlist, !quitting {
             options.scheduleWishlist(from: now())
             save(options)
         }

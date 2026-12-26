@@ -411,8 +411,10 @@ def rank(books):
                 b.named, 0 if b.chapters == "none" else 2 if b.chapters else 1,
                 b.edition == "unabridged", b.tags, b.cover)
 
-    def route(b):
-        return (bool(b.direct), b.free_slot, bool(b.magnet), bool(b.shelf), -b.queue)
+    return rank_by(books, quality)
+
+
+def rank_by(books, quality, tie_breaker=None):
     # Compare bitrates within each codec/channel class, then compare the class winners.
     winners = {}
     for b in books:
@@ -422,12 +424,13 @@ def rank(books):
     def preferred(b):
         q = quality(b)
         best = winners.get((q, b.codec, b.channels), 0)
-        return (q, not best or not b.kbps or b.kbps == best, route(b))
+        route = (bool(b.direct), b.free_slot, bool(b.magnet), bool(b.shelf), -b.queue)
+        return (q, not best or not b.kbps or b.kbps == best, tie_breaker(b) if tie_breaker else 0, route)
     return sorted(books, key=preferred, reverse=True)
 
 
 def preferred_files(books):
-    """Use the same single-file preferences for fallback and wishlist choices."""
+    """Prefer language, chapters and direct links for single-file fallback."""
     return sorted(rank(books), key=lambda b: (
         {"English": 0, "": 1, "Spanish": 2}[b.lang],
         not b.named, not b.chapters, not b.direct))

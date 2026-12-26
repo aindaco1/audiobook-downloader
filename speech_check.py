@@ -63,9 +63,10 @@ def infer_chapters(labels, cues):
             "prefix": "Capítulo" if spanish else "Chapter"}
 
 
-def pauses(path, level, seconds, duration):
+def pauses(path, level, seconds, duration, *, offset=0):
     """Read only the detector's output, never text from source metadata."""
     result = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-xerror",
+        *(["-ss", str(offset)] if offset else []),
         "-protocol_whitelist", "file", "-i", str(path), "-map", "0:a:0",
         "-af", f"silencedetect=n={level}dB:d={seconds},ametadata=print:file=-", "-f", "null", "-"],
         capture_output=True, check=True, timeout=300)
@@ -76,10 +77,10 @@ def pauses(path, level, seconds, duration):
         if edge == b"start":
             start = float(time)
         elif start is not None:
-            yield start, float(time)
+            yield offset + start, offset + float(time)
             start = None
     if start is not None:
-        yield start, duration
+        yield offset + start, duration
 
 
 def candidates(path, duration, *, tapes=False):
@@ -419,7 +420,8 @@ def numbered(labels):
         re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I) for c in labels)
 
 
-def analyze(path, duration, labels, discover, title="", closing=None, composer="", author="", review=False):
+def analyze(path, duration, labels, discover, title="", closing=None, composer="", author="", review=False,
+            check_credits=False):
     recognize = native_recognizer() if BUNDLED else python_recognizer()
 
     def clip(start, length):
@@ -477,24 +479,36 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
                         plan["starts"].append(t)
                         plan["titles"].append("End Credits")
                     break
-    if closing is not None and lang == "en" and "credits" not in changes:
+    if lang == "en" and "credits" not in changes and (closing is not None or (check_credits and not discover)):
         opening = cue(0, 24, 80)
-        if author and composer and opening.casefold().startswith("penguin random house audio presents"):
-            match = penguin_credits(title, author, composer, cue(0, 12, 110), cue(closing, 10, 110))
+        ends = [closing] if closing is not None else []
+        # A closing announcement may be inside the last chapter. Never move a marker for it.
+        if not ends and title and author and opening.casefold().startswith(
+                ("recorded books", "penguin random house audio presents", "random house audio presents")):
+            ends = [end - .3 for _, end in pauses(path, -39, 1.5, duration, offset=max(0, duration-180))
+                    if end < duration - 4][-5:]
+        penguin = author and composer and opening.casefold().startswith("penguin random house audio presents")
+        random_house = author and opening.casefold().startswith("random house audio presents ")
+        if ends and (penguin or random_house):
+            opening = cue(0, 12, 110) if penguin else cue(0, 28, 80)
+        for end in ends:
+            if penguin:
+                match = penguin_credits(title, author, composer, opening, cue(end, 10, 110))
+                if match and closing is not None:
+                    match.update(penguin_ending(labels, duration, closing, cue))
+            elif random_house:
+                match = random_house_credits(title, author, opening, cue(end, 10, 80))
+            else:
+                match = spoken_credits(title, opening, cue(end, 24, 80), composer, author)
             if match:
-                match.update(penguin_ending(labels, duration, closing, cue))
-        elif author and opening.casefold().startswith("random house audio presents "):
-            match = random_house_credits(title, author, cue(0, 28, 80), cue(closing, 10, 80))
-        else:
-            match = spoken_credits(title, opening, cue(closing, 24, 80), composer, author)
-        if match:
-            changes["credits"] = match
+                changes["credits"] = match
+                break
     if plan:
         changes["chapters"] = plan
     return changes
 
 
-def suggest(path, report, *, check_numbers=True, discover=False, closing=None, composer=""):
+def suggest(path, report, *, check_numbers=True, discover=False, closing=None, composer="", check_credits=False):
     from audio import recording_title
     from net import Problem
     if report["duration"] < 300:
@@ -507,7 +521,7 @@ def suggest(path, report, *, check_numbers=True, discover=False, closing=None, c
         python = sys.executable if importlib.util.find_spec("whisper") else "/opt/homebrew/bin/python3.11"
         command = [python, "-I", str(Path(__file__))]
     request = dict(path=str(path), review=check_numbers and BUNDLED, duration=report["duration"],
-                   discover=discover, closing=closing, composer=composer,
+                   discover=discover, closing=closing, composer=composer, check_credits=check_credits,
                    title=recording_title(report["metadata"]), author=report["metadata"].get("author"),
                    labels=report["chapters"] if check_numbers else [])
     try:

@@ -611,7 +611,7 @@ class Transfer(unittest.TestCase):
     def test_repair_after_download(self):
         from cli import save
         import wishlist
-        wishlist.edit("add", title="Orbit")
+        wishlist.edit("add", title="Orbit", author=self.book.author)
         from contextlib import redirect_stdout
         from io import StringIO
         with redirect_stdout(StringIO()):

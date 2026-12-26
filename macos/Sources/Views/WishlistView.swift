@@ -5,37 +5,44 @@ struct WishlistView: View {
     @ObservedObject var store: Store
     @State private var clearing = false
     @State private var clearingCompleted = false
+    @State private var needsAuthor: Wish?
+    @State private var author = ""
     @FocusState private var focusTitle: Bool
 
     var body: some View {
         SectionCard(title: "Wishlist", systemImage: "bookmark") {
             HStack {
                 TextField("Book title", text: $store.wishTitle).focused($focusTitle)
-                TextField("Author (optional)", text: $store.wishAuthor)
+                TextField("Author", text: $store.wishAuthor)
                 Button("Add") { add() }.buttonStyle(.borderedProminent).disabled(empty)
             }
             .textFieldStyle(.roundedBorder).controlSize(.large).onSubmit { add() }
             .disabled(store.foregroundBusy)
             HStack {
-                Button("Import CSV…") { csv(importing: true) }
-                Button("Export CSV…") { csv(importing: false) }.disabled(store.wishes.isEmpty)
-                Text("Title and author · Exports active wishes").font(.callout).foregroundStyle(.secondary)
+                Button("Import CSV…") { csv("import") }
+                Button("Save CSV template…") { csv("template") }
+                Button("Export active…") { csv("export") }.disabled(store.wishes.isEmpty)
+                Text("Title and author required").font(.callout).foregroundStyle(.secondary)
             }.disabled(store.foregroundBusy)
             Divider()
             if let options = store.options {
                 let model = Binding(get: { store.options ?? options }, set: { store.save($0) })
                 HStack {
-                    Toggle("Check and queue every", isOn: model.checksWishlist)
+                    Toggle("Auto-queue every", isOn: model.checksWishlist)
                     TextField("Hours", value: model.checkHours, format: .number.grouping(.never))
                         .frame(width: 54).textFieldStyle(.roundedBorder).accessibilityLabel("Check interval in hours")
                     Text(options.checkHours == 1 ? "hour" : "hours")
                     Spacer()
                     if store.wishlistCheck != nil {
                         Button("Stop check") { store.cancelWishlistCheck() }
+                    } else {
+                        Button("Check now") { store.checkWishlist() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!canCheck || store.wishes.isEmpty)
                     }
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Checks use the title and author to download the largest matching single M4B. Keep the app open. Network choices reset at launch.")
+                    Text("Each check can download one matching M4B per wish. Auto-queue starts when enabled and searches new books as you add or import them. Keep the app open.")
                         .fixedSize(horizontal: false, vertical: true)
                     if let activity = store.activities[.wishlistCheck] {
                         Text(activity.title).lineLimit(1)
@@ -53,19 +60,16 @@ struct WishlistView: View {
         }
         SectionCard(title: "Active (\(store.wishes.count))", systemImage: "bookmark.fill") {
             if store.wishes.isEmpty {
-                Text("Add a title, import a CSV or bookmark an edition in Search.").foregroundStyle(.secondary)
+                Text("Add a title and author, import a CSV or bookmark an edition in Search.").foregroundStyle(.secondary)
             } else {
                 HStack {
-                    Text("Wishes without an author need an individual search.").font(.callout).foregroundStyle(.secondary)
+                    Text("Find editions to choose a recording yourself.").font(.callout).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Find & queue all") { store.checkWishlist() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(store.selectedSources.isEmpty || store.wishlistCheck != nil ||
-                                  store.activities[.wishlistCheck] != nil)
                     Button("Clear Active…") { clearing = true }
                 }
                 LazyVStack(spacing: 12) {
                     ForEach(store.wishes) { wish in
+                        let hasDownload = store.hasDownload(wish)
                         Divider()
                         HStack(spacing: 12) {
                             label(wish)
@@ -74,14 +78,28 @@ struct WishlistView: View {
                                 Button { store.find(wish, saved: true) } label: { Image(systemName: "clock.arrow.circlepath") }
                                     .help("View saved editions").accessibilityLabel("Saved editions for " + wish.title)
                             }
-                            Button("Find editions") { store.find(wish) }.disabled(store.selectedSources.isEmpty)
-                            if wish.owned {
+                            if wish.author.isEmpty {
+                                Button("Add author…") {
+                                    author = ""
+                                    needsAuthor = wish
+                                }
+                            } else if wish.owned {
                                 Label("In library", systemImage: "checkmark.circle").foregroundStyle(Color.highlight)
-                            } else if store.hasDownload(wish) {
+                            } else if hasDownload {
                                 Button("View download") { store.tab = .downloads }
+                            }
+                            if !wish.owned && !wish.author.isEmpty && !hasDownload {
+                                Menu {
+                                    Button("Check this book") { store.checkWishlist(only: [wish.id]) }
+                                        .disabled(!canCheck)
+                                } label: {
+                                    Text("Find editions")
+                                } primaryAction: {
+                                    store.find(wish)
+                                }
+                                .disabled(store.selectedSources.isEmpty)
                             } else {
-                                Button("Find & queue") { store.find(wish, queue: true) }.buttonStyle(.borderedProminent)
-                                    .disabled(store.selectedSources.isEmpty)
+                                Button("Find editions") { store.find(wish) }.disabled(store.selectedSources.isEmpty)
                             }
                             Button { store.wishlist("remove", id: wish.id) } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.plain).help("Remove from wishlist")
@@ -92,6 +110,21 @@ struct WishlistView: View {
             }
         }
         .disabled(store.foregroundBusy)
+        .sheet(item: $needsAuthor) { wish in
+            VStack(alignment: .leading, spacing: 12) {
+                Text(wish.title).font(.headline)
+                TextField("Author", text: $author).textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { needsAuthor = nil }.keyboardShortcut(.cancelAction)
+                    Button("Add author") {
+                        store.run("wishlist", "Updating wishlist…", ["command": "add", "wish": wish.id,
+                                  "title": wish.title, "author": author])
+                        needsAuthor = nil
+                    }.disabled(blank(author)).keyboardShortcut(.defaultAction)
+                }
+            }.padding().frame(width: 340)
+        }
         .alert("Clear active wishes?", isPresented: $clearing) {
             Button("Clear Active", role: .destructive) { store.wishlist("clear") }
             Button("Cancel", role: .cancel) {}
@@ -132,16 +165,31 @@ struct WishlistView: View {
         }
     }
 
-    private func csv(importing: Bool) {
-        let panel: NSSavePanel = importing ? NSOpenPanel() : NSSavePanel()
+    private func csv(_ command: String) {
+        let panel: NSSavePanel = command == "import" ? NSOpenPanel() : NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
-        if !importing { panel.nameFieldStringValue = "Wishlist.csv" }
-        panel.message = importing ? "Choose a UTF-8 CSV with title,author columns." : "Save active wishes to a new file."
+        switch command {
+        case "import":
+            panel.message = "Choose a UTF-8 CSV with title,author columns. Both are required."
+            if store.options?.checksWishlist == true { panel.message += " New wishes can start downloads immediately." }
+        case "template":
+            panel.nameFieldStringValue = "Wishlist Template.csv"
+            panel.message = "Fill in one book per row below the title and author headings, then import the CSV."
+        default:
+            panel.nameFieldStringValue = "Wishlist.csv"
+            panel.message = "Save active wishes to a new file."
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        store.wishlist(importing ? "import" : "export", path: url.path)
+        store.wishlist(command, path: url.path)
     }
 
-    private var empty: Bool { store.wishTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canCheck: Bool {
+        !store.foregroundBusy && !store.selectedSources.isEmpty &&
+            store.wishlistCheck == nil && store.activities[.wishlistCheck] == nil
+    }
+
+    private func blank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var empty: Bool { blank(store.wishTitle) || blank(store.wishAuthor) }
 
     private func add() {
         guard !empty, !store.foregroundBusy else { return }

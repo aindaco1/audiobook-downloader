@@ -5,8 +5,11 @@ import XCTest
 @MainActor final class TabScrollTests: XCTestCase {
     func testIndependentPositionsAndNewSearch() async throws {
         _ = NSApplication.shared
+        let wishes = (0..<75).map {
+            Wish(id: String($0), title: "Wish \($0)", author: "Author", cached: false, owned: false)
+        }
         let store = Store { _, reply in
-            reply(Event(wishes: []))
+            reply(Event(wishes: wishes))
             return Process()
         }
         store.checked = Date()
@@ -35,30 +38,35 @@ import XCTest
             host.layoutSubtreeIfNeeded()
         }
 
-        func page(_ tab: Store.Tab) async throws -> NSScrollView {
-            await select(tab)
-            // The search fixture is much longer than the downloads list.
-            let views = scrollViews(host).sorted { $0.contentView.documentRect.height < $1.contentView.documentRect.height }
-            XCTAssertEqual(views.count, 2)
-            return try XCTUnwrap(tab == .search ? views.last : views.first)
+        func otherPage(than others: NSScrollView...) throws -> NSScrollView {
+            let views = scrollViews(host).filter { view in !others.contains { $0 === view } }
+            XCTAssertEqual(views.count, 1)
+            return try XCTUnwrap(views.first)
         }
 
-        let search = try await page(.search)
+        await select(.search)
+        // Before the first Wishlist visit, only Search and Downloads have rows.
+        let search = try XCTUnwrap(scrollViews(host).max {
+            $0.contentView.documentRect.height < $1.contentView.documentRect.height
+        })
         search.contentView.scroll(to: NSPoint(x: 0, y: 1600))
-        let downloads = try await page(.downloads)
+        await select(.downloads)
+        let downloads = try otherPage(than: search)
         downloads.contentView.scroll(to: NSPoint(x: 0, y: 530))
         await select(.wishlist)
+        let wishlist = try otherPage(than: search, downloads)
+        wishlist.contentView.scroll(to: NSPoint(x: 0, y: 820))
         store.downloads[0].fraction = 0.5
         await select(.network)
-        let returned = try await page(.search)
-        XCTAssertEqual(returned.documentVisibleRect.minY, 1600, accuracy: 1)
-        let resumed = try await page(.downloads)
-        XCTAssertEqual(resumed.documentVisibleRect.minY, 530, accuracy: 1)
         await select(.search)
+        XCTAssertEqual(try otherPage(than: downloads, wishlist).documentVisibleRect.minY, 1600, accuracy: 1)
         store.results = Event(books: books, ticket: "second")
-        let fresh = try await page(.search)
+        await select(.search)
+        let fresh = try otherPage(than: downloads, wishlist)
         XCTAssertEqual(fresh.documentVisibleRect.minY, 0, accuracy: 1)
-        let unchanged = try await page(.downloads)
-        XCTAssertEqual(unchanged.documentVisibleRect.minY, 530, accuracy: 1)
+        await select(.downloads)
+        XCTAssertEqual(try otherPage(than: fresh, wishlist).documentVisibleRect.minY, 530, accuracy: 1)
+        await select(.wishlist)
+        XCTAssertEqual(try otherPage(than: fresh, downloads).documentVisibleRect.minY, 820, accuracy: 1)
     }
 }

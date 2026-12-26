@@ -38,11 +38,11 @@ A listing describes what the provider reports. The completed file is inspected s
 
 ## Keep a wishlist
 
-Add a title and author under **Wishlist**, bookmark an edition in Search or choose **Import CSV…**. The first visit also brings in your old shortlist. Adding or importing books alone starts no search.
+Add a title and author under **Wishlist**, bookmark an edition in Search or choose **Import CSV…**. Both fields are required. If a listing lacks an author, the bookmark opens the form with the title filled in. Use **Add author…** to correct an older title-only wish. Wishlist remembers your scroll position when you switch tabs.
 
 ### Bring in a list
 
-Save a UTF-8 CSV with two columns. Quote fields that contain commas.
+Choose **Save CSV template…** or download the [blank template](wishlist-template.csv). Leave the headings in place and enter one book per row. Save as UTF-8 CSV. Quote fields that contain commas.
 
 ~~~csv
 title,author
@@ -50,23 +50,25 @@ Persuasion,Jane Austen
 "Goodbye, Mr. Chips",James Hilton
 ~~~
 
-Import merges into **Active**. It skips duplicates anywhere in the file or either Wishlist table, including differences in case, accents, spaces and punctuation. If a row is invalid, fix the reported line and try again. The original list stays intact. **Export CSV…** writes only active titles and authors. Choose a new filename.
+Import merges into **Active**. It skips duplicates anywhere in the file or either Wishlist table, including differences in case, accents, spaces and punctuation. If a row is invalid, fix the reported line and try again. The original list stays intact. **Export active…** writes only active titles and authors. Choose a new filename.
 
 ### Check for books
 
-- **Find & queue all**, beside **Clear Active**, searches active wishes with authors, one at a time, using the networks selected in Search. Books already in the library or Downloads are skipped. You can keep using Search. **Stop check** leaves existing downloads alone.
-- **Check and queue every** is off until you enable it. Set a whole number of hours, initially 12. The first check runs one interval after enabling. Changing the interval or finishing a manual or scheduled check resets the countdown. Keep the Mac app open. After sleep or relaunch, one overdue check runs when a selected network is available. Network selections reset at launch.
-- **Find editions** lets you compare results for one wish. The clock button shows old saved listings. **Find & queue** applies the same selection rules to one book. A blank author requires an individual search and only qualifies for automatic selection when the matching author is unambiguous.
+- **Auto-queue every** starts off. Turn it on to check the list immediately and repeat every 12 hours, or enter another whole number of hours. New wishes you add, bookmark or import in the app are checked as soon as possible without delaying the next full check. Importing the same list again checks only new additions.
+- **Check now** runs one full check even when Auto-queue is off. Changing the interval or finishing a full check starts a new countdown. **Stop check** leaves existing downloads alone.
+- **Find editions** opens Search so you can choose a recording yourself. Its menu offers **Check this book** to queue a match for just that wish. The clock button shows old saved listings.
+
+Checks search one book at a time using the networks selected in Search. You can keep using Search. Books already in the library or Downloads are skipped. Keep the Mac app open. After sleep or relaunch, one overdue full check runs when a selected network is available. Network choices reset at launch.
 
 The app requires an exact full title, including any subtitle, and a matching author. It considers single M4Bs in English or Spanish with a known size. It skips collections, joins, split recordings, known abridgments, dramatizations and listings with zero chapters or one marker. Unknown chapter details can still qualify.
 
-The largest listed audio file wins. At equal size, named chapters come first, then reported chapters, then unknown. Further ties favor evidence of narrator, tags, artwork, runtime and an unabridged edition, followed by the usual language and source preferences. Listing sizes can be rounded. If no recording qualifies, the wish stays active.
+Checks prefer English, then Spanish. Within a language, named chapters rank above other reported chapters, followed by unknown chapters. Next come listings with more evidence of narrator, tags, artwork, runtime and an unabridged edition. When the codec and channel count match, a higher reported bitrate wins a tie. Listed audio size and source availability break remaining ties. Provider details can be incomplete. If no recording qualifies, the wish stays active.
 
 **View download** opens Downloads. Wishlist selections stay on the chosen edition even if alternate sources are enabled. Review a stalled job or a prompt there. **In library** blocks another automatic download. It appears when a file is at the expected path or when its embedded full title and author match in the library, even under a different filename.
 
 ### Completed wishes
 
-Successful verification moves matching wishes to **Completed**, newest first. A title-only wish matches any author of that exact title. A failed transfer, skipped repair, pause or inspection of an existing file leaves the wish active. If saving the list fails, the verified book stays in the library.
+Successful verification moves matching wishes to **Completed**, newest first. Older wishes without an author stay active until corrected or removed. A failed transfer, skipped repair, pause or inspection of an existing file leaves the wish active. If saving the list fails, the verified book stays in the library.
 
 For new downloads with a skipped repair, **Retry Repair** can finish verification after a restart. The app checks that the file still matches the transfer before repairing it. An edited or replaced file requires a separate repair and cannot complete the wish this way. Older downloads without this check keep their existing status.
 
@@ -126,7 +128,7 @@ Turn off **Stay connected** and finish Soulseek activity before testing, changin
 
 The app reads underscores as spaces in Soulseek filenames and folders. For example, `Ann_Li__-_On_the_Road.m4b` saves as `Ann Li/On the Road.m4b`. It also strips release details such as `(Baker) 64k 06.20.10 {175mb}` before matching the title. A surname in parentheses alone stays in the title unless it matches a known narrator.
 
-New filenames use a plain hyphen between title and subtitle. **Orbit: The Return of the Moon** saves as `Orbit - The Return of the Moon.m4b`. The app recognizes existing files with an en dash. Recording lookups use the full title even when the file stores its subtitle separately. When the recording matches, the app can also check the shorter filename for the original publication year.
+After verification, downloads and repairs in a matching author folder use `Title - Subtitle.m4b` or `Title.m4b` when there is no subtitle. For example, **Orbit: The Return of the Moon** saves as `Orbit - The Return of the Moon.m4b`. A name collision keeps both files and shows a warning. **Scan & Repair** can also find older filenames and visible extensions. Selecting a repair reapplies the Finder preference even when the tags need no changes. If you use another library server, let it index the new names.
 
 Choose **Library → Open Folder** to open the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. The app strips padded series positions, one- or two-digit positions followed by a spaced dash, and trailing narrator credits. A listing called **8 - Orbit** becomes **Orbit.m4b**. Titles such as **12 Angry Men** keep their numbers. Finder's global extension setting takes precedence.
 
@@ -180,7 +182,9 @@ When a downloaded M4B has missing or suspect markers, the app can also listen fo
 
 If the app hears headings but cannot confirm their order, it retries with shorter clips. This can separate a disc announcement from the chapter that follows. A shorter pass must confirm all earlier headings and form a complete sequence. Overlapping clips can identify the same heading twice. An epilogue needs confirmation from two clip lengths.
 
-For English recordings from Recorded Books, the app can fill in missing credits when both the opening and closing announcements identify the same book, author and narrator. On books with chapters it checks a marker named The End, End Credits or Closing Credits in the last three minutes. When both readings support a spelling in Composer, the app can use that spelling. Composer alone is insufficient. On an unchaptered recording, a confirmed closing announcement can get an End Credits marker.
+For English recordings from Recorded Books, the app can fill in missing credits when both the opening and closing announcements identify the same book, author and narrator. When both readings support a spelling in Composer, the app can use that spelling. Composer alone is insufficient. On an unchaptered recording, a confirmed closing announcement can get an End Credits marker.
+
+With **Find missing chapters** enabled, the Mac app checks for a closing marker in the last three minutes. If the narrator or publisher is missing and there's no closing marker, a recognized publisher announcement at the start can trigger a check after pauses near the end. This credit check leaves chapter times alone. If the two announcements don't confirm the recording, missing credits stay blank.
 
 The app also checks Outro markers, including numbered disc tracks. For Random House Audio, the opening must identify the title, author and reader. The reader must identify themselves at the end and name the same author and edition. A repeated anniversary edition can confirm a small spelling difference in the closing title.
 
@@ -204,7 +208,7 @@ A valid Lyrics3v2 text tag after the last MP3 frame can also cause a decode erro
 
 Repairs run on temporary copies before the join. The engine scans all frames and requires a clean decode. If it cannot verify a repair, it stops the join. After any audio repair the original tracks stay in **M4B Originals** even when automatic cleanup is on. Routine tagging still follows your cleanup setting.
 
-Soulseek can show one **Join** result for 2–255 public files numbered consecutively from 1 in the same peer’s folder. Each set must use a single format from MP3, M4B, M4A or raw ADTS AAC. Review the title and track count before confirming. The app checks the folder listing again before downloading and stops if the filenames or sizes differ. A peer that limits search results or refuses folder requests can prevent a join. Search again or choose another edition. **Find & queue** never picks a join automatically.
+Soulseek can show one **Join** result for 2–255 public files numbered consecutively from 1 in the same peer’s folder. Each set must use a single format from MP3, M4B, M4A or raw ADTS AAC. Review the title and track count before confirming. The app checks the folder listing again before downloading and stops if the filenames or sizes differ. A peer that limits search results or refuses folder requests can prevent a join. Search again or choose another edition. Wishlist checks never pick a join automatically.
 
 **Settings → After downloading → Shorten silences of 30 seconds or more** is on by default. Repairs and joins check compatible AAC-LC books for sustained near-silence. A brief tape click can interrupt a long pause. The app leaves about three seconds of quiet and skips cuts that would cross a chapter marker. It moves later markers with the audio and keeps the uncut original or source tracks in M4B Originals, even with automatic cleanup on.
 
@@ -228,7 +232,9 @@ Turn on **Automatically sync verified downloads and repairs** for future Mac app
 
 For existing books, scan after Audiobookshelf has indexed the files. Review the fields shown for each row and use **Sync Selected…**. Scans leave the server unchanged.
 
-Both sync modes require a unique single-file match by relative path, filename, size, duration and book credits. If each author has a separate source folder, the server path must also match the author folder and filename together. The app can fill missing credits and genres, clean a placeholder subtitle or description, remove a false author series and copy chapters over a missing or generic server index. It rechecks proposed changes and reads back the result. Conflicting subtitles, narrators, publishers and named server chapters need manual review.
+Both sync modes require a unique single-file match by relative path, filename, size, duration and book credits. If each author has a separate source folder, the server path must also match the author folder and filename together. The app can fill missing credits and genres, clean a placeholder subtitle or description, remove a false author series and copy chapters over a missing or generic server index. It rechecks proposed changes and reads back the result.
+
+The app can restore a missing **Jr** or **Sr** on a single author when the recording ID, title, narrator and rest of the name agree and the server author profile has no picture, biography or identifier. It can also correct AAC timing on the server when encoder padding explains every boundary and all chapter names match. Other conflicting credits, subtitles and named chapters stay available for review.
 
 ### Library evidence
 

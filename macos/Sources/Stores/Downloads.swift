@@ -28,7 +28,9 @@ extension Store {
 
     func refreshCompleted(_ event: Event, repairID: String? = nil) {
         guard let path = event.path, let facts = event.facts else { return }
-        let rows = downloads.indices.filter { downloads[$0].stage == .completed && downloads[$0].path == path }
+        let rows = downloads.indices.filter {
+            downloads[$0].stage == .completed && downloads[$0].path == (event.previousPath ?? path)
+        }
         guard !rows.isEmpty else { return }
         for i in rows {
             if downloads[i].id.uuidString == repairID, downloads[i].pendingRepairSHA256 != nil,
@@ -37,6 +39,7 @@ extension Store {
                 downloads[i].pendingRepairSHA256 = nil
                 removeFulfilledWishes(event)
             }
+            downloads[i].path = path
             downloads[i].facts = facts
             downloads[i].warnings = event.warnings
             downloads[i].message = event.detail ?? "Verified"
@@ -86,8 +89,8 @@ extension Store {
 
     @discardableResult
     func enqueue(_ edition: Edition, ticket: String, force: Bool = false, replacingBatch id: String? = nil,
-                 wishID: String? = nil, background: Bool = false) -> Bool {
-        if !background {
+                 wishID: String? = nil) -> Bool {
+        if wishID == nil {
             tab = .downloads
             info = nil
         }
