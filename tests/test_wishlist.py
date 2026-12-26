@@ -85,6 +85,22 @@ class Wishlist(unittest.TestCase):
         self.assertEqual(wishlist.edit(), [])
         self.assertRaises(Problem, wishlist.edit, "add", title="...", author="Writer")
 
+    def test_author_alias_shares_folder_and_wish_without_invalidating_saved_ids(self):
+        name, alias = "Fyodor Dostoevsky", "Fyodor Dostoyevsky"
+        title = "The Brothers Karamazov"
+        old = wishlist.entry(title, alias)
+        preferences.save_json(self.home/"wishlist.json", [old])
+        wish, = wishlist.edit("add", title=title, author=name)
+        self.assertEqual(wish["id"], old["id"])
+        self.assertTrue(wishlist.pending(old["id"], title, alias))
+        book = Book(title, name)
+        self.assertEqual(wishlist.fulfill(book, {"metadata": {}}), [old["id"]])
+        for byline in (name, alias, "Dostoyevsky, Fyodor"):
+            self.assertEqual(library.destination(replace(book, author=byline)), self.home/name/(title+".m4b"))
+        wish, = wishlist.edit("add", title="Demons", author=alias)
+        self.assertEqual(wish["author"], name)
+        self.assertEqual(library.author_name("Alex Dostoyevsky"), "Alex Dostoyevsky")
+
     def test_bad_list_is_not_overwritten(self):
         path = self.home/"wishlist.json"
         path.write_text("{")

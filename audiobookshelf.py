@@ -20,7 +20,7 @@ import library
 from net import Problem
 import preferences
 import repair
-from select_books import norm
+from select_books import canonical_author, norm
 
 MATCH = "Audiobookshelf matches"
 SERVICE = "Audiobook Downloader - Audiobookshelf"
@@ -127,8 +127,10 @@ def differences(tags, report, media, rate=0):
     sub = meta.first(tags, meta.FREE+"SUBTITLE")
     if not title or not author:
         raise Problem("Check the author on Audiobookshelf.")
-    if norm(author) != norm(", ".join(a["name"] for a in current["authors"])):
-        if not missing_suffix(tags, current, author):
+    byline = ", ".join(a["name"] for a in current["authors"])
+    if norm(author) != norm(byline):
+        alias = len(current["authors"]) == len(tags["©ART"]) == 1 and canonical_author(byline) == author
+        if not alias and not missing_suffix(tags, current, author):
             raise Problem("Check the author on Audiobookshelf.")
         values["authors"] = [dict(name=author)]
     if current.get("title") != title:

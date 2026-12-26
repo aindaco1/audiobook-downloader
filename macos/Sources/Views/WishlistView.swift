@@ -1,6 +1,24 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// A slow list refresh can change the viewport twice as the progress bar comes
+// and goes. Keep the last visible offset until the list is ready again.
+struct WishlistScroll: ViewModifier {
+    let ready: Bool
+    @State private var position = ScrollPosition()
+    @State private var offset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content.scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+                if ready { offset = max(0, y) }
+            }
+            .onChange(of: ready) { _, ready in
+                if ready && offset > 0 { position.scrollTo(y: offset) }
+            }
+    }
+}
+
 struct WishlistView: View {
     @ObservedObject var store: Store
     @State private var clearing = false
@@ -88,19 +106,22 @@ struct WishlistView: View {
                             } else if hasDownload {
                                 Button("View download") { store.tab = .downloads }
                             }
-                            if !wish.owned && !wish.author.isEmpty && !hasDownload {
-                                Menu {
-                                    Button("Check this book") { store.checkWishlist(only: [wish.id]) }
-                                        .disabled(!canCheck)
-                                } label: {
-                                    Text("Find editions")
-                                } primaryAction: {
-                                    store.find(wish)
+                            Group {
+                                if !wish.owned && !wish.author.isEmpty && !hasDownload {
+                                    Menu {
+                                        Button("Check this book") { store.checkWishlist(only: [wish.id]) }
+                                            .disabled(!canCheck)
+                                    } label: {
+                                        Text("Find editions")
+                                    } primaryAction: {
+                                        store.find(wish)
+                                    }
+                                } else {
+                                    Button("Find editions") { store.find(wish) }
                                 }
-                                .disabled(store.selectedSources.isEmpty)
-                            } else {
-                                Button("Find editions") { store.find(wish) }.disabled(store.selectedSources.isEmpty)
                             }
+                            .fixedSize()
+                            .disabled(store.selectedSources.isEmpty)
                             Button { store.wishlist("remove", id: wish.id) } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(.plain).help("Remove from wishlist")
                                 .accessibilityLabel("Remove " + wish.title + " from wishlist")

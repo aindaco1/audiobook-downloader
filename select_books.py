@@ -23,6 +23,15 @@ def norm(s):
     return " ".join(words)
 
 
+AUTHOR_NAMES = {norm(name): name for name in CATALOG["authors"]}
+AUTHOR_NAMES.update({norm(alias): name for alias, name in CATALOG["author_aliases"].items()})
+
+
+def canonical_author(name):
+    """Resolve only explicitly cataloged full bylines, never a partial name."""
+    return AUTHOR_NAMES.get(norm(name), name)
+
+
 def contains(text, query):
     return f" {norm(query)} " in f" {norm(text)} "
 
@@ -50,7 +59,7 @@ def search_match(text, query):
 
 
 def author_matches(byline, query):
-    if contains(byline, query):
+    if contains(byline, query) or canonical_author(byline) == canonical_author(query):
         return True
     # Also accept “HP Lovecraft” and “Iain Banks” for credits with initials.
     for name in byline.split(","):

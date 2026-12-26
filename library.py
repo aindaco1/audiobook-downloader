@@ -13,10 +13,9 @@ from mutagen import MutagenError
 from mutagen.mp4 import MP4
 
 from net import Problem
-from select_books import CATALOG, RIP_SUFFIX, Book, edition_title, filename_text, full_title, norm
+from select_books import RIP_SUFFIX, Book, canonical_author, edition_title, filename_text, full_title, norm
 
 DESKTOP = Path.home() / "Desktop"
-AUTHORS = {norm(name): name for name in CATALOG["authors"]}
 
 
 def component(value, fallback):
@@ -33,16 +32,17 @@ def author_name(value):
             and "(" not in parts[1] and norm(parts[1]) not in ("jr", "sr")):
         value = parts[1] + " " + value
     value = re.sub(r"\s*\((?:author|editor|translator)\)$", "", value, flags=re.I)
-    return component(AUTHORS.get(norm(value), value), "Unknown Author")
+    return component(canonical_author(value), "Unknown Author")
 
 
 def confirmed_author(listed, credited):
     """Require the entire byline, even when a surname-first folder changes the order."""
+    listed, credited = canonical_author(listed), canonical_author(credited)
     if norm(listed) == norm(credited):
         return listed
     for name, other in ((listed, credited), (credited, listed)):
         surname, comma, given = name.partition(",")
-        if comma and norm(other) == norm(f"{given} {surname}") == norm(author_name(name)):
+        if comma and norm(other) == norm(canonical_author(f"{given} {surname}")) == norm(author_name(name)):
             return other
     return ""
 

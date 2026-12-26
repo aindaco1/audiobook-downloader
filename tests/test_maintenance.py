@@ -291,6 +291,39 @@ class LibraryScan(unittest.TestCase):
         self.assertTrue(library._extension_flag(self.path))
         self.assertEqual(library.media_stamp(self.path), stamp)
 
+    def test_placeholder_repair_uses_credited_book_and_subtitle_from_the_file(self):
+        old = self.path.rename(self.path.with_name("Source 1.m4b"))
+        tags = MP4(old)
+        tags["©nam"] = ["Orbit: A Return"]
+        tags.save()
+        packet = repair.packet_hash(old)
+        target = old.with_name("Orbit - A Return.m4b")
+        row, = self.call()["audit"]
+        self.assertIn("Rename to " + target.name, row["issues"])
+        result = self.call("repair", selected={row["id"]: ""})
+        refreshed, = result["refreshed"]
+        self.assertEqual(refreshed["path"], str(target))
+        self.assertEqual(refreshed["previousPath"], str(old))
+        self.assertEqual(repair.packet_hash(target), packet)
+        self.assertEqual(audio.recording_title(audio.inspect(target)["metadata"]), "Orbit: A Return")
+        self.assertFalse(old.exists())
+
+    def test_numbered_files_require_a_matching_author_and_a_book_title(self):
+        for stem, artist, title, expected in [
+            ("File_01", "Li, Ann", "1984", "1984"),
+            ("Track 02", "Ann Li", "Chapter 7", "Track 02"),
+            ("Source 3", "Jo Day", "Orbit", "Source 3"),
+            ("1984", "Ann Li", "Orbit", "1984"),
+        ]:
+            with self.subTest(stem=stem):
+                path = self.path.with_stem(stem)
+                path.write_bytes(self.path.read_bytes())
+                tags = MP4(path)
+                tags["©ART"], tags["©nam"] = [artist], [title]
+                tags.save()
+                repair.run(path)
+                self.assertEqual(MP4(path)["©nam"], [expected])
+
     def test_scan_is_read_only_and_filename_only_repair_refreshes_the_correct_path(self):
         old = self.path.with_name("1981 - Orbit (reader) 64kbps.m4b")
         self.path.rename(old)
@@ -410,6 +443,21 @@ class LibraryScan(unittest.TestCase):
             self.assertEqual(get.call_count, 2)
             server.index.append(dict(item, id="copy"))
             self.assertEqual(shelf.check(server, self.path, report), (shelf.NOT_INDEXED, None))
+
+    def test_full_author_alias_normalizes_tags_and_only_the_matching_server_byline(self):
+        preferred, alias = "Fyodor Dostoevsky", "Fyodor Dostoyevsky"
+        tags = repair.normalize({"©nam": ["Orbit"], "©ART": [alias], "aART": [alias], "soar": [alias]})
+        for field in ("©ART", "aART", "soar"):
+            self.assertEqual(tags[field], [preferred])
+        _, item = self.shelf_item()
+        media = item["media"]
+        media["metadata"]["authors"] = [dict(name=alias)]
+        changes = shelf.differences(tags, {"chapters": []}, media)
+        self.assertEqual(changes["metadata"]["authors"], [dict(name=preferred)])
+        for other in ([dict(name="Alex Dostoyevsky")], [dict(name=alias), dict(name="Another Writer")]):
+            media["metadata"]["authors"] = other
+            with self.assertRaises(Problem):
+                shelf.differences(tags, {"chapters": []}, media)
 
     def test_dropped_suffix_requires_one_identified_edition_and_an_empty_profile(self):
         tags = MP4(self.path)

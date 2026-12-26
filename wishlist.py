@@ -15,7 +15,7 @@ import finder
 import library
 import preferences
 from net import Client, Problem
-from select_books import Book, full_title, norm, rank_by
+from select_books import Book, canonical_author, full_title, norm, rank_by
 
 CSV_FIELDS = ("title", "author")
 
@@ -231,12 +231,18 @@ def update(command="list", *, title="", author="", ident="", path=""):
                         raise Problem("This wishlist item changed. Refresh the list.")
                     del items[ident]
             added = result["addedWishIDs"] = []
+            # Keep existing IDs valid for saved jobs under an older byline.
+            known = {work_id(r["title"], canonical_author(r["author"])): r for r in items.values()}
             for row in incoming:
-                if row["id"] in items:
+                row = entry(row["title"], canonical_author(row["author"]))
+                work = row["id"]
+                if work in known:
                     # Only explicit individual additions can reopen a completed wish.
-                    if command == "import" or "completedAt" not in items[row["id"]]:
+                    if command == "import" or "completedAt" not in known[work]:
                         continue
-                    row["reopened"] = True
+                    row = dict(known[work], reopened=True)
+                    del row["completedAt"]
+                known[work] = row
                 items[row["id"]] = row
                 added.append(row["id"])
             if command == "import":

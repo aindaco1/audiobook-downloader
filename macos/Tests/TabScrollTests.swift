@@ -8,8 +8,10 @@ import XCTest
         let wishes = (0..<75).map {
             Wish(id: String($0), title: "Wish \($0)", author: "Author", cached: false, owned: false)
         }
+        var refresh: (@MainActor (Event) -> Void)?
+        var delay = false
         let store = Store { _, reply in
-            reply(Event(wishes: wishes))
+            if delay { refresh = reply } else { reply(Event(wishes: wishes)) }
             return Process()
         }
         store.checked = Date()
@@ -56,6 +58,7 @@ import XCTest
         await select(.wishlist)
         let wishlist = try otherPage(than: search, downloads)
         wishlist.contentView.scroll(to: NSPoint(x: 0, y: 820))
+        await select(.wishlist)
         store.downloads[0].fraction = 0.5
         await select(.network)
         await select(.search)
@@ -66,6 +69,15 @@ import XCTest
         XCTAssertEqual(fresh.documentVisibleRect.minY, 0, accuracy: 1)
         await select(.downloads)
         XCTAssertEqual(try otherPage(than: fresh, wishlist).documentVisibleRect.minY, 530, accuracy: 1)
+        delay = true
+        await select(.wishlist)
+        // The progress bar changes the layout during a slow library lookup.
+        // Simulate a focus reset before the refreshed rows arrive.
+        let finish = try XCTUnwrap(refresh)
+        wishlist.contentView.scroll(to: .zero)
+        await select(.wishlist)
+        finish(Event(wishes: wishes))
+        await select(.wishlist)
         await select(.wishlist)
         XCTAssertEqual(try otherPage(than: fresh, downloads).documentVisibleRect.minY, 820, accuracy: 1)
     }

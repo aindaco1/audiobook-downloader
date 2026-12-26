@@ -38,7 +38,7 @@ A listing describes what the provider reports. The completed file is inspected s
 
 ## Keep a wishlist
 
-Add a title and author under **Wishlist**, bookmark an edition in Search or choose **Import CSV…**. Both fields are required. If a listing lacks an author, the bookmark opens the form with the title filled in. Use **Add author…** to correct an older title-only wish. Wishlist remembers your scroll position when you switch tabs.
+Add a title and author under **Wishlist**, bookmark an edition in Search or choose **Import CSV…**. Both fields are required. If a listing lacks an author, the bookmark opens the form with the title filled in. Use **Add author…** to correct an older title-only wish. Wishlist keeps your scroll position when you switch tabs, including while the list refreshes.
 
 ### Bring in a list
 
@@ -128,9 +128,13 @@ Turn off **Stay connected** and finish Soulseek activity before testing, changin
 
 The app reads underscores as spaces in Soulseek filenames and folders. For example, `Ann_Li__-_On_the_Road.m4b` saves as `Ann Li/On the Road.m4b`. It also strips release details such as `(Baker) 64k 06.20.10 {175mb}` before matching the title. A surname in parentheses alone stays in the title unless it matches a known narrator.
 
-After verification, downloads and repairs in a matching author folder use `Title - Subtitle.m4b` or `Title.m4b` when there is no subtitle. For example, **Orbit: The Return of the Moon** saves as `Orbit - The Return of the Moon.m4b`. A name collision keeps both files and shows a warning. **Scan & Repair** can also find older filenames and visible extensions. Selecting a repair reapplies the Finder preference even when the tags need no changes. If you use another library server, let it index the new names.
+After verification, downloads and repairs in a matching author folder use `Title - Subtitle.m4b` or `Title.m4b` when there is no subtitle. For example, **Orbit: The Return of the Moon** saves as `Orbit - The Return of the Moon.m4b`. A name collision keeps both files and shows a warning.
 
-Choose **Library → Open Folder** to open the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. The app strips padded series positions, one- or two-digit positions followed by a spaced dash, and trailing narrator credits. A listing called **8 - Orbit** becomes **Orbit.m4b**. Titles such as **12 Angry Men** keep their numbers. Finder's global extension setting takes precedence.
+For numbered placeholders such as `Source 1.m4b`, `File_01.m4b` or `Track 02.m4b`, repair can use the embedded book title when its author matches the folder. A chapter label alone is insufficient. A numeric book title such as **1984** keeps its number.
+
+**Scan & Repair** can also find older filenames and visible extensions. Selecting a repair reapplies the Finder preference even when the tags need no changes. If you use another library server, let it index the new names.
+
+Choose **Library → Open Folder** to open the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. Both **Fyodor Dostoyevsky** and **Fyodor Dostoevsky** use the **Fyodor Dostoevsky** folder for new books and the same byline on repair. Existing author folders stay in place until you move the files. The app strips padded series positions, one- or two-digit positions followed by a spaced dash, and trailing narrator credits. A listing called **8 - Orbit** becomes **Orbit.m4b**. Titles such as **12 Angry Men** keep their numbers. Finder's global extension setting takes precedence.
 
 In **Settings → Folders → M4B Originals**, choose a dedicated folder for repair backups and source tracks. Keep it separate from downloads and sharing. The app uses that folder directly, with a subfolder for each author in the library. **Use Default** puts future originals beside the library (`~/Desktop/M4B Originals` by default). Existing files stay in place. To retry a join with previously saved tracks, select the folder that holds them.
 
@@ -150,7 +154,7 @@ The engine reads ID3 book fields from MP3 tracks and writes native M4B tags. It 
 
 The app, CLI and TUI share these settings. Standardization writes the same reader credit to **Narrator** and **Composer**, replacing previous composer credits when a narrator is known. It separates names with commas and uses **Various** for an unnamed cast. An unknown reader alone doesn’t imply a cast. A composer credit alone doesn’t identify a reader.
 
-Book titles, albums, existing sort titles, series and subtitles use lowercase articles and common short prepositions (up to four letters) between the first and last words. The rule keeps the spelling of names and applies to new filenames. The engine drops trailing labels such as **(Novel)** and **[A Novel]** from new filenames and book titles before looking up metadata. Repairs leave existing filenames and chapter names in place. They remove copyright fields, including the extra book and chapter tags in Audible files. Original backups and source tracks retain their tags.
+Book titles, albums, existing sort titles, series and subtitles use lowercase articles and common short prepositions (up to four letters) between the first and last words. The rule keeps the spelling of names and applies to new filenames. The engine drops trailing labels such as **(Novel)** and **[A Novel]** from new filenames and book titles before looking up metadata. Repairs keep named chapters and remove copyright fields, including the extra book and chapter tags in Audible files. Original backups and source tracks retain their tags.
 
 On a repair or a join, the engine looks for an English sentence in your [private catalog](terminal.md#private-book-metadata), a matching book description or the embedded synopsis. It writes that sentence to **Comments** and **Logline** and keeps longer English descriptions. The language check runs locally and leaves the recording language unchanged. If there is no suitable English text, the engine clears the old comment and reports the gap. You can supply an English logline in your catalog and run Repair again. Source damage warnings stay separate.
 
@@ -160,7 +164,7 @@ Missing fields are looked up even if the private catalog already supplies some d
 
 When a catalog lists a recording under a new title, the app can use an explicit “Originally published as” subtitle. The original title, author, runtime and single reader must match. A verified author alias on a single-author Open Library record can also supply a missing jacket.
 
-For listings such as **Voyages Book 1 - Orbit** or **Voyages Series 01 - Orbit**, the app can save **Orbit** as the title and **Voyages** and **1** as the series and position. It checks the recording catalog for a matching book, author, runtime, series and position. For MP3 joins, matching album and author tags on every track can also confirm the shorter title. The same check can remove a parenthesized year from the listing without treating it as a publication date. Existing filenames stay the same.
+For listings such as **Voyages Book 1 - Orbit** or **Voyages Series 01 - Orbit**, the app can save **Orbit** as the title and **Voyages** and **1** as the series and position. It checks the recording catalog for a matching book, author, runtime, series and position. For MP3 joins, matching album and author tags on every track can also confirm the shorter title. The same check can remove a parenthesized year from the listing without treating it as a publication date.
 
 The app can fill a missing narrator from a standalone credit like **Read by Jo Day** in an M4B description or repeated in every MP3 track’s comments. It keeps ordinary track comments and Sound Check numbers out of the book description. A complete audio profile appended to a title, such as **B012345678 LC 64 22050 Stereo**, is ignored during matching.
 

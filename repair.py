@@ -27,7 +27,7 @@ import silence
 import speech_check
 import chapters as chapter_names
 from net import Problem
-from select_books import CATALOG, Book, edition_title, filename_text, full_title, has_subtitle, norm, separate_byline, without_sequence
+from select_books import CATALOG, Book, canonical_author, edition_title, filename_text, full_title, has_subtitle, norm, separate_byline, without_sequence
 
 RECIPES = json.loads(Path(__file__).with_name("repairs.json").read_text(encoding="utf-8"))
 TRIM_SKIPPED = "Could not verify the silence trim. Kept the full audio."
@@ -167,7 +167,8 @@ def chapter_plan(report, rule):
 
 def recording_credits(tags, report, fingerprint):
     """Match a cataloged performance even after a tag or jacket edit."""
-    title, author = (norm(book_metadata.first(tags, key)) for key in ("©nam", "©ART"))
+    title = norm(book_metadata.first(tags, "©nam"))
+    author = norm(canonical_author(book_metadata.first(tags, "©ART")))
     candidates = [r for r in CATALOG["recordings"]
                   if abs(r["duration"] - report["duration"]) < .001 and norm(r["title"]) == title
                   and any(norm(name) == author for name in [r["author"], *r.get("aliases", [])])]
@@ -656,9 +657,10 @@ def normalize(tags, *, title="", author="", reader=""):
                 or (":" in raw and norm(raw) == norm(title))):
         title = raw  # retain punctuation that cannot appear in a filename
     title, author = separate_byline(title, author)
+    author = canonical_author(author)
     title = edition_title(Book(title, author, narrator)) if title else ""
     # A short filename can omit the subtitle needed to identify the recording.
-    if has_subtitle(raw, title) and norm(author) and norm(author) in (norm(artist), norm(album_artist)):
+    if has_subtitle(raw, title) and any(library.confirmed_author(author, by) for by in (artist, album_artist)):
         title = edition_title(Book(raw, author, narrator))
     updated = dict(tags)
     updated.update({"stik": [2], "©gen": ["Audiobook"]})
@@ -821,15 +823,19 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     if source and title == library.title_name(source):
         title = edition_title(source)  # Restore the listing's punctuation when the file lacks tags.
     author = path.parent.name if managed else ""
-    # A managed filename can retain a listing year after a verified join.
-    if managed and (short := book_metadata.undated_listing(title)):
+    # A numbered source label or a listing year can survive a verified join.
+    if managed:
+        short = norm(book_metadata.undated_listing(title))
+        placeholder = re.fullmatch(r"(?:source|file|track) \d+", norm(title))
         raw = book_metadata.first(tags, "©nam")
         album = book_metadata.first(tags, "©alb")
         artist = book_metadata.first(tags, "©ART") or book_metadata.first(tags, "aART")
-        if norm(short) and library.confirmed_author(author, artist):
-            if norm(raw) == norm(short):
+        if library.confirmed_author(author, artist):
+            if placeholder and norm(raw) and (raw.isdecimal() or not chapter_names.generic(raw)):
                 title = raw
-            elif norm(album) == norm(short) and norm(raw) in ("", norm(title)):
+            elif short and norm(raw) == short:
+                title = raw
+            elif short and norm(album) == short and norm(raw) in ("", norm(title)):
                 title = album
     tags = normalize(tags, title=title, author=author, reader=before["metadata"].get("narrator"))
     if not rule:

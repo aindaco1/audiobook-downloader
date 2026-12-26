@@ -1,10 +1,14 @@
 {
   "authors": [
+    "Fyodor Dostoevsky",
     "H.P. Lovecraft",
     "Iain M. Banks",
     "Kurt Vonnegut",
     "Mario Vargas Llosa"
   ],
+  "author_aliases": {
+    "Fyodor Dostoyevsky": "Fyodor Dostoevsky"
+  },
   "collections": {
     "539efba6db2d9654eaaa9f270456c4f14af017eb": "https://iainbanks.co.uk/the-works/the-state-of-the-art/",
     "bb8ebe498e2ef66b069e62066d3894457c2a7cc3": "https://hplhs.org/completefiction.php",
@@ -72,8 +76,7 @@
     },
     {
       "title": "The Brothers Karamazov",
-      "author": "Fyodor Dostoyevsky",
-      "aliases": ["Fyodor Dostoevsky"],
+      "author": "Fyodor Dostoevsky",
       "year": "1879",
       "narrator": "Salomon Bryant",
       "publisher": "Author's Republic",

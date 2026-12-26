@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.20.3 · 2026-12-26
+
+- Keep your place in Wishlist when the list refreshes after a tab switch. **Find editions** uses the standard button width.
+- Use the embedded book title and subtitle for numbered placeholder filenames such as `Source 1.m4b` when the author matches.
+- Use **Fyodor Dostoevsky** for both spellings of the author's name in new library folders and repaired tags. Wishlist and Audiobookshelf recognize the alternate spelling.
+
 ## 1.20.2 · 2026-12-26
 
 - Name verified library files from their final title and optional subtitle. **Scan & Repair** also finds outdated filenames and can hide Finder extensions without changing the audio.

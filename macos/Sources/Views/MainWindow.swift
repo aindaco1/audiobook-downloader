@@ -107,9 +107,9 @@ struct MainWindow: View {
         }
     }
 
-    private func page(_ tab: Store.Tab) -> some View {
+    @ViewBuilder private func page(_ tab: Store.Tab) -> some View {
         let active = store.tab == tab
-        return ScrollView {
+        let page = ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if tab != .network, let info = store.info, let title = info.message {
                     SectionCard(title: title, systemImage: "checkmark.circle") {
@@ -138,6 +138,11 @@ struct MainWindow: View {
         .allowsHitTesting(active)
         .disabled(!active)
         .accessibilityHidden(!active)
+        if tab == .wishlist {
+            page.modifier(WishlistScroll(ready: active && !store.foregroundBusy))
+        } else {
+            page
+        }
     }
 
     @ViewBuilder private var search: some View {
