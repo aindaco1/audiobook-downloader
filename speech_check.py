@@ -12,7 +12,7 @@ MEDIA = Path(sys.executable).parent.parent / "Media"
 MODEL = MEDIA / "ggml-base.bin"
 SPEECH = MEDIA / "lib/libSpeech.dylib"
 WEIGHTS = Path.home() / ".cache/whisper/base.pt"
-HEADING = re.compile(r"^\s*(?:(?:book|libro)\s+(\w+)[\s.,:–—-]+)?(chapter|cap[ií]tulo)[\s.:–—-]+(\w+(?:[- ]\w+)?)", re.I)
+HEADING = re.compile(r"^\s*(?:(?:book|libro|part|parte)\s+(\w+)[\s.,:–—-]+)?(chapter|cap[ií]tulo)[\s.:–—-]+(\w+(?:[- ]\w+)?)", re.I)
 WORDS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 SPANISH = "cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte".split()
 TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
@@ -80,12 +80,21 @@ def pauses(path, level, seconds, duration):
         yield start, duration
 
 
-def candidates(path, duration):
+def candidates(path, duration, *, tapes=False):
     """Bound the number of clips. A short book heading can precede a longer pause."""
-    gaps = [(start, end) for start, end in pauses(path, -39, 1.5, duration) if 1 < end < duration - 10]
+    level, minimum = (-29, .6) if tapes else (-39, 1.5)
+    gaps = [(start, end) for start, end in pauses(path, level, minimum, duration) if 1 < end < duration - 10]
     clips = set()
     for i, (start, end) in enumerate(gaps):
-        if end - start >= 2.5:
+        if tapes:
+            # Cassette noise masks quiet gaps. Prefer short, isolated announcements.
+            if i+1 < len(gaps):
+                a, b = gaps[i+1]
+                if end-start >= 1.45 and .3 <= a-end <= 3.5 and b-a >= .85:
+                    clips.add(end)
+            if end-start >= 2.4 and (end < 180 or end > duration-2400):
+                clips.add(end)
+        elif end - start >= 2.5:
             clips.add(end)
             if i and start - gaps[i-1][1] < 4:
                 clips.add(gaps[i-1][1])
@@ -97,19 +106,22 @@ def headings(clips):
         if heading := HEADING.match(cue):
             lang = "es" if heading[2].lower().startswith("cap") else "en"
             division = (number(heading[1]) or 0) if heading[1] else None
-            yield start, (lang, number(heading[3]), division)
+            part = bool(re.match(r"\s*part(?:e)?\b", cue, re.I))
+            yield start, (lang, number(heading[3]), division, part)
 
 
 def spoken_plan(clips, duration, language):
     """Accept only a consecutive run from Chapter 1, never silence by itself."""
     starts, titles = [], []
-    book = 0
+    book = previous = 0
+    parts = None
+    resets = None
     spanish = language == "es"
-    for start, (lang, n, division) in headings(clips):
+    for start, (lang, n, division, part) in headings(clips):
         # Overlapping clips can hear "Book III. Chapter 19." and then just "Chapter 19."
         if lang != language:
             return
-        if starts and n == len(starts) and division is None:
+        if starts and n == previous and division is None:
             gap = start - starts[-1]
             if " · " in titles[-1] and 0 < gap < 6:
                 continue
@@ -117,16 +129,27 @@ def spoken_plan(clips, duration, language):
                 # Both clips include the same announcement. Use the closer pause.
                 starts[-1] = start
                 continue
-        if n != len(starts) + 1:
-            return
         if starts and start - starts[-1] < 15:
             return
         label = ("Capítulo " if spanish else "Chapter ") + str(n)
         if division is not None:
-            book += 1
-            if division != book:
+            if division != book+1 or (parts is not None and part != parts):
                 return
-            label = ("Libro " if spanish else "Book ") + f"{book} · {label}"
+            if book and resets is None:
+                resets = n == 1
+            if (not book and starts and n == 1) or (book and starts and n == 1 and not resets):
+                return
+            parts, book = part, division
+            prefix = ("Parte" if spanish else "Part") if part else ("Libro" if spanish else "Book")
+            label = f"{prefix} {book} · {label}"
+            if resets:
+                previous = 0
+        elif parts or resets:
+            prefix = ("Parte" if spanish else "Part") if parts else ("Libro" if spanish else "Book")
+            label = f"{prefix} {book} · {label}"
+        if n != previous + 1:
+            return
+        previous = n
         starts.append(start)
         titles.append(label)
     if len(starts) < 4 or starts[0] > 600 or duration - starts[-1] > duration / 3:
@@ -138,8 +161,37 @@ def spoken_plan(clips, duration, language):
         return dict(starts=starts, titles=titles)
 
 
+END = re.compile(r"^(?:this concludes (?:the |our )?(?:reading|recording|production)|"
+                 r"the end[.! ,]+you(?:['’]ve| have) been listening|you have been listening to )", re.I)
+PREVIEW = re.compile(r"^(?:(?:please )?(?:enjoy|listen to) (?:a |this |an )?(?:free )?(?:preview|sample|excerpt)|"
+                     r"(?:a |an )?(?:preview|sample|excerpt) (?:of|from)|publisher[’']?s? preview)\b", re.I)
+
+
 def discover_plan(starts, duration, language, cue):
     clips = [(start, cue(start, 14)) for start in starts]
+    ends = [t for t, s in clips if t > duration*.6 and END.match(s)]
+    if ends:
+        if len(ends) != 1 or not END.match(cue(ends[0], 7)):
+            return
+        end = ends[0]
+        extras = [(t, s) for t, s in clips if t > end]
+        previews = [t for t, s in extras if PREVIEW.match(s)]
+        if (len(previews) > 1 or (previews and (previews[0]-end < 5 or not PREVIEW.match(cue(previews[0], 7))))
+                or any(not previews or t < previews[0] for t, _ in headings(extras))):
+            return
+        plan = sequence([(t, s) for t, s in clips if t < end], end, language, cue)
+        if plan and len(plan["starts"]) + 1 + len(previews) <= 255:
+            plan["starts"].extend([end, *previews])
+            plan["titles"].append("Closing Credits")
+            if previews:
+                plan["titles"].append("Publisher Preview")
+            return plan
+        return
+    return sequence(clips, duration, language, cue)
+
+
+def sequence(clips, duration, language, cue):
+    starts = [t for t, _ in clips]
     plan = spoken_plan(clips, duration, language)
     heard = list(headings(clips))
     if not heard:
@@ -183,13 +235,14 @@ def short_credits(report):
             and 0 < last["start"] < last["end"] and report["duration"] - last["start"] <= 90)
 
 
+# This module also runs in an isolated interpreter without the project imports.
+def words(value):
+    folded = unicodedata.normalize("NFKD", value.casefold())
+    return " ".join(re.findall(r"[^\W_]+", "".join(c for c in folded if not unicodedata.combining(c))))
+
+
 def penguin_credits(title, author, composer, opening, closing):
     """Compare the spoken book and reader to a single embedded spelling."""
-    # This module also runs in an isolated interpreter without the project imports.
-    def words(value):
-        folded = unicodedata.normalize("NFKD", value.casefold())
-        return " ".join(re.findall(r"[^\W_]+", "".join(c for c in folded if not unicodedata.combining(c))))
-
     if not title or not author or not re.fullmatch(r"[^\W\d_]+ [^\W\d_]+", composer):
         return
     intro = re.fullmatch(r"penguin random house audio presents (.+) narrated by (\w+ \w+)", words(opening))
@@ -264,7 +317,7 @@ def random_house_credits(title, author, opening, closing):
     return {"narrator": reader, "publisher": "Random House Audio"}
 
 
-def spoken_credits(title, opening, closing, composer=""):
+def spoken_credits(title, opening, closing, composer="", author=""):
     """Require the same title and named reader in two explicit production credits."""
     if not title:
         return
@@ -274,6 +327,8 @@ def spoken_credits(title, opening, closing, composer=""):
     first = re.match(intro + credit, opening, re.I)
     last = re.match(r"The end[.! ,]+you(?:['’]ve| have) been listening to " + credit, closing, re.I)
     if not first or not last or first[1].casefold() != last[1].casefold():
+        return
+    if author and words(author) != words(first[1]):
         return
     reader = first[2]
     if reader != last[2]:
@@ -329,7 +384,7 @@ def numbered(labels):
         re.fullmatch(r"(chapter|capítulo)\s+\d+", c["title"], re.I) for c in labels)
 
 
-def analyze(path, duration, labels, discover, title="", closing=None, composer="", author=""):
+def analyze(path, duration, labels, discover, title="", closing=None, composer="", author="", review=False):
     recognize = native_recognizer() if BUNDLED else python_recognizer()
 
     def clip(start, length):
@@ -352,23 +407,41 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
         return recognize(clip(start, length), lang, limit)
 
     plan = None
+    if numbered(labels):
+        cues = [cue(c["start"]) for c in labels]
+        plan = infer_chapters([c["title"] for c in labels], cues)
+        heard = [(i, number(m[3])) for i, s in enumerate(cues, 1) if (m := HEADING.match(s))]
+        conflict = review and sum(n != i for i, n in heard if n) >= 2
+        discover = not plan and (discover or conflict)
     if discover:
-        starts = candidates(path, duration)
+        replacing = len(labels) > 1
+        starts = candidates(path, duration, tapes=True) if replacing else candidates(path, duration)
         plan = discover_plan(starts, duration, lang, cue)
+        if replacing and plan:
+            # A replacement must survive a second pass over the proposed headings.
+            limit = (plan["starts"][plan["titles"].index("Closing Credits")]
+                     if "Closing Credits" in plan["titles"] else duration)
+            clips = [(t, cue(t, 9)) for t in plan["starts"] if t < limit]
+            check = spoken_plan(clips, limit, lang)
+            if not check or check["starts"] != [t for t, name in zip(plan["starts"], plan["titles"])
+                                                if name not in ("Closing Credits", "Publisher Preview", "Epilogue", "Epílogo")]:
+                plan = None
+            elif check["titles"] != plan["titles"][:len(check["titles"])]:
+                plan = None
+        if replacing and not plan and review:
+            changes["review"] = True
         if title and lang == "en" and starts:
             opening = cue(0, 14, 50)
             for t in starts[-5:]:
                 if t < duration - 180:
                     continue
-                match = spoken_credits(title, opening, cue(t, 22, 50))
+                match = spoken_credits(title, opening, cue(t, 22, 50), composer, author)
                 if match:
                     changes["credits"] = match
                     if plan and len(plan["starts"]) < 255 and t > plan["starts"][-1] + 15:
                         plan["starts"].append(t)
                         plan["titles"].append("End Credits")
                     break
-    elif numbered(labels):
-        plan = infer_chapters([c["title"] for c in labels], [cue(c["start"]) for c in labels])
     if closing is not None and lang == "en" and "credits" not in changes:
         opening = cue(0, 24, 80)
         if author and composer and opening.casefold().startswith("penguin random house audio presents"):
@@ -378,7 +451,7 @@ def analyze(path, duration, labels, discover, title="", closing=None, composer="
         elif author and opening.casefold().startswith("random house audio presents "):
             match = random_house_credits(title, author, cue(0, 28, 80), cue(closing, 10, 80))
         else:
-            match = spoken_credits(title, opening, cue(closing, 24, 80), composer)
+            match = spoken_credits(title, opening, cue(closing, 24, 80), composer, author)
         if match:
             changes["credits"] = match
     if plan:
@@ -398,7 +471,8 @@ def suggest(path, report, *, check_numbers=True, discover=False, closing=None, c
             raise Problem("Local Whisper base.pt is unavailable. No model was downloaded.")
         python = sys.executable if importlib.util.find_spec("whisper") else "/opt/homebrew/bin/python3.11"
         command = [python, "-I", str(Path(__file__))]
-    request = dict(path=str(path), duration=report["duration"], discover=discover, closing=closing, composer=composer,
+    request = dict(path=str(path), review=check_numbers and BUNDLED, duration=report["duration"],
+                   discover=discover, closing=closing, composer=composer,
                    title=recording_title(report["metadata"]), author=report["metadata"].get("author"),
                    labels=report["chapters"] if check_numbers else [])
     try:

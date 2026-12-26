@@ -137,7 +137,7 @@ extension Store {
     }
 
     func pump() {
-        guard !quitting, !pumping else { return }
+        guard !quitting, !pumping, maintenance == nil else { return }
         pumping = true
         defer { pumping = false }
 

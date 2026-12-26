@@ -91,9 +91,39 @@ def clean_subtitles(tags):
     # tag cannot hide a real subtitle from a different tag editor.
     for key in list(tags):
         if key.startswith("----:") and norm(key.rsplit(":", 1)[-1]) == "subtitle":
-            kept = subtitle_values(tags.pop(key))
+            kept = [v for v in subtitle_values(tags.pop(key))
+                    if text(v) != first(tags, "©nam")]
             if kept:
                 tags[key] = kept
+
+
+def clean_description(value):
+    """Remove literal line breaks from exported JSON without unescaping prose."""
+    raw = value.decode("utf-8", "replace") if isinstance(value, bytes) else value
+    if not isinstance(raw, str) or "\\n" not in raw:
+        return value
+    clean = re.sub(r"[ \t]*(?:(?:\\r)?\\n[ \t]*)+", " ", raw).strip()
+    return clean.encode() if isinstance(value, bytes) else clean
+
+
+def check_fields(tags):
+    author = norm(first(tags, "©ART"))
+    series = FREE + "SERIES"
+    # A position belongs to the explicit series, or to Grouping when that is the only series.
+    numbered = (series if first(tags, series) else "©grp") if first(tags, FREE + "SERIES-PART") else None
+    for key in ("©grp", series):
+        if key != numbered and author and len(tags.get(key, [])) == 1 and norm(first(tags, key)) == author:
+            del tags[key]
+    for key, values in list(tags.items()):
+        if key in DESCRIPTIONS or (key.startswith("----:") and norm(key.split(":")[-1]) in DESCRIPTION_FIELDS):
+            tags[key] = [clean_description(v) for v in values]
+
+
+def field_warnings(tags):
+    subtitle = norm(first(tags, FREE + "SUBTITLE"))
+    if subtitle and subtitle in {norm(first(tags, key)) for key in ("©nam", "©ART", FREE + "SERIES", "©grp")}:
+        return ["Subtitle repeats a credit or series. Check the edition."]
+    return []
 
 
 def standardize(tags, readers=()):
@@ -142,6 +172,7 @@ def standardize(tags, readers=()):
         for key in ("soco", "©com"):
             if key in tags:
                 tags[key] = [name]
+    check_fields(tags)
     return tags
 
 
@@ -245,7 +276,7 @@ def descriptions(tags, line):
         alias = norm(key.rsplit(":", 1)[-1]) if key.startswith("----:") else ""
         if key not in DESCRIPTIONS and alias not in DESCRIPTION_FIELDS:
             continue
-        values = tags.pop(key)
+        values = [clean_description(v) for v in tags.pop(key)]
         for value in values:
             line = line or synopsis(text(value))
         kept = [v for v in values if english_line(v)]

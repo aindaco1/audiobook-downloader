@@ -11,6 +11,10 @@ import AppKit
     @Published var accountError: String?
     @Published private(set) var soulseekStatus: String?
     private var sessionProcess: Process?
+    @Published var audit: [AuditRow] = []
+    @Published var auditSummary: String?
+    @Published var shelfConnected = false
+    @Published var maintenance: String?
     @Published var wishes = [Wish]()
     @Published var completedWishes = [Wish]()
     @Published var wishlistCheck: WishlistCheck?
@@ -123,7 +127,11 @@ import AppKit
                 try JSONEncoder().encode(new).write(to: directory.appendingPathComponent("settings.json"), options: .atomic)
             }
             if new.expanded != options?.expanded { expanded = new.expanded }
-            if new.download != options?.download { results = nil }
+            if new.download != options?.download {
+                results = nil
+                audit = []
+                auditSummary = nil
+            }
             let connectionChanged = new.keepSoulseekOpen != options?.keepSoulseekOpen
             if scheduleChanged { wishlistNetworkRetry = nil }
             if scheduleChanged || new.download != options?.download { cancelWishlistCheck(reschedule: false) }
@@ -154,6 +162,10 @@ import AppKit
         default: op = checkingWishes ? .wishlistCheck : job.map(Operation.transfer) ?? .foreground
         }
         guard activities[op] == nil else { return }
+        if action == "maintenance" {
+            guard !transferring else { return }
+            maintenance = args["command"] as? String
+        }
         var payload = args
         payload["action"] = action
         let selection = ticket ?? results?.ticket
@@ -182,6 +194,21 @@ import AppKit
                 if let job {
                     self.finish(job, event, changedNetwork: generation != self.networkGeneration)
                     self.pump()
+                    return
+                }
+                if let connected = event.shelfConnected { self.shelfConnected = connected }
+                if action == "maintenance" {
+                    defer { self.maintenance = nil; self.pump() }
+                    if task.stopping { self.auditSummary = "Scan stopped."; return }
+                    self.auditSummary = event.error ?? event.auditSummary
+                    guard let rows = event.audit else { return }
+                    if let selected = args["selected"] as? [String: String] {
+                        self.audit.removeAll { selected[$0.id] != nil }
+                        self.audit.append(contentsOf: rows)
+                    } else {
+                        self.audit = rows
+                    }
+                    for book in event.refreshed ?? [] { self.refreshCompleted(book) }
                     return
                 }
                 if task.stopping { return }
@@ -252,7 +279,11 @@ import AppKit
             }
         } catch {
             activities[op] = nil
-            if checkingWishes {
+            if action == "maintenance" {
+                maintenance = nil
+                auditSummary = error.localizedDescription
+                pump()
+            } else if checkingWishes {
                 endWishlistCheck(error.localizedDescription)
             } else if let job {
                 finish(job, Event(error: error.localizedDescription))

@@ -4,6 +4,10 @@ Search for an author or title, compare recordings, and save a verified M4B in an
 
 [Download the Mac app](https://github.com/aindaco1/audiobook-downloader/releases/latest) · [User guide](docs/user-guide.md) · [Troubleshooting](docs/troubleshooting.md) · [What changed](CHANGELOG.md)
 
+## Check your library
+
+Open [Library → Scan & Repair](docs/user-guide.md#scan-and-repair) to review metadata and chapter issues, repair selected files or compare books with Audiobookshelf.
+
 ## Check a publication year
 
 A book can be much older than its recording. Use the [optional catalog command](docs/terminal.md#optional-library-records) to import selected records from Harvard or the Library of Congress. Open file details to see the matching edition alongside your existing metadata. No catalog search runs automatically.

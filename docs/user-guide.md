@@ -128,7 +128,7 @@ The app reads underscores as spaces in Soulseek filenames and folders. For examp
 
 New filenames use a plain hyphen between title and subtitle. **Orbit: The Return of the Moon** saves as `Orbit - The Return of the Moon.m4b`. The app recognizes existing files with an en dash. Recording lookups use the full title even when the file stores its subtitle separately. When the recording matches, the app can also check the shorter filename for the original publication year.
 
-The **Library** button opens the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. The app strips padded series positions, one- or two-digit positions followed by a spaced dash, and trailing narrator credits. A listing called **8 - Orbit** becomes **Orbit.m4b**. Titles such as **12 Angry Men** keep their numbers. Finder's global extension setting takes precedence.
+Choose **Library → Open Folder** to open the download folder. Configure downloads and Soulseek sharing separately. The default library is `~/Desktop/Audiobooks`. Each author gets a folder. The app strips padded series positions, one- or two-digit positions followed by a spaced dash, and trailing narrator credits. A listing called **8 - Orbit** becomes **Orbit.m4b**. Titles such as **12 Angry Men** keep their numbers. Finder's global extension setting takes precedence.
 
 In **Settings → Folders → M4B Originals**, choose a dedicated folder for repair backups and source tracks. Keep it separate from downloads and sharing. The app uses that folder directly, with a subfolder for each author in the library. **Use Default** puts future originals beside the library (`~/Desktop/M4B Originals` by default). Existing files stay in place. To retry a join with previously saved tracks, select the folder that holds them.
 
@@ -209,6 +209,24 @@ Soulseek can show one **Join** result for 2–255 public files numbered consecut
 **Settings → After downloading → Shorten silences of 30 seconds or more** is on by default. Repairs and joins check compatible AAC-LC books for sustained near-silence. A brief tape click can interrupt a long pause. The app leaves about three seconds of quiet and skips cuts that would cross a chapter marker. It moves later markers with the audio and keeps the uncut original or source tracks in M4B Originals, even with automatic cleanup on.
 
 The app copies whole audio packets without another encode. It verifies every retained packet, timestamp, chapter and the full decode before accepting a cut. If the trim fails verification, the app keeps the full audio and can still repair the metadata. Other formats and unsupported timing layouts keep their audio intact. Turn off shortening to preserve long pauses during repairs. **Inspect** and the [CLI check command](terminal.md) never edit a book.
+
+### Scan and repair
+
+Once transfers finish, choose **Library → Scan & Repair… → Scan Library**. The scan inspects local M4Bs in the download folder and subfolders. It skips links, hidden folders, partial files and originals. It writes a private index and leaves the books alone. Subsequent scans reuse results for unchanged files. Select **Recheck unchanged files** to start fresh, including after you update the private catalog.
+
+**Select Ready** selects books with a proposed fix and no review warnings. Command-click to choose other rows. **Repair Selected…** runs the usual catalog checks and enabled cover and chapter checks. It can fix a known issue even when a different detail still needs review. Files awaiting **Retry Repair** stay in Downloads. A library repair always retains a backup in M4B Originals, verifies the audio packets and leaves long pauses intact. It refreshes completed file details without completing wishes.
+
+The app cleans escaped line breaks such as `\n` in description tags and removes an unnumbered series or grouping that simply repeats the author. A conflicting spoken narrator needs corroboration from a matching single-reader catalog edition with the embedded recording ID. Other conflicts stay visible for review. Verified changes are stored privately by audio fingerprint, duration, author and title. Another performance of the same book gets its own check.
+
+With **Find missing chapters** enabled, the app also checks generic tracks, unusually long, short or evenly spaced numbered chapters, and conflicting spoken numbers. It can detect chapter numbering that restarts with each part. Replacing an existing multi-marker timeline requires a second reading of the new spoken sequence. A publisher preview needs a confirmed closing announcement followed by a confirmed preview. Named sections survive this check. Unresolved cases keep their existing boundaries.
+
+### Compare with Audiobookshelf
+
+Expand **Audiobookshelf** in Scan & Repair. Enter the server URL, library ID and API key for your [Audiobookshelf server](https://api.audiobookshelf.org/). Use HTTPS or a loopback URL on the same Mac. The connection is optional. Its details stay in Keychain until you disconnect.
+
+Scan after Audiobookshelf has indexed the files. The app compares each unique single-file match by relative path, filename, size, duration and book credits. It also checks after a successful Mac app download or repair. If the server still sees an older file, rescan in Audiobookshelf first. A server outage leaves local processing available.
+
+Review the fields shown for each row. **Sync Selected…** can fill missing credits, clean a placeholder subtitle or description, remove a false author series and copy chapters over a missing or generic server index. It checks for changes since the scan and reads back the result. Conflicting real subtitles, narrators and named server chapters require manual review. Sync updates the server separately from local repairs. If interrupted, scan again to see which updates remain.
 
 ### Library evidence
 

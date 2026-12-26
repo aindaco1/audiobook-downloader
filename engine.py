@@ -8,12 +8,14 @@ import sys
 import time
 
 import audio
+import audiobookshelf
 import cli
 import fallback
 import finder
 import join_audio
 import library
 import library_records
+import maintenance
 import network
 import peer
 import preferences
@@ -79,10 +81,16 @@ def report(path, info=None, status="Checked", *, downloaded=None, retry=False):
         facts["Library evidence"] = evidence
     if r.get("originals"):
         facts["Originals"] = r["originals"]
+    warnings = r["warnings"]
+    if (downloaded or status in ("Repaired and verified", "Unchanged")) and audiobookshelf.enabled():
+        status_text, _ = audiobookshelf.check(None, path, r)
+        facts["Audiobookshelf"] = status_text
+        if status_text != audiobookshelf.MATCH:
+            warnings = [*warnings, status_text]
     removed = wishlist.fulfill(downloaded, r, history=retry) if downloaded else []
     return dict(path=str(path), message=status + " · " + (m.get("title") or path.stem), facts=facts, removedWishIDs=removed,
                 verifiedBytes=size if downloaded else 0,
-                detail=" · ".join(facts.values()), warnings=r["warnings"],
+                detail=" · ".join(facts.values()), warnings=warnings,
                 chapters=[c["title"] for c in r["chapters"]])
 
 
@@ -104,6 +112,8 @@ def pending_repair(ident, path):
 
 def run(request):
     action = request["action"]
+    if action == "maintenance":
+        return maintenance.run(request, progress, report)
     prefs = preferences.settings()
     client = Client()
     client.notify = progress
@@ -153,7 +163,7 @@ def run(request):
             soulseek.credentials(migrate=request["login"])
         return dict(message="App login verified")
     if action == "settings":
-        return dict(settings=prefs, enabled=soulseek.ENABLED.is_file())
+        return dict(settings=prefs, enabled=soulseek.ENABLED.is_file(), shelfConnected=audiobookshelf.enabled())
     if action == "account":
         profile = soulseek.account(request.get("command", "status"), request.get("username", ""), request.get("password", ""))
         return dict(account=profile, enabled=profile["enabled"])
@@ -323,6 +333,9 @@ def finish_download(client, b, path, info, transfer_progress, fix):
                 except (Problem, OSError):
                     pass
             return dict(result, provider=provider)
+        if fixed["status"] == "unchanged" and fixed.get("warnings"):
+            info = audio.inspect(path)
+            info["warnings"].extend(fixed["warnings"])
     return dict(report(path, info, "Saved and verified", downloaded=b), provider=provider)
 
 

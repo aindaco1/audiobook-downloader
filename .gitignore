@@ -24,3 +24,6 @@ Recovery/
 Cache/
 
 library-records.sqlite3*
+Repair History/
+library-scan.json
+audiobookshelf.on

@@ -9,6 +9,7 @@ struct MainWindow: View {
     @ObservedObject var store: Store
     @ObservedObject var updater: AppUpdateController
     @FocusState private var focused: Bool
+    @State private var showLibrary = false
     @State private var showChapters = false
 
     var body: some View {
@@ -16,8 +17,13 @@ struct MainWindow: View {
             HStack {
                 Text("Audiobook Downloader").font(.system(size: 28, weight: .medium, design: .rounded))
                 Spacer()
-                Button { store.openLibrary() } label: { Label("Library", systemImage: "folder") }
-                    .disabled(store.folder == nil).help("Open download folder")
+                Menu {
+                    Button("Open Folder", systemImage: "folder") { store.openLibrary() }
+                    Button("Scan & Repair…", systemImage: "stethoscope") { showLibrary = true }
+                        .disabled(store.foregroundBusy || store.transferring)
+                } label: {
+                    Label("Library", systemImage: "folder")
+                }.fixedSize().disabled(store.folder == nil)
             }.padding(.bottom, 18)
             Picker("View", selection: $store.tab) {
                 Label("Search", systemImage: "magnifyingglass").tag(Store.Tab.search)
@@ -90,6 +96,7 @@ struct MainWindow: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { request in Text(request.message) }
+        .sheet(isPresented: $showLibrary) { LibraryMaintenance(store: store) }
         .sheet(isPresented: $showChapters) {
             VStack(alignment: .leading) {
                 Text("Chapters").font(.title2)

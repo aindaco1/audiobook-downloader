@@ -127,7 +127,18 @@ struct SoulseekAccount: Decodable {
     let eligible: Int
 }
 
+struct AuditRow: Decodable, Identifiable {
+    let id, title: String
+    let issues: [String]
+    let review, repairable: Bool
+    let server, syncToken: String?
+}
+
 struct Event: Decodable {
+    var audit: [AuditRow]?
+    var auditSummary: String?
+    var shelfConnected: Bool?
+    var refreshed: [Event]?
     var account: SoulseekAccount?
     var settings: Options?
     var enabled: Bool?

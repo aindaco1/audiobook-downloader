@@ -143,34 +143,48 @@ def media_stamp(path):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
-def tagged_books(wanted_author):
-    """Read book tags only in relevant managed author folders, without decoding audio."""
-    from book_metadata import FREE, first
+def media_files(wanted_author=None):
+    """Use the managed author layout for wish matching. Maintenance can scan nested folders."""
     directory = root()
     custom = preferences.settings()["originals"]
     if directory.is_symlink() or not directory.is_dir() or is_originals(directory, custom):
+        if wanted_author is None:
+            raise Problem("Reconnect or choose an available library folder.")
         return
-    for folder in directory.glob("*"):
-        if (folder.name.startswith(".") or folder.is_symlink() or not wanted_author(folder.name)
-                or is_originals(folder, custom) or not folder.is_dir()):
+
+    def failed(_):
+        if wanted_author is None:
+            raise Problem("Could not read a library folder. Check permissions and scan again.")
+
+    for base, folders, files in os.walk(directory, onerror=failed):
+        folder = Path(base)
+        folders[:] = sorted(d for d in folders if not d.startswith(".") and not (folder/d).is_symlink()
+                            and (wanted_author is None or folder == directory and wanted_author(d))
+                            and not is_originals(folder/d, custom))
+        if wanted_author and folder == directory:
             continue
-        for path in folder.glob("*"):
-            if (path.name.startswith(".") or path.suffix.lower() != ".m4b" or path.is_symlink()
-                    or path.stem.lower().endswith((".part", ".partial", ".tmp"))):
-                continue
-            try:
-                if not path.is_file():
-                    continue
-                stamp = media_stamp(path)
-                file = MP4(path)
-                tags = file.tags or {}
-                title = full_title(first(tags, "©nam"), first(tags, FREE+"SUBTITLE"))
-                author = first(tags, "©ART") or first(tags, "aART")
-                if (title and author and file.info.length > 0 and not path.is_symlink()
-                        and media_stamp(path) == stamp):
-                    yield path, stamp, Book(title, author)
-            except (MutagenError, OSError, ValueError, IndexError):
-                continue
+        for name in sorted(files):
+            path = folder / name
+            if (not name.startswith(".") and path.suffix.lower() == ".m4b" and not path.is_symlink()
+                    and not path.stem.lower().endswith((".part", ".partial", ".tmp")) and path.is_file()):
+                yield path
+
+
+def tagged_books(wanted_author):
+    """Read book tags only in relevant managed author folders, without decoding audio."""
+    from book_metadata import FREE, first
+    for path in media_files(wanted_author):
+        try:
+            stamp = media_stamp(path)
+            file = MP4(path)
+            tags = file.tags or {}
+            title = full_title(first(tags, "©nam"), first(tags, FREE+"SUBTITLE"))
+            author = first(tags, "©ART") or first(tags, "aART")
+            if (title and author and file.info.length > 0 and not path.is_symlink()
+                    and media_stamp(path) == stamp):
+                yield path, stamp, Book(title, author)
+        except (MutagenError, OSError, ValueError, IndexError):
+            continue
 
 
 def finish_originals(original, report, unchanged, *, keep=""):

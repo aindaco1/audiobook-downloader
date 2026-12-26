@@ -108,6 +108,23 @@ def verify(app, home):
     assert len(run("wishlist")["wishes"]) == 2
     assert not run("wishlist", command="clearCompleted")["completedWishes"]
     assert len(run("wishlist")["wishes"]) == 2 and dest.is_file()
+    import repair
+    packet = repair.packet_hash(dest)
+    damaged = MP4(dest)
+    damaged["©grp"] = [book.author]
+    damaged["desc"] = [line.replace("orbit ", "orbit\\n")]
+    damaged.save()
+    previous = repair.file_hash(dest)
+    scan = run("maintenance", command="scan")
+    row, = scan["audit"]
+    assert row["repairable"] and repair.file_hash(dest) == previous
+    assert "1 unchanged" in run("maintenance", command="scan")["auditSummary"]
+    update = run("maintenance", command="repair", selected={row["id"]: ""})
+    assert "1 repaired" in update["auditSummary"], update.get("error")
+    assert update["refreshed"][0]["verifiedBytes"] == 0 and len(run("wishlist")["wishes"]) == 2
+    assert repair.file_hash(archive/book.author/dest.name) == previous
+    assert repair.packet_hash(dest) == packet and "©grp" not in MP4(dest) and MP4(dest)["desc"] == [line]
+    print("Verified read-only scan, cache, selected repair, backup and identical audio.")
     test = home/"Repair.m4b"
     test.write_bytes(dest.read_bytes())
     before = MP4(test)
@@ -129,7 +146,6 @@ def verify(app, home):
 
     # Simulate a saved transfer whose first repair failed. A changed copy or
     # a standalone inspection cannot stand in for the original file.
-    import repair
     import uuid
     retry = str(uuid.uuid4())
     task = dict(id=retry, stage="completed", path=str(test), verifiedBytes=0,

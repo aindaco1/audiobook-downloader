@@ -25,6 +25,7 @@ import library
 import golden
 import mp3_repair
 import repair
+import repair_history
 import silence
 import soulseek
 from net import API, FILES, Problem
@@ -412,6 +413,27 @@ def listing(book):
     return next((r for r in rules().values() if matches_source(r, book)), None)
 
 
+def review_join(target, report, tags, progress):
+    """Review the encoded timeline once. A second AAC encode is never necessary."""
+    initial = tags.copy()
+    warnings = []
+    remembered = repair_history.recall(tags, report, lambda: repair.packet_hash(target))
+    heard, _ = repair.spoken_review(target, report, tags, names=True, planned=bool(remembered),
+                                    listen=False, lookup=True, progress=progress, warnings=warnings)
+    plan = remembered or heard.get("chapters")
+    markers = repair.chapter_plan(report, plan)
+    book_metadata.audiobookshelf(tags)
+    if tags != initial or markers != report["chapters"]:
+        copy = target.with_name("reviewed.m4b")
+        remux = markers != report["chapters"]
+        repair.write_copy(target, copy, tags, markers, None, remux)
+        digest, checked = repair.verify(target, copy, tags, markers, None, report, remux)
+        repair_history.remember(digest, report, checked, initial, tags, recovered=bool(plan and plan.get("starts")))
+        target, report = copy, checked
+    report["warnings"].extend(warnings)
+    return target, report
+
+
 def matches_source(rule, book):
     if book.golden:
         return bool(book.release and rule.get("golden") == book.release)
@@ -525,10 +547,16 @@ def assemble(client, book, dest, progress, *, artwork=False, metadata=False, nam
             book_metadata.audiobookshelf(tags, matched)
         output_rate = encode(pcm, target, rate, channels, plan, code, progress)
         report = finalize(target, tags, plan, output_rate, channels, code, progress)
+        if metadata and names and not rule and not matched and report["duration"] >= 300:
+            target, report = review_join(target, report, tags, progress)
+            plan = report["chapters"]
+        if metadata:
+            report["warnings"].extend(book_metadata.field_warnings(tags))
         if metadata and (trim := silence.plan(target, report, plan, progress)):
             shorter = root / "trimmed.m4b"
             edited = repair.trimmed_copy(target, shorter, tags, plan, None, report, trim, progress)
             if edited:
+                edited["warnings"].extend(w for w in report["warnings"] if w not in edited["warnings"])
                 target, report = shorter, edited
             else:
                 report["warnings"].append(repair.TRIM_SKIPPED)

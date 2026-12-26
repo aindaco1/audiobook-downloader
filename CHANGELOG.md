@@ -2,6 +2,13 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.20.0 · 2026-12-26
+
+- Open **Library → Scan & Repair** to find missing details, suspicious chapters and metadata fixes. Recheck changed files, select repairs and keep each original. The app verifies audio packets before replacing a book.
+- Clean escaped line breaks in descriptions, repeated subtitles and author names exported as series. Compare spoken credits with existing credits and flag conflicts for review.
+- Check suspicious track boundaries against spoken headings on the Mac. Recognize chapter numbering that restarts in each part and separate a confirmed publisher preview from the ending. Reuse verified corrections for the same recording.
+- Optionally compare books with Audiobookshelf after downloads, repairs and scans. Review differences and confirm selected server updates separately.
+
 ## 1.19.12 · 2026-12-26
 
 - Check album and author credits across MP3, M4A and M4B tracks before removing year labels. Recognize surname-first credits, preserve genuine titles and keep corrections through later repairs.

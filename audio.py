@@ -189,6 +189,10 @@ def inspect(path, *, full=False, ignore_edits=False):
         warnings.append("No embedded chapters")
     elif duration - last > 1:
         warnings.append(f"Unmarked tail ({duration-last:.1f}s)")
+    else:
+        from chapters import quality
+        if reason := quality(dict(chapters=chapters, duration=duration)):
+            warnings.append(reason + ". Check spoken headings.")
     return {"duration": duration, "codec": audio["codec_name"], "channels": audio["channels"],
             "kbps": round(int(audio.get("bit_rate", 0)) / 1000) or None,
             "stream_language": stream_language, "metadata": metadata, "chapters": chapters, "warnings": warnings}

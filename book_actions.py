@@ -48,8 +48,9 @@ def link(client, b):
     return url
 
 
-def fix(path, progress, source=None, *, expected_sha256=None):
+def fix(path, progress, source=None, *, expected_sha256=None, maintenance=False):
     listen = not BUNDLED and WEIGHTS.is_file() and importlib.util.find_spec("whisper") is not None
     prefs = preferences.settings()
     return repair.run(path, listen=listen, names=prefs["names"], artwork=prefs["artwork"],
-                      lookup=True, source=source, progress=progress, expected_sha256=expected_sha256)
+                      lookup=True, source=source, progress=progress, expected_sha256=expected_sha256,
+                      maintenance=maintenance)

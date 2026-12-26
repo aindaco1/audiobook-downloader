@@ -5,6 +5,7 @@ import hashlib
 from itertools import zip_longest
 import json
 import os
+import re
 import shutil
 import stat
 import struct
@@ -20,6 +21,7 @@ import book_metadata
 import library_records
 import library
 import preferences
+import repair_history
 import silence
 import speech_check
 import chapters as chapter_names
@@ -625,7 +627,9 @@ def normalize(tags, *, title="", author="", reader=""):
                 and norm(book_metadata.first(tags, book_metadata.FREE + "SERIES")) == norm(series)
                 and book_metadata.first(tags, book_metadata.FREE + "SERIES-PART") == position):
             title = raw
-    raw = full_title(raw, book_metadata.first(tags, book_metadata.FREE+"SUBTITLE"))
+    subtitle = book_metadata.first(tags, book_metadata.FREE+"SUBTITLE")
+    if raw != subtitle:
+        raw = full_title(raw, subtitle)
     if not title:
         use_album = not raw or (not raw.isdecimal() and chapter_names.generic(raw))
         title = first("©alb") if use_album and first("©alb") else raw
@@ -660,8 +664,69 @@ def normalize(tags, *, title="", author="", reader=""):
     return updated
 
 
+def confirm_credits(tags, credits, seconds, online, warnings):
+    """Correct a conflicting solo credit only with matching spoken and catalog evidence."""
+    reader = book_metadata.first(tags, "©nrt")
+    publisher = book_metadata.first(tags, "©pub")
+    if not credits:
+        return False
+    if publisher and norm(publisher) != norm(credits["publisher"]) and not (
+            norm(publisher) == "penguin random house audio" and credits["publisher"] == "Random House Audio"):
+        warnings.append("Spoken publisher differs from the file. Check the recording credits.")
+        return False
+    if book_metadata.apply_credits(tags, credits, online=online):
+        return True
+    if reader and norm(reader) != norm(credits["narrator"]):
+        import covers
+        asin = chapter_names.identifier(tags)
+        if (online and asin and norm(publisher) in ("", norm(credits["publisher"]))
+                and len(tags.get("©nrt", [])) == 1 and not re.search(r"[,;&]|\band\b", reader, re.I)
+                and norm(reader) != "various"):
+            edition = covers.catalog_product(book_metadata.first(tags, "©nam"), book_metadata.first(tags, "©ART"),
+                                             seconds, credits["narrator"], asin=asin)
+            if (edition and norm(edition.get("publisher_name", "")) == norm(credits["publisher"])
+                    and len(edition.get("narrators", [])) == 1):
+                tags["©nrt"] = [credits["narrator"]]
+                tags.setdefault("©pub", [credits["publisher"]])
+                book_metadata.standardize(tags)
+                return True
+        warnings.append("Spoken narrator differs from the file. Check the recording credits.")
+    return False
+
+
+def spoken_review(path, before, tags, *, names, planned, listen, lookup, progress, warnings):
+    discover = names and not planned and bool(chapter_names.quality(before))
+    closing = speech_check.credit_start(before)
+    short = names and not planned and speech_check.short_credits(before)
+    automatic = speech_check.BUNDLED and names and (
+        closing is not None or not before["metadata"].get("language") or
+        (not planned and speech_check.numbered(before["chapters"])))
+    if not (listen or discover or automatic):
+        return {}, False
+    progress("Checking spoken language and chapter headings locally…")
+    try:
+        composer = book_metadata.first(tags, "©wrt") if len(tags.get("©wrt", [])) == 1 else ""
+        speech = speech_check.suggest(path, before, check_numbers=not planned, discover=discover,
+                                      closing=closing, composer=composer)
+    except Problem as exc:
+        if listen:
+            raise
+        progress(str(exc))
+        return {}, False
+    if speech.pop("review", False) and not chapter_names.quality(before):
+        warnings.append("Spoken chapter numbers differ. Check the existing chapter markers.")
+    credits = speech.pop("credits", None)
+    confirmed = confirm_credits(tags, credits, before["duration"], lookup, warnings)
+    extend = short and confirmed and credits.get("extend_credits") and not speech.get("chapters")
+    if not (listen or automatic):
+        speech.pop("language", None)
+    if discover and not speech.get("chapters"):
+        progress("No verified chapter match. Keeping the existing timing.")
+    return speech, extend
+
+
 def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup=False,
-        source=None, progress=lambda msg: None, expected_sha256=None):
+        source=None, progress=lambda msg: None, expected_sha256=None, maintenance=False):
     path = Path(path).expanduser().absolute()
     if path.is_symlink() or not path.is_file() or path.suffix.casefold() != ".m4b":
         raise Problem("Choose a regular .m4b file.")
@@ -743,6 +808,11 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
             elif norm(album) == norm(short) and norm(raw) in ("", norm(title)):
                 title = album
     tags = normalize(tags, title=title, author=author, reader=before["metadata"].get("narrator"))
+    if not rule:
+        remembered = repair_history.recall(tags, before, fingerprint)
+        if remembered and names:
+            rule = {"chapters": remembered}
+            progress("Reusing verified headings for this recording…")
     recording = recording_credits(tags, before, fingerprint)
     reconcile_reader(tags, initial, recording, source)
     if recording and names and not rule.get("chapters"):
@@ -756,32 +826,10 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         plan = chapter_names.recover(path, tags, before, covers.catalog_asin)
         if plan:
             rule = dict(rule, chapters=plan)
-    discover = names and missing and not rule.get("chapters")
-    closing = None
-    extend = False
-    short = names and not rule.get("chapters") and speech_check.short_credits(before)
-    if short or not book_metadata.first(tags, "©nrt") or not book_metadata.first(tags, "©pub"):
-        closing = speech_check.credit_start(before)
-    automatic = speech_check.BUNDLED and names and (
-        closing is not None or not before["metadata"].get("language") or speech_check.numbered(before["chapters"]))
-    if listen or discover or automatic:
-        progress("Checking spoken language and chapter headings locally…")
-        try:
-            composer = book_metadata.first(tags, "©wrt") if len(tags.get("©wrt", [])) == 1 else ""
-            speech = speech_check.suggest(path, before, check_numbers=not rule.get("chapters"), discover=discover,
-                                          closing=closing, composer=composer)
-            credits = speech.pop("credits", None)
-            if credits and book_metadata.apply_credits(tags, credits, online=lookup):
-                extend = short and credits.get("extend_credits") and not speech.get("chapters")
-            if not (listen or automatic):
-                speech.pop("language", None)
-            rule = {**speech, **rule}
-        except Problem as exc:
-            if listen:
-                raise
-            progress(str(exc))
-        if discover and not rule.get("chapters"):
-            progress("No verified chapter match. Keeping the existing timing.")
+    warnings = []
+    speech, extend = spoken_review(path, before, tags, names=names, planned=bool(rule.get("chapters")),
+                                   listen=listen, lookup=lookup, progress=progress, warnings=warnings)
+    rule = {**speech, **rule}
     if artwork:
         import covers
         image = covers.upgrade(tags, before["duration"], progress)
@@ -806,12 +854,17 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         changes["additional copyright"] = None
     summary = {"file": path.name, "original_sha256": original, "tags": list(changes),
                "language": language, "chapters": rule.get("chapters"), "status": "unchanged"}
-    if dry_run:
+    warnings.extend(book_metadata.field_warnings(tags))
+    if warnings:
+        summary["warnings"] = warnings
+    if maintenance or (warnings and not dry_run):
+        summary["report"] = dict(before, warnings=before["warnings"] + warnings)
+    if dry_run and not maintenance:
         evidence = library_records.review(matched_title, book_metadata.first(tags, "©ART"),
                                           book_metadata.first(tags, book_metadata.YEAR))
         if evidence:
             summary["library_evidence"] = evidence
-    trim = silence.plan(path, before, chapters, progress)
+    trim = None if maintenance else silence.plan(path, before, chapters, progress)
     if trim:
         summary["trimmed"] = trim.seconds
     metadata_edit = changes or remux or language
@@ -850,7 +903,11 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
         os.replace(target, path)
         library.hide_extension(path)
         repaired = file_hash(path)
+        report["warnings"].extend(warnings)
+        repair_history.remember(check, before, report, initial, tags,
+                                recovered=bool(remux and rule.get("chapters")))
         trashed = library.finish_originals(backup, report, lambda: (
-            file_hash(backup) == original and library.media_stamp(path) == verified))
+            file_hash(backup) == original and library.media_stamp(path) == verified),
+            keep="Kept in M4B Originals" if maintenance else "")
         return dict(summary, status="verified", backup=None if trashed else str(backup),
                     packet_sha256=check, repaired_sha256=repaired, report=report)

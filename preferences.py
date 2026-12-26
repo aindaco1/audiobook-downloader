@@ -1,6 +1,7 @@
 """One settings file for the Mac app, terminal and CLI."""
 import json
 import os
+import tempfile
 from pathlib import Path
 
 HOME = Path(os.environ.get("M4B_HOME", Path.home() / "Library/Application Support/Audiobook Downloader"))
@@ -13,6 +14,17 @@ def read(path, default):
         return json.loads(path.read_text())
     except (FileNotFoundError, ValueError, PermissionError):
         return default
+
+
+def save_json(path, value):
+    path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+    output = tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False)
+    try:
+        with output:
+            json.dump(value, output, allow_nan=False)
+        os.replace(output.name, path)
+    finally:
+        Path(output.name).unlink(missing_ok=True)
 
 
 def settings():

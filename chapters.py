@@ -43,6 +43,30 @@ def missing(report):
         r"(?:chapter|cap[ií]tulo)\s+0*1|.+\.(mp3|m4[ab]|aac|wav|flac|ogg|opus)", title, re.I))
 
 
+def quality(report):
+    """Triage only. A suspicious layout is never evidence for a new start."""
+    marks = report["chapters"]
+    if missing(report):
+        return "Missing chapter headings"
+    if not all(generic(c.get("title", "")) for c in marks):
+        return ""
+    if track_list(marks):
+        return "Source track boundaries"
+    if not all(NUMBERED.fullmatch(c["title"].strip()) for c in marks):
+        return ""
+    duration = report["duration"]
+    spans = [b["start"] - a["start"] for a, b in zip(marks, marks[1:])]
+    if duration >= 3600 and duration / len(marks) >= 1800:
+        return "Unusually long numbered chapters"
+    if len(marks) >= 80 and duration / len(marks) <= 180:
+        return "Many short numbered chapters"
+    if len(spans) >= 4 and duration >= 1800:
+        typical = sorted(spans)[len(spans)//2]
+        if sum(abs(s-typical) <= max(1, typical*.025) for s in spans) >= .8*len(spans):
+            return "Regularly spaced track boundaries"
+    return ""
+
+
 def standardize(markers):
     """Preserve authored subtitles, credits, part labels and story names."""
     only_tracks = track_list(markers)
