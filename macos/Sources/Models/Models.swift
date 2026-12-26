@@ -135,6 +135,7 @@ struct Event: Decodable {
     var completedWishes: [Wish]?
     var removedWishIDs: [String]?
     var verifiedBytes: Int64?
+    var pendingRepairSHA256: String?
     var recommendedID: Int?
     var books: [Edition]?
     var ticket: String?
@@ -163,6 +164,7 @@ struct Download: Codable, Identifiable {
     var force: Bool
     var wishID: String?
     var verifiedBytes: Int64?
+    var pendingRepairSHA256: String?
     var stage: Stage = .queued
     var message = "Queued"
     var fraction: Double?

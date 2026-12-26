@@ -91,7 +91,8 @@ struct DownloadList: View {
                     Button("Clear Completed") { store.clearCompleted() }
                 }
                 ForEach(finished.reversed()) { job in
-                    completed(job.completedTitle, job.sourceLabel, job.message, job.path, job.warnings ?? [], job.facts)
+                    completed(job.completedTitle, job.sourceLabel, job.message, job.path, job.warnings ?? [], job.facts,
+                              repairID: job.pendingRepairSHA256 == nil ? nil : job.id)
                 }
                 ForEach(saved, id: \.title) { item in
                     completed(item.title, item.sourceLabel, item.status, item.path, [])
@@ -100,7 +101,8 @@ struct DownloadList: View {
         }
     }
 
-    @ViewBuilder private func completed(_ title: String, _ source: String, _ message: String, _ path: String?, _ warnings: [String], _ facts: [String: String]? = nil) -> some View {
+    @ViewBuilder private func completed(_ title: String, _ source: String, _ message: String, _ path: String?,
+                                        _ warnings: [String], _ facts: [String: String]? = nil, repairID: UUID? = nil) -> some View {
         Divider()
         HStack {
             VStack(alignment: .leading, spacing: 5) {
@@ -110,9 +112,12 @@ struct DownloadList: View {
             }
             Spacer()
             if let path {
-                if !warnings.isEmpty {
-                    Button("Retry Repair") { store.run("repair", "Repairing…", ["path": path]) }
-                        .disabled(store.foregroundBusy || store.transferring)
+                if !warnings.isEmpty || repairID != nil {
+                    Button("Retry Repair") {
+                        var args = ["path": path]
+                        args["repairID"] = repairID?.uuidString
+                        store.run("repair", "Repairing…", args)
+                    }.disabled(store.foregroundBusy || store.transferring)
                 }
                 Button("Inspect") { store.run("check", "Inspecting…", ["path": path]) }.disabled(store.foregroundBusy)
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }

@@ -254,16 +254,32 @@ def descriptions(tags, line):
     return line
 
 
+def undated_listing(title):
+    """Candidate only. Require independent album or catalog evidence before using it."""
+    wrapped = r"(?:\(\d{4}\)|\[\d{4}\])"
+    if match := re.fullmatch(rf"(\d{{4}}\s+[-–—]|{wrapped}(?:\s+[-–—])?)\s+(.+)", title):
+        return match[2] if year(match[1].strip("()[]")[:4]) else ""
+    if match := re.fullmatch(rf"(.+)\s+({wrapped})", title):
+        return match[1] if year(match[2][1:-1]) else ""
+    return ""
+
+
 def work(title, author):
     """A local catalog can resolve translations, collections and ambiguous dates."""
     try:
         rows = preferences.read(preferences.HOME / "book-metadata.json", [])
     except (OSError, RecursionError):
         return
-    if isinstance(rows, list) and norm(title) and norm(author):
-        matches = [r for r in rows if isinstance(r, dict) and norm(text(r.get("title")))
-                   and norm(title) in (norm(text(r["title"])), norm(text(r.get("listed_title"))))
-                   and norm(text(r.get("author"))) == norm(author)]
+    title, author = norm(title), norm(author)
+    if isinstance(rows, list) and title and author:
+        matches = []
+        for row in rows:
+            if (not isinstance(row, dict) or not norm(text(row.get("title")))
+                    or norm(text(row.get("author"))) != author):
+                continue
+            listed = text(row.get("listed_title"))
+            if title in (norm(text(row["title"])), norm(listed), norm(undated_listing(listed))):
+                matches.append(row)
         if len(matches) == 1:
             return matches[0]
 

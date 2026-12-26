@@ -37,7 +37,7 @@ def verify(app, home):
     (home/"book-metadata.json").write_text(json.dumps([
         dict(title="Orbit", author="A. Writer", year=1981, logline=line, series="Flight", position=1.5)]))
     assert run("diagnostics")["message"] == "Ready"
-    book = Book("Orbit", "A. Writer", narrator="Jo Ward & Mia Lee", parts=2, release="ga-" + "b"*16,
+    book = Book("1981 - Orbit", "A. Writer", narrator="Jo Ward & Mia Lee", parts=2, release="ga-" + "b"*16,
                 golden="https://example.invalid/orbit/")
     dest = library.destination(book)
     sources = join_audio.original_folder(dest, book)
@@ -47,6 +47,7 @@ def verify(app, home):
     for n, path in enumerate(tracks, 1):
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
                         f"sine=frequency={n*350}:duration=2", "-metadata", "publisher=Orbit Press",
+                        "-metadata", "album=Orbit", "-metadata", "artist=Writer, A.",
                         "-metadata", "genre=Science Fiction", "-f", "mp3", str(path)], check=True)
     # A Lyrics3v2 block between the last frame and ID3v1 used to break joins.
     body = b"LYRICSBEGININD0000210LYR00000ETT00005Orbit"
@@ -102,7 +103,7 @@ def verify(app, home):
     run("wishlist", command="export", path=str(exported))
     assert exported.read_text() == "title,author\nOrbit,Other Author\n"
     assert "error" in run("wishlist", command="export", path=str(exported))
-    run("wishlist", command="add", title=book.title)
+    run("wishlist", command="add", title="Orbit")
     assert run("check", path=str(dest))["chapters"] == result["chapters"]
     assert len(run("wishlist")["wishes"]) == 2
     assert not run("wishlist", command="clearCompleted")["completedWishes"]
@@ -126,9 +127,26 @@ def verify(app, home):
     assert MP4(archive/test.name)["cprt"] == ["Old notice"]
     print("Verified packaged joins, tags, backup, Wishlist CSV round-trip and independent history clearing.")
 
+    # Simulate a saved transfer whose first repair failed. A changed copy or
+    # a standalone inspection cannot stand in for the original file.
+    import repair
+    import uuid
+    retry = str(uuid.uuid4())
+    task = dict(id=retry, stage="completed", path=str(test), verifiedBytes=0,
+                edition=dict(title="The Sky of a City", author=book.author), pendingRepairSHA256=repair.file_hash(test))
+    (home/"downloads.json").write_text(json.dumps([task]))
+    run("wishlist", command="add", **task["edition"])
+    clean = test.read_bytes()
+    test.write_bytes(clean[:-1] + bytes([clean[-1] ^ 1]))
+    assert "changed" in run("repair", path=str(test), repairID=retry)["error"]
+    test.write_bytes(clean)
+    assert run("check", path=str(test))["verifiedBytes"] == 0
+    verified = run("repair", path=str(test), repairID=retry)
+    assert verified["verifiedBytes"] == len(clean) and len(verified["removedWishIDs"]) == 1
+    print("Verified that only the matching transfer can complete a wish on retry.")
+
     # Seed a completed checkpoint, then discard the search ticket before recovery.
     import soulseek
-    import uuid
     tone = home / "tone.m4b"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=40",
                     "-af", "volume=0:enable='between(t,3,37)'", "-movie_timescale", "44100",

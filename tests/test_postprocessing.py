@@ -414,6 +414,56 @@ class PostProcessing(unittest.TestCase):
             self.assertEqual(repair.nero_titles(path, markers), ["Opening", "North"])
             self.assertEqual(MP4(path)["©nam"], ["Orbit"])
 
+    def test_hidden_last_chapter_needs_matching_name_and_time_in_both_indexes(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "Orbit.m4b"
+            markers = repair.timed_chapters([(0, "Opening"), (1, "North"), (3, "South")], 6)
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=6",
+                            "-f", "ffmetadata", "-i", "pipe:0", "-map_chapters", "1", "-movie_timescale", "1000",
+                            "-metadata", "title=Orbit", "-c:a", "aac", "-f", "ipod", path],
+                           input=repair.chapter_metadata(markers), check=True)
+            with path.open("r+b") as stream:
+                atoms = repair.Atoms(stream)
+                # Damage the Nero header and first title but keep the last entry.
+                index = atoms[b"moov.udta.chpl"]
+                stream.seek(index.offset + 8)
+                stream.write(b"\0")
+                stream.seek(index.offset + 8 + 9 + 9)
+                stream.write(b"\xff")
+                # The QuickTime chapter track ends exactly at the final sample's start.
+                track = list(atoms[b"moov"].findall(b"trak"))[1]
+                for atom, offset in ((track[b"tkhd",], 20), (track[b"edts",], 16), (track[b"mdia", b"mdhd"], 16)):
+                    stream.seek(atom.offset + 8 + offset)
+                    stream.write((3000).to_bytes(4, "big"))
+                timing = track[b"mdia", b"minf", b"stbl", b"stts"]
+                stream.seek(timing.offset + timing.length - 4)
+                stream.write(bytes(4))
+            self.assertEqual(audio.inspect(path)["chapters"], markers[:-1])
+            visible = audio.inspect(path, ignore_edits=True)
+            self.assertEqual(repair.recover_index(path, visible)[1]["titles"], ["Opening", "North", "South"])
+            visible["chapters"][-1]["title"] = "East"
+            self.assertIsNone(repair.recover_index(path, visible))
+            data = path.read_bytes()
+            readable = bytearray(data)
+            readable[index.offset + 8 + 9 + 9] = ord("O")
+            path.write_bytes(readable)
+            self.assertEqual(MP4(path)["©nam"], ["Orbit"])
+            self.assertEqual(repair.run(path, dry_run=True)["chapters"]["titles"], ["Opening", "North", "South"])
+            for offset in (-1, -7):  # Change the last name or its start in Nero alone.
+                damaged = bytearray(data)
+                damaged[index.offset + index.length + offset] ^= 1
+                path.write_bytes(damaged)
+                with self.assertRaisesRegex(Problem, "Unreadable M4B metadata"):
+                    repair.run(path)
+                self.assertEqual(path.read_bytes(), damaged)
+            path.write_bytes(data)
+            with patch("preferences.settings", return_value=dict(audio.library.preferences.settings(),
+                                                                trashOriginals=False, trimSilence=False)):
+                result = repair.run(path)
+            self.assertEqual(result["status"], "verified")
+            self.assertEqual(result["report"]["chapters"], markers)
+            self.assertEqual(repair.packet_hash(path), repair.packet_hash(Path(result["backup"])))
+
     def test_chapter_repair_keeps_the_last_playback_tick(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "Orbit.m4b"

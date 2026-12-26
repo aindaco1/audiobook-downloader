@@ -18,6 +18,7 @@ import network
 import peer
 import preferences
 import recovery
+import repair
 import soulseek
 import book_actions
 import wishlist
@@ -57,7 +58,7 @@ def offer(b, index):
                 narrator=b.narrator, collection=b.collection, source=source, route=route, facts=facts, detail=" · ".join(facts.values()))
 
 
-def report(path, info=None, status="Checked", *, downloaded=None):
+def report(path, info=None, status="Checked", *, downloaded=None, retry=False):
     r = info or audio.inspect(path)
     m = r["metadata"]
     count = len(r["chapters"])
@@ -78,11 +79,27 @@ def report(path, info=None, status="Checked", *, downloaded=None):
         facts["Library evidence"] = evidence
     if r.get("originals"):
         facts["Originals"] = r["originals"]
-    removed = wishlist.fulfill(downloaded, r) if downloaded else []
+    removed = wishlist.fulfill(downloaded, r, history=retry) if downloaded else []
     return dict(path=str(path), message=status + " · " + (m.get("title") or path.stem), facts=facts, removedWishIDs=removed,
                 verifiedBytes=size if downloaded else 0,
                 detail=" · ".join(facts.values()), warnings=r["warnings"],
                 chapters=[c["title"] for c in r["chapters"]])
+
+
+def pending_repair(ident, path):
+    """A retry must refer to a saved transfer, never just a local filename."""
+    rows = preferences.read(preferences.HOME / "downloads.json", [])
+    matches = [r for r in rows if isinstance(r, dict) and r.get("id") == ident] if isinstance(rows, list) else []
+    if len(matches) == 1:
+        row = matches[0]
+        edition, digest = row.get("edition"), row.get("pendingRepairSHA256")
+        if (row.get("stage") == "completed" and row.get("path") == str(path)
+                and row.get("verifiedBytes") == 0 and not row.get("recovery")
+                and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+                and isinstance(edition, dict) and not edition.get("collection")
+                and all(isinstance(edition.get(k), str) and edition[k].strip() for k in ("title", "author"))):
+            return Book(edition["title"], edition["author"]), digest
+    raise Problem("The saved transfer no longer matches this retry. Inspect the book in Downloads.")
 
 
 def run(request):
@@ -161,9 +178,18 @@ def run(request):
         status = "Checked"
         info = None
         if action == "repair":
-            result = book_actions.fix(path, progress)
+            retry = request.get("repairID")
+            book, expected = pending_repair(retry, path) if retry else (None, None)
+            result = book_actions.fix(path, progress, expected_sha256=expected)
             info = result.get("report")
             status = "Repaired and verified" if result["status"] == "verified" else "Unchanged"
+            if book and result["original_sha256"] == expected:
+                if result["status"] == "unchanged":
+                    info = audio.inspect(path, full=True)
+                    if path.is_symlink() or repair.file_hash(path) != expected:
+                        raise Problem("The downloaded file changed during verification. Wishlist left unchanged.")
+                if info and result["status"] in ("verified", "unchanged"):
+                    return report(path, info, status, downloaded=book, retry=True)
         return report(path, info, status)
     # Each search keeps its own short-lived selection. A peer prompt for an
     # earlier book can outlive a search, including one with the same row index.
@@ -275,6 +301,7 @@ def run(request):
 def finish_download(client, b, path, info, transfer_progress, fix):
     provider = finder.provider_name(client.transfer_book) if client.transfer_book else None
     if not b.parts and fix:
+        stamp = library.media_stamp(path)
         if client.workspace:
             client.workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
             (client.workspace / "repair").touch()
@@ -284,6 +311,17 @@ def finish_download(client, b, path, info, transfer_progress, fix):
         except (Problem, OSError) as exc:
             result = report(path, info, "Saved")
             result["warnings"] = ["Repair skipped. " + str(exc), *result["warnings"]]
+            # Only the download path can create this evidence. A replaced file
+            # or an interrupted hash must never turn an inspection into a transfer.
+            if b.author and not b.collection and client.workspace:
+                try:
+                    wishlist.check_recording(b, info)
+                    if not path.is_symlink() and library.media_stamp(path) == stamp:
+                        digest = repair.file_hash(path)
+                        if library.media_stamp(path) == stamp:
+                            result["pendingRepairSHA256"] = digest
+                except (Problem, OSError):
+                    pass
             return dict(result, provider=provider)
     return dict(report(path, info, "Saved and verified", downloaded=b), provider=provider)
 

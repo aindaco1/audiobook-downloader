@@ -68,6 +68,8 @@ The largest listed audio file wins. At equal size, named chapters come first, th
 
 Successful verification moves matching wishes to **Completed**, newest first. A title-only wish matches any author of that exact title. A failed transfer, skipped repair, pause or inspection of an existing file leaves the wish active. If saving the list fails, the verified book stays in the library.
 
+For new downloads with a skipped repair, **Retry Repair** can finish verification after a restart. The app checks that the file still matches the transfer before repairing it. An edited or replaced file requires a separate repair and cannot complete the wish this way. Older downloads without this check keep their existing status.
+
 When you open Wishlist, check it, add or import titles, or export Active, the app also looks for earlier verified downloads. It reads the title, subtitle and author from M4Bs in the library’s author folders and checks the saved download record. This catches books listed under a series number or an earlier title. A file without a verified transfer record stays **In library** on Active. Adding a completed wish individually reopens it even if the old download is still present.
 
 **Clear Active** and **Clear Completed** each affect only their own table. Both keep your files and Downloads history. Clearing history in Downloads leaves Wishlist alone.
@@ -168,6 +170,8 @@ For known recordings, the app can confirm credits by checking the audio packets 
 
 Some older QuickTime books stop playback partway through the final AAC frame. When writing chapters exposes the rest of that frame, the app restores the original endpoint if the timing table confirms it. The audio stays intact. Choose **Retry Repair** for a book previously skipped with “Audio format or duration changed.”
 
+If **Unreadable M4B metadata** appears alongside **Unmarked tail**, choose **Retry Repair**. A damaged chapter index can hide a final chapter recorded with zero duration. The app restores it through the end of the audio only when QuickTime and Nero agree on its exact start and name and every earlier chapter matches the existing list.
+
 On QuickTime books assembled from multiple segments, the decoder can repeat timestamps at a splice. The app checks the stored packets, decodes the audio and verifies that the playback instructions stayed identical. Choose **Retry Repair** if a previous version reported “Unable to check all original audio packets.”
 
 **Find missing chapters** first checks recording fingerprints and edition metadata. For numbered chapters, a matching [Audnexus](https://audnex.us/) table can supply a title such as “Chapter 1: The Crossing”. Every boundary must match. A missing edition ID can be looked up using the book and recording details. If no title is verified, a numbered chapter can stay numbered. New online timings require a complete table, a runtime match within half a second and local pauses at the proposed transitions.
@@ -187,6 +191,8 @@ If the spoken credits identify an earlier original publication and a later trans
 The Mac app includes multilingual Whisper base and checks speech offline. The app never uploads audio or saves transcripts. The [terminal](terminal.md) still uses a local Python installation of `openai-whisper` with `~/.cache/whisper/base.pt`. If the model is unavailable or the sequence is uncertain, the app keeps the existing timing. Leave both settings on for automatic repairs on future M4B downloads.
 
 **Join** converts ordered tracks to one 128 kb/s AAC M4B. This is lossy. The engine saves the tracks in **M4B Originals** before conversion, aligns channel counts and sample rates, then encodes once. It uses a verified chapter map or embedded M4A and M4B chapters when available. Otherwise each track starts a chapter.
+
+For MP3, M4A and M4B joins, the app drops a leading year and dash or a bracketed year when every track agrees on the shorter album and author. It recognizes surname-first credits. A listing year alone never sets the publication year. Other parenthetical text stays unless a [private catalog entry](terminal.md#private-book-metadata) identifies an alternate title or the text is a recognized credit or edition label.
 
 The app, CLI and TUI check every join for identical decoded tracks. For tracks at least 45 seconds long, they also compare loudness patterns at several points to spot repeated excerpts, even at slightly different speeds. A match stops the join and identifies the tracks. Review the originals before choosing another edition. A repeated track can mean part of the book is missing.
 

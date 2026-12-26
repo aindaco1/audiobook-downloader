@@ -26,16 +26,28 @@ extension Store {
         persist()
     }
 
-    func refreshCompleted(_ event: Event) {
+    func refreshCompleted(_ event: Event, repairID: String? = nil) {
         guard let path = event.path, let facts = event.facts else { return }
         let rows = downloads.indices.filter { downloads[$0].stage == .completed && downloads[$0].path == path }
         guard !rows.isEmpty else { return }
         for i in rows {
+            if downloads[i].id.uuidString == repairID, downloads[i].pendingRepairSHA256 != nil,
+               let bytes = event.verifiedBytes, bytes > 0 {
+                downloads[i].verifiedBytes = bytes
+                downloads[i].pendingRepairSHA256 = nil
+                removeFulfilledWishes(event)
+            }
             downloads[i].facts = facts
             downloads[i].warnings = event.warnings
             downloads[i].message = event.detail ?? "Verified"
         }
         persist()
+    }
+
+    private func removeFulfilledWishes(_ event: Event) {
+        if let removed = event.removedWishIDs, !removed.isEmpty {
+            wishes.removeAll { removed.contains($0.id) }
+        }
     }
 
     @discardableResult private func persist(_ batchOnly: Bool = false) -> Bool {
@@ -218,9 +230,7 @@ extension Store {
         } else if let path = event.path {
             item.stage = .completed
             item.recovery = nil
-            if let removed = event.removedWishIDs, !removed.isEmpty {
-                wishes.removeAll { removed.contains($0.id) }
-            }
+            removeFulfilledWishes(event)
             let summary = event.message?.replacingOccurrences(of: " · " + item.edition.title, with: "")
             item.message = [summary, event.detail].compactMap { $0 }.joined(separator: " · ")
             if results?.ticket == item.ticket, let row = results?.books?.firstIndex(where: { $0.id == item.edition.id }) {
@@ -228,6 +238,7 @@ extension Store {
             }
             item.path = path
             item.verifiedBytes = event.verifiedBytes
+            item.pendingRepairSHA256 = event.pendingRepairSHA256
             item.provider = event.provider ?? item.provider
             item.warnings = event.warnings
             item.facts = event.facts

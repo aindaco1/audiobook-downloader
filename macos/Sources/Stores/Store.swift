@@ -247,7 +247,7 @@ import AppKit
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(link, forType: .string)
                 }
-                self.refreshCompleted(event)
+                self.refreshCompleted(event, repairID: args["repairID"] as? String)
                 if event.message != nil { self.info = event }
             }
         } catch {

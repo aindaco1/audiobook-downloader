@@ -98,6 +98,29 @@ import XCTest
         XCTAssertEqual(try JSONDecoder().decode([Download].self, from: saved).first?.verifiedBytes, 5000000000)
     }
 
+    func testRetryEvidenceSurvivesInspectAndOnlyItsVerifiedJobCanConsumeIt() async throws {
+        let store = makeStore()
+        store.wishes = [wish]
+        store.enqueue(edition, ticket: "ticket")
+        let path = "/books/First.m4b"
+        let data = Data(#"{"path":"/books/First.m4b","verifiedBytes":0,"pendingRepairSHA256":"proof"}"#.utf8)
+        replies[0](try JSONDecoder().decode(Event.self, from: data))
+        let job = try JSONDecoder().decode([Download].self, from: JSONEncoder().encode(store.downloads))[0]
+        XCTAssertEqual(job.pendingRepairSHA256, "proof")
+        let facts = ["Title": "First"]
+        store.refreshCompleted(Event(verifiedBytes: 0, path: path, facts: facts))
+        let repaired = Event(removedWishIDs: ["1"], verifiedBytes: 512, path: path, facts: facts)
+        store.refreshCompleted(repaired, repairID: UUID().uuidString)
+        XCTAssertEqual(store.downloads[0].pendingRepairSHA256, "proof")
+        XCTAssertEqual(store.downloads[0].verifiedBytes, 0)
+        XCTAssertEqual(store.wishes.count, 1)
+        store.run("repair", "Repairing…", ["path": path, "repairID": job.id.uuidString])
+        replies[1](repaired)
+        XCTAssertNil(store.downloads[0].pendingRepairSHA256)
+        XCTAssertEqual(store.downloads[0].verifiedBytes, 512)
+        XCTAssertTrue(store.wishes.isEmpty)
+    }
+
     func testRefusedPeerWaitsForManualRetryAndBlocksDuplicateWish() async {
         let store = scheduledStore()
         store.enqueue(edition, ticket: "peer")

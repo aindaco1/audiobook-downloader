@@ -13,7 +13,7 @@
 | `copy`, `probe` | `ticket` and edition `id` | A link or a peer report |
 | `get` | `ticket` and `id`, optional job UUID, `wishID` and `force` | Report, error or a prompt awaiting an explicit choice |
 | `recover` | Original job UUID, ticket, edition ID and `mode` of `verify` or `repair` | Report or error. Reads only the job's retained transfer, independent of the search cache. |
-| `check`, `repair` | Local `path` | Report for a regular M4B |
+| `check`, `repair` | Local `path`. A completed transfer retry can include `repairID` on `repair`. | Report for a regular M4B |
 | `network` | Optional `searchOnly` | Provider rows with name, state, detail, elapsed milliseconds and optional `source` |
 | `soulseek` | Boolean `enable` | Result message and effective switch |
 | `soulseek-session` | Mac app process ID in `parent` | Connection updates via `progress`, then `enabled` on shutdown or `error` |
@@ -33,6 +33,8 @@ Search rows omit `facts.Language` when the language is unknown. The English defa
 A result ID is an index into one cached result set. A ticket is 24 lowercase hexadecimal characters. Unpinned results expire after one hour. Pending jobs pin tickets in `downloads.json`. A wish ID identifies a work and a job UUID identifies one transfer. Keep these identifiers separate. Optional `workID` on editions supports duplicate detection. The app sends `wishID` for literal `queue` searches and persists it on the recommended job. Send it with `get` and `recover` to keep the job bound to that selection. Manual choices omit this field.
 
 An error with `retained: true` offers local recovery. The optional `recovery` field on a saved job stores the chosen mode across restarts. The helper checks the selection and SHA-256 in `Transfers/<job>/recovery.json` against the private `unverified.part`. Missing or changed files fail locally. Completion or confirmed removal clears that job's workspace.
+
+After a successful download with a skipped repair, the helper can return `pendingRepairSHA256` with zero verified bytes. Swift persists it and sends that job’s UUID as `repairID` on Retry Repair. The helper checks the completed job, path and original file digest before editing. Only successful verification can return positive `verifiedBytes` and consume the pending digest for that job. Inspect preserves both fields.
 
 For a manual retry during a live batch countdown, the app sends the row ID as `release` in a `saved` request. It requires one matching edition with a P2P or Resume route. It persists the new job before sending `remove` to the batch and starts the regular `get` workflow with the new ticket. The batch leaves the partial on disk.
 

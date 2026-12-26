@@ -175,6 +175,56 @@ class TagPolicy(unittest.TestCase):
         conflict.tags.add(TXXX(desc="SERIES", text=["Other"]))
         self.assertEqual(tags_for(book, [conflict, Track()], {})["©nam"], [book.title])
 
+    def test_year_prefix_needs_consistent_album_and_author_tags(self):
+        from join_audio import tags_for
+
+        class Track(dict):
+            tags = None
+
+        album = "The Crossing (Northbound)"
+        track = Track(TALB=album, TPE1="Ann Li")
+        book = Book("1892 - " + album, "Li, Ann")
+        tags = tags_for(book, [track, track], {})
+        self.assertEqual(tags["©nam"], [album])
+        self.assertEqual(tags["©ART"], ["Ann Li"])
+        for other in (Track(TALB=album, TPE1="Sam Li"), Track(TALB="The Crossing", TPE1="Ann Li"), Track()):
+            for author in ("Li, Ann", "Ann Li"):
+                result = tags_for(Book(book.title, author), [track, other], {})
+                self.assertEqual(result["©nam"], [book.title])
+                self.assertEqual(result["©ART"], [author])
+        coauthors = Book(book.title, "Ann Li, Sam Lee")
+        self.assertEqual(tags_for(coauthors, [track], {})["©nam"], [book.title])
+        self.assertEqual(tags_for(Book("1984", "Ann Li"), [track], {})["©nam"], ["1984"])
+
+    def test_mp4_joins_require_a_unanimous_album_to_remove_date_labels(self):
+        from join_audio import tags_for
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"Track.m4a"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                            "-metadata", "album=Orbit", "-metadata", "album_artist=Li, Ann", path], check=True)
+            tracks = [MP4(path), MP4(path)]
+        for label in ("[1981] Orbit", "(1981) - Orbit", "1981 – Orbit", "Orbit [1981]", "Orbit (1981)"):
+            tags = tags_for(Book(label, "Ann Li"), tracks, {})
+            self.assertEqual(tags["©nam"], ["Orbit"])
+            self.assertEqual(tags["©ART"], ["Ann Li"])
+        for label in ("1981 Orbit", "Orbit (Part 1)", "9999 - Orbit"):
+            self.assertEqual(tags_for(Book(label, "Ann Li"), tracks, {})["©nam"], [label])
+        tracks[-1].tags["©alb"] = ["Elsewhere"]
+        book = Book("1981 - Orbit", "Ann Li")
+        self.assertEqual(tags_for(book, tracks, {})["©nam"], [book.title])
+
+    def test_managed_repair_keeps_confirmed_title_despite_dated_filename(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("library.root", return_value=Path(tmp)/"Books"):
+            path = Path(tmp)/"Books"/"Ann Li"/"1892 - The Crossing.m4b"
+            path.parent.mkdir(parents=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=1",
+                            "-metadata", "title=1892 - The Crossing", "-metadata", "album=The Crossing",
+                            "-metadata", "artist=Li, Ann",
+                            "-f", "ipod", path], check=True)
+            repair.run(path)
+            self.assertEqual(MP4(path)["©nam"], ["The Crossing"])
+            self.assertEqual(repair.run(path)["status"], "unchanged")
+
     def test_generated_book_and_secondary_copyright(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"Book.m4b"

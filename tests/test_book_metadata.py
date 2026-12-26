@@ -61,6 +61,20 @@ class Metadata(unittest.TestCase):
             other = meta.apply({**self.tags, "asin": ["B000000000"]}, 3600, online=True)
             self.assertNotIn("©pub", other)
 
+    def test_dated_catalog_alias_matches_confirmed_album_without_losing_parentheticals(self):
+        album = "Orbit (The Return)"
+        entry = dict(title="Orbit", listed_title="1892 - " + album, author="Ann Li")
+        catalog = self.home/"book-metadata.json"
+        catalog.write_text(json.dumps([entry]))
+        for title in (album, entry["listed_title"]):
+            result = meta.apply({**self.tags, "©nam": [title]}, 3600)
+            self.assertEqual(result["©nam"], ["Orbit"])
+            self.assertEqual(result["©alb"], ["Orbit"])
+        self.assertIsNone(meta.work(album, "Other Writer"))
+        self.assertIsNone(meta.work("The Return", "Ann Li"))
+        catalog.write_text(json.dumps([entry, dict(title=album, author="Ann Li")]))
+        self.assertIsNone(meta.work(album, "Ann Li"))
+
     def test_private_alias_and_credits_require_independent_matches(self):
         import repair
         listed = "Voyages Series 02 - The Return"
@@ -277,6 +291,13 @@ class Metadata(unittest.TestCase):
         right_reader = {**wrong, "©wrt": ["Jo Day"], "©nrt": ["Jo Day"]}
         self.assertEqual(fix(right_reader, both)["©pub"], ["Audio Press"])
         self.assertEqual(fix({**right_reader, "©pub": ["Other"]}, both)["©pub"], ["Other"])
+        printed = {**self.tags, "©wrt": ["Jo Day"], meta.FREE+"publisher": [b"Audio Prss"]}
+        corrected = fix(printed, both)
+        self.assertEqual(corrected["©pub"], ["Audio Press"])
+        self.assertEqual(corrected["©nrt"], ["Jo Day"])
+        self.assertEqual(corrected[meta.FREE+"ORIGINAL PUBLISHER"], [b"Audio Prss"])
+        self.assertEqual(fix({**printed, "©wrt": ["Other"]}, both)["©pub"], ["Audio Prss"])
+        self.assertEqual(fix(printed, None)["©pub"], ["Audio Prss"])
 
     def test_synopsis_does_not_split_a_name_at_an_initial(self):
         line = "A story about a mission to rescue Captain J. Smith from an abandoned station."

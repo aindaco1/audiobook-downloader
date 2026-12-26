@@ -106,13 +106,14 @@ def verify_stored_audio(path, expected, played):
         raise InvalidAudio("Could not decode the complete audio stream. Try another recording.")
 
 
-def inspect(path, *, full=False):
+def inspect(path, *, full=False, ignore_edits=False):
     require_probe()
     path = Path(path).resolve()
     if not path.is_file():
         raise Problem(f"File does not exist: {path}")
+    edits = ["-ignore_editlist", "1"] if ignore_edits else []
     result = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file",
-                             "-f", "mov", "-count_packets", "-show_format", "-show_streams",
+                             "-f", "mov", *edits, "-count_packets", "-show_format", "-show_streams",
                              "-show_chapters", "-of", "json", str(path)], capture_output=True)
     if result.returncode or result.stderr.strip():
         raise InvalidAudio("Invalid, incomplete or unreadable MP4 audio.")

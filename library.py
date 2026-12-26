@@ -33,6 +33,17 @@ def author_name(value):
     return component(AUTHORS.get(norm(value), value), "Unknown Author")
 
 
+def confirmed_author(listed, credited):
+    """Require the entire byline, even when a surname-first folder changes the order."""
+    if norm(listed) == norm(credited):
+        return listed
+    for name, other in ((listed, credited), (credited, listed)):
+        surname, comma, given = name.partition(",")
+        if comma and norm(other) == norm(f"{given} {surname}") == norm(author_name(name)):
+            return other
+    return ""
+
+
 def title_name(book, *, legacy=False):
     title = component(edition_title(book), "Untitled")
     return title if legacy else title.replace(" – ", " - ")

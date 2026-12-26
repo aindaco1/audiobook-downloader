@@ -188,6 +188,13 @@ def reconcile_reader(tags, initial, recording, source):
     wrong = recording.get("misattributed_reader")
     wrong_pub = recording.get("misattributed_publisher")
     reader = tags.get("©nrt")
+    # Some conversions credit the print publisher in a freeform field only.
+    publisher = book_metadata.FREE + "PUBLISHER"
+    if (wrong_pub and not reader and initial.get("©wrt") == [recording["narrator"]]
+            and not initial.get("©pub") and tags.get("©pub") == [wrong_pub]
+            and tags.get(publisher) == [wrong_pub.encode()]):
+        tags.setdefault(book_metadata.FREE + "ORIGINAL PUBLISHER", []).extend(tags.pop(publisher))
+        tags["©pub"] = [recording["publisher"]]
     if not reader or initial.get("©nrt") != reader or initial.get("©wrt") != reader:
         return
     if (wrong_pub and reader in ([wrong], [recording["narrator"]])
@@ -480,19 +487,33 @@ def nero_titles(path, markers):
         return
 
 
-def tags_without_nero(path, before):
-    """Prove that the same complete chapter table survives without the damaged index."""
+def recover_index(path, before):
+    """Require independent QuickTime evidence before rebuilding a damaged Nero index."""
     markers = before["chapters"]
+    # Different demuxers either hide or expose the same zero-duration sample.
+    visible = markers[-1] if markers and markers[-1]["start"] == markers[-1]["end"] else None
+    if visible:
+        markers = markers[:-1]
     if (not 2 <= len(markers) <= 255 or markers[0]["start"] != 0
-            or abs(markers[-1]["end"] - before["duration"]) > .1
             or any(not c["title"].isprintable() or not c["title"] or c["start"] >= c["end"]
                    or (i and c["start"] != markers[i-1]["end"]) for i, c in enumerate(markers))):
+        return
+    tail = before["duration"] - markers[-1]["end"]
+    missing = tail > .1
+    if tail < -.1 or (missing and len(markers) == 255) or (visible and not missing):
         return
     with path.open("rb") as stream:
         atoms = Atoms(stream)
         if b"moov.udta.chpl" not in atoms:
             return
         index = atoms[b"moov.udta.chpl"]
+        if missing:
+            # A Nero index has a nine-byte header and up to 255 short UTF-8 labels.
+            if index.datalength > 9 + 255 * (9 + 255):
+                return
+            complete, nero = index.read(stream)
+            if not complete:
+                return
     # A corrupt chpl can itself produce plausible FFprobe results. Hide just
     # that box on a disposable copy, leaving all other offsets unchanged.
     with tempfile.TemporaryDirectory(prefix=".m4b-index-") as folder:
@@ -502,8 +523,23 @@ def tags_without_nero(path, before):
             stream.seek(index.offset + 4)
             stream.write(b"free")
         book = MP4(probe)
-        if book.chapters is None and audio.inspect(probe)["chapters"] == markers:
-            return dict(book.tags or {})
+        if book.chapters is not None:
+            return
+        table = audio.inspect(probe, ignore_edits=missing)["chapters"]
+        tags = dict(book.tags or {})
+        if not missing:
+            return (tags, None) if table == markers else None
+        # A zero-length final QuickTime sample can be hidden by the edit list.
+        # Require its exact start and UTF-8 name in the surviving Nero bytes too.
+        if table[:-1] != markers or (visible and table[-1] != visible):
+            return
+        last = table[-1]
+        name = last["title"].encode()
+        if (last["start"] != last["end"] or last["start"] != markers[-1]["end"]
+                or not last["title"].isprintable() or not 0 < len(name) <= 255
+                or struct.pack(">QB", round(last["start"] * 10_000_000), len(name)) + name not in nero):
+            return
+        return tags, dict(starts=[c["start"] for c in table], titles=[c["title"] for c in table])
 
 
 def verify(source, target, tags, chapters, language, before, remux, *, trim=None):
@@ -625,7 +661,7 @@ def normalize(tags, *, title="", author="", reader=""):
 
 
 def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup=False,
-        source=None, progress=lambda msg: None):
+        source=None, progress=lambda msg: None, expected_sha256=None):
     path = Path(path).expanduser().absolute()
     if path.is_symlink() or not path.is_file() or path.suffix.casefold() != ".m4b":
         raise Problem("Choose a regular .m4b file.")
@@ -641,6 +677,8 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
 
     progress("Checking tags, edition and chapter timing…")
     original = file_hash(path)
+    if expected_sha256 is not None and original != expected_sha256:
+        raise Problem("The downloaded file changed. Use Repair from the file picker to check it separately.")
     rule = RECIPES.get(original, {})
     before = audio.inspect(path)
     tracks = chapter_names.track_list(before["chapters"])
@@ -649,23 +687,32 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     if not rule and names:
         rule = chapter_names.unmarked(before, RECIPES.values(), fingerprint) or {}
     rebuild = bool((rule.get("chapters") or {}).get("starts"))
+    unreadable = None
     try:
         reader = SourceTags if rebuild else MP4
         tags = dict(reader(path).tags or {})
     except MutagenError as exc:
+        unreadable = exc
+    # A partially damaged index can parse successfully while hiding the final
+    # sample. Try the same independent check, leaving readable tags alone on doubt.
+    markers = before["chapters"]
+    if unreadable or (not rule and markers and before["duration"] - markers[-1]["end"] > 1):
         try:
-            tags = None if rebuild else tags_without_nero(path, before)
+            recovered = None if rebuild else recover_index(path, before)
         except (MutagenError, audio.InvalidAudio):
-            tags = None
-        if tags is None:
-            raise Problem("Unreadable M4B metadata. Original retained.") from exc
-        progress("Rebuilding the damaged index from the embedded QuickTime chapters…")
-        rebuild = True
+            recovered = None
+        if recovered:
+            tags, plan = recovered
+            if plan:
+                rule = dict(rule, chapters=plan)
+            progress("Rebuilding the damaged index from the embedded QuickTime chapters…")
+            rebuild = True
+        elif unreadable:
+            raise Problem("Unreadable M4B metadata. Original retained.") from unreadable
     initial = dict(tags)
     if not rule:
         progress("Matching story and chapter titles to this recording…")
         plan = None if tracks else chapter_names.recorded(before, RECIPES.values(), fingerprint)
-        markers = before["chapters"]
         if not plan and any(chapter_names.generic(c["title"]) for c in markers):
             plan = chapter_names.fill(markers, nero_titles(path, markers) or [])
         if plan:
@@ -685,6 +732,16 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
     if source and title == library.title_name(source):
         title = edition_title(source)  # Restore the listing's punctuation when the file lacks tags.
     author = path.parent.name if managed else ""
+    # A managed filename can retain a listing year after a verified join.
+    if managed and (short := book_metadata.undated_listing(title)):
+        raw = book_metadata.first(tags, "©nam")
+        album = book_metadata.first(tags, "©alb")
+        artist = book_metadata.first(tags, "©ART") or book_metadata.first(tags, "aART")
+        if norm(short) and library.confirmed_author(author, artist):
+            if norm(raw) == norm(short):
+                title = raw
+            elif norm(album) == norm(short) and norm(raw) in ("", norm(title)):
+                title = album
     tags = normalize(tags, title=title, author=author, reader=before["metadata"].get("narrator"))
     recording = recording_credits(tags, before, fingerprint)
     reconcile_reader(tags, initial, recording, source)

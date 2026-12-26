@@ -322,6 +322,49 @@ class Wishlist(unittest.TestCase):
                 self.assertEqual(verified["verifiedBytes"], path.stat().st_size)
         self.assertFalse(wishlist.edit())
 
+    def test_retry_repairs_only_the_saved_transfer_and_never_uses_a_replacement(self):
+        item, = wishlist.edit()
+        path = self.home / "Orbit.m4b"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=2",
+                        "-metadata", "title=Orbit", "-metadata", "artist=A. Writer", "-f", "ipod", path], check=True)
+        saved = path.read_bytes()
+        client = Client()
+        client.workspace = self.home / "transfer"
+        report = engine.audio.inspect(path)
+        with patch("book_actions.fix", side_effect=Problem("repair skipped")):
+            result = engine.finish_download(client, self.book, path, report, lambda _: None, True)
+            other = replace(self.book, author="Another Author")
+            self.assertNotIn("pendingRepairSHA256", engine.finish_download(client, other, path, report, print, True))
+        self.assertEqual(result["verifiedBytes"], 0)
+        self.assertEqual(result["removedWishIDs"], [])
+        self.assertEqual(len(result["pendingRepairSHA256"]), 64)
+        row = dict(result, id=str(uuid.uuid4()), stage="completed",
+                   edition=dict(title=self.book.title, author=self.book.author))
+        request = dict(action="repair", path=str(path), repairID=row["id"])
+        queue = self.home / "downloads.json"
+        for change in (dict(pendingRepairSHA256=None), dict(stage="failed"), dict(path="other"),
+                       dict(verifiedBytes=len(saved)), dict(id=str(uuid.uuid4()))):
+            queue.write_text(json.dumps([dict(row, **change)]))
+            with self.assertRaisesRegex(Problem, "saved transfer"):
+                engine.run(request)
+        queue.write_text(json.dumps([row]))
+        self.assertFalse(engine.run(dict(request, action="check"))["removedWishIDs"])
+        path.write_bytes(saved[:-1] + bytes([saved[-1] ^ 1]))
+        with self.assertRaisesRegex(Problem, "downloaded file changed"):
+            engine.run(request)
+        self.assertTrue(wishlist.edit())
+        path.write_bytes(saved)
+        prefs = dict(preferences.settings(), names=False, artwork=False, trashOriginals=False, trimSilence=False)
+        with patch("preferences.settings", return_value=prefs), patch("book_metadata.published_work", return_value={}), \
+                patch("covers.catalog_product", return_value={}), patch("book_actions.BUNDLED", True):
+            repaired = engine.run(request)
+        self.assertEqual(repaired["verifiedBytes"], path.stat().st_size)
+        self.assertEqual(repaired["removedWishIDs"], [item["id"]])
+        self.assertFalse(wishlist.edit())
+        wishlist.edit("add", title=self.book.title, author=self.book.author)
+        self.assertFalse(wishlist.fulfill(self.book, report, history=True))
+        self.assertTrue(wishlist.edit())
+
     def test_cli_join_and_tui_reinspection(self):
         joined = replace(self.book, parts=3)
         path = self.home/"Orbit.m4b"

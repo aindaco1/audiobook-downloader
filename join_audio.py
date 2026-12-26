@@ -303,23 +303,29 @@ def rules():
     return json.loads(Path(__file__).with_name("joins.json").read_text())
 
 
-def album_title(book, tracks, tags):
+def track_credits(track):
+    if isinstance(track, MP4):
+        return book_metadata.first(track, "©alb"), book_metadata.first(track, "©ART") or book_metadata.first(track, "aART")
+    return str(track.get("TALB") or ""), str(track.get("TPE1") or track.get("TPE2") or "")
+
+
+def album_credits(book, tracks, tags, album, artist):
     """Strip listing labels only when the source tracks corroborate the book."""
     listed = edition_title(book)
-    album = book_metadata.first(tags, "©alb")
-    if not norm(album) or not norm(book.author) or not all(
-            norm(str(t.get("TALB") or "")) == norm(album)
-            and norm(str(t.get("TPE1") or t.get("TPE2") or "")) == norm(book.author) for t in tracks):
-        return listed
+    author = library.confirmed_author(book.author, artist)
+    credits = {(norm(a), norm(by)) for a, by in map(track_credits, tracks)}
+    if not norm(album) or not norm(author) or credits != {(norm(album), norm(artist))}:
+        return listed, book.author or artist
+    if norm(book_metadata.undated_listing(listed)) == norm(album):
+        return album, author
     prefix = book_metadata.SERIES_TITLE.fullmatch(listed)
     if prefix and book_metadata.compatible_series(tags, prefix):
         series, position, short = prefix.groups()
         if book_metadata.series_title_matches(album, short):
             tags[book_metadata.FREE+"SERIES"] = [series.encode()]
             tags[book_metadata.FREE+"SERIES-PART"] = [position.encode()]
-            return album
-    dated = re.fullmatch(r"(.+) \(\d{4}\)", listed)
-    return album if dated and norm(dated[1]) == norm(album) else listed
+            return album, author
+    return listed, author
 
 
 def comment_reader(tracks):
@@ -338,6 +344,7 @@ def comment_reader(tracks):
 
 def tags_for(book, tracks, rule, cover=None):
     first = tracks[0]
+    album, artist = track_credits(first)
     if isinstance(first, MP4):
         fields = ("©ART", "aART", "©pub", "©day", "©gen", "covr", "desc", "ldes",
                   book_metadata.ORIGINAL_GENRE, *chapter_names.ID_FIELDS)
@@ -346,9 +353,10 @@ def tags_for(book, tracks, rule, cover=None):
         readers = [v for track in tracks for v in track.get("©nrt", [])]
         if readers:
             tags["©nrt"] = readers
-        return repair.normalize(tags, title=edition_title(book), author=book.author, reader=book.narrator)
-    title = rule.get("title") or str(first.get("TALB") or book.title)
-    author = rule.get("author") or str(first.get("TPE1") or first.get("TPE2") or book.author)
+        title, author = album_credits(book, tracks, tags, album, artist)
+        return repair.normalize(tags, title=title, author=author, reader=book.narrator)
+    title = rule.get("title") or album or book.title
+    author = rule.get("author") or artist or book.author
     readers = [name for track in tracks if track.tags for frame in track.tags.getall("TXXX")
                if norm(frame.desc) in ("narrator", "narrators", "read by") for name in frame.text]
     values = {"©nam": title, "©alb": title, "©ART": author, "aART": author,
@@ -379,7 +387,8 @@ def tags_for(book, tracks, rule, cover=None):
                 fmt = MP4Cover.FORMAT_PNG if pic.mime == "image/png" else MP4Cover.FORMAT_JPEG
                 tags["covr"] = [MP4Cover(pic.data, imageformat=fmt)]
                 break
-    return repair.normalize(tags, title=album_title(book, tracks, tags), author=book.author or author)
+    title, author = album_credits(book, tracks, tags, title, author)
+    return repair.normalize(tags, title=title, author=author)
 
 
 def finalize(target, tags, chapters, rate, channels, language, progress):

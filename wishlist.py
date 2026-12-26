@@ -91,11 +91,11 @@ def _complete_matches(items, book, metadata, *, history=False):
     return matched
 
 
-def fulfill(book, report):
+def fulfill(book, report, *, history=False):
     """Only call after the requested transfer and final verification succeeded."""
     try:
         with _locked(book_actions.shortlist()) as items:
-            return _complete_matches(items, book, report["metadata"])
+            return _complete_matches(items, book, report["metadata"], history=history)
     except (OSError, Problem):
         # A list write failure must never turn a verified transfer into a retry.
         report["warnings"].append("Book verified. Could not update the wishlist. Check the list and remove it manually.")

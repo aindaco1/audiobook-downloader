@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.19.12 · 2026-12-26
+
+- Check album and author credits across MP3, M4A and M4B tracks before removing year labels. Recognize surname-first credits, preserve genuine titles and keep corrections through later repairs.
+- Restore a hidden final chapter when both embedded indexes confirm its name and start. Verify the audio and chapter timing before replacing the original.
+- Let Retry Repair complete a matching wish after a skipped repair on a new download. The app checks the saved file against the original transfer and keeps reopened wishes active.
+
 ## 1.19.11 · 2026-12-25
 
 - Leave Subtitle empty when a title ends in “: null”. Ignore blank and placeholder values in source tags while keeping genuine subtitles from other fields.
