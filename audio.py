@@ -14,6 +14,7 @@ import requests
 
 from net import Problem, Stalled
 from progress import Transfer
+import archive_org
 import golden
 import library
 from library import destination
@@ -226,13 +227,19 @@ def receive(client, book, temporary, progress, *, part=False):
     """Retain partial HTTP files only for a queued app job, keyed to this exact media path."""
     import hashlib
     provider = golden if book.golden else shelf
+    if book.archive:
+        book = archive_org.refresh(client, book)
+        provider = archive_org
     cache = getattr(client, "workspace", None)
     if not cache:
-        return stream(client, provider, book, temporary, progress, part)
+        stream(client, provider, book, temporary, progress, part)
+        if book.archive:
+            archive_org.verify(book, temporary)
+        return
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     if cache.is_symlink():
         raise Problem("Unsafe transfer directory.")
-    key = hashlib.sha256(json.dumps([book.golden, book.path, book.size]).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([book.archive or book.golden, book.path, book.size]).encode()).hexdigest()
     path = cache / (key + ".part")
     marker = path.with_suffix(".json")
     for item in (path, marker):
@@ -242,6 +249,13 @@ def receive(client, book, temporary, progress, *, part=False):
     meta = read(marker, {})
     if not (path.exists() and meta.get("complete") and path.stat().st_size == meta.get("length")):
         stream(client, provider, book, path, progress, part, marker, meta)
+    if book.archive:
+        try:
+            archive_org.verify(book, path)
+        except Problem:
+            # A bad complete checkpoint would otherwise fail every retry.
+            marker.unlink(missing_ok=True)
+            raise
     # Keep the checkpoint across cancellation of verification or conversion.
     with path.open("rb") as src, temporary.open("xb") as dst:
         shutil.copyfileobj(src, dst, 1024 * 1024)
@@ -314,7 +328,7 @@ def download(client, book, directory=None, progress=lambda message: None, *, val
         library.prepare(dest.parent)
         from join_audio import assemble
         return assemble(client, book, dest, progress, artwork=artwork, metadata=metadata, names=names)
-    if book.shelf or book.soul or (book.golden and book.direct):
+    if book.shelf or book.soul or book.archive or (book.golden and book.direct):
         transfer = direct(client, book, staging, progress)
     elif book.magnet and len(book.files) <= 1:
         import peer

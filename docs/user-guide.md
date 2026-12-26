@@ -32,9 +32,16 @@ The globe shows the edition’s language when the provider supplies it or the li
 | I Am Going To Read | Direct HTTPS or join | File size, chapter data, ratings and votes |
 | AudioBook Bay | BitTorrent | Audio size, torrent total, category, creation date, duration and chapter count |
 | Golden Audiobooks | Direct HTTPS or join | MP3 count, combined source size, estimated duration and joined size, rate and channels |
+| Internet Archive | Direct HTTPS | Public-domain LibriVox recordings, version, language and M4B size |
 | Soulseek | Peer to peer or join | Track count, size, duration, bitrate mode, sample rate, bit depth, free slot or queue and historical upload speed |
 
 A listing describes what the provider reports. The completed file is inspected separately. A torrent total can include artwork and extras. Golden estimates use short reads of the MP3 headers, up to 16 KiB per track. Combined totals require a complete set. The estimate for a join assumes 128 kb/s AAC and sample table overhead. Artwork and encoder output affect the result.
+
+### Choose a LibriVox recording
+
+Select **Internet Archive** under **Networks**. Use a specific title and author. The app checks up to five matching items per results page and shows public-domain recordings with one M4B. Turn on **Include collections and other editions** to compare versions. **Copy Link** copies the address of the recording’s Archive.org page.
+
+Choose the recording yourself. Wishlist auto-queue and automatic fallback skip Internet Archive. The app checks the item again before downloading or resuming and compares the finished file with its published checksum when available. A conflicting or missing embedded title or author leaves the wish active for review.
 
 ## Keep a wishlist
 

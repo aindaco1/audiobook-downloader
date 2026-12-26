@@ -100,6 +100,12 @@ def _complete_matches(items, book, metadata, *, history=False):
 
 def fulfill(book, report, *, history=False):
     """Only call after the requested transfer and final verification succeeded."""
+    if book.archive:
+        try:
+            check_recording(book, report)
+        except Problem as exc:
+            report["warnings"].append(str(exc))
+            return []
     try:
         with _locked(book_actions.shortlist()) as items:
             return _complete_matches(items, book, report["metadata"], history=history)
@@ -310,6 +316,8 @@ def check_recording(book, info):
     metadata = info["metadata"]
     title = audio.recording_title(metadata)
     author = metadata.get("author")
+    if book.archive and (not title or not author):
+        raise Problem("Missing embedded title or author. Review this Archive recording.")
     if author and key(library.author_name(author)) != key(library.author_name(book.author)):
         raise Problem("The embedded author differs from the Wishlist match. Review the edition.")
     if title and (key(library.title_name(Book(title, book.author, book.narrator))) != key(library.title_name(book))
@@ -324,7 +332,7 @@ def recommend(books, rows, title, author, unavailable=()):
         return
     candidates = []
     for b, row in zip(books, rows):
-        if key(library.title_name(b)) != wanted or _by(b.author) != by:
+        if b.archive or key(library.title_name(b)) != wanted or _by(b.author) != by:
             continue
         if row["route"] in ("Active", "Saved"):
             return

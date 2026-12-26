@@ -98,7 +98,7 @@ func transferLabel(_ provider: String) -> String {
     switch provider {
     case "AudioBook Bay": return "AudioBook Bay · BitTorrent"
     case "Soulseek": return "Soulseek · P2P"
-    case "Golden Audiobooks", "I Am Going To Read": return provider + " · HTTPS"
+    case "Golden Audiobooks", "I Am Going To Read", "Internet Archive": return provider + " · HTTPS"
     default: return provider
     }
 }

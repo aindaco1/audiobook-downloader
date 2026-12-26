@@ -36,7 +36,9 @@ In the wishlist, **+** adds, **-** removes one selected entry, **C** asks before
 ./m4b find --help
 ~~~
 
-The source options are `all`, `both`, `shelf`, `bay`, `golden`, `soulseek` and `saved`. The default `all` includes enabled providers. The older `both` option combines Shelf and Bay. `saved` reads saved Bay listings. `--json` can include temporary URLs and peer data. Keep it private.
+The source options are `all`, `both`, `shelf`, `bay`, `golden`, `archive`, `soulseek` and `saved`. The default `all` includes enabled providers. The older `both` option combines Shelf and Bay. `saved` reads saved Bay listings. `--json` can include temporary URLs and peer data. Keep it private.
+
+Use `./m4b find --source archive --title "As You Like It" --author Shakespeare --all` to [compare LibriVox recordings](user-guide.md#choose-a-librivox-recording). Run the printed `./m4b get` command for the chosen `ia-` ID. In the terminal menu, press **A** to show alternative editions.
 
 The menu and CLI sort and filter the current page. Use `--sort size` or `size-desc` for completed size, including estimated joined size. Unknown sizes come last. Use `network` or `network-desc` to order by provider. These sorts give each edition its own row. The default `preferred` order groups editions by work. Use `--m4b-only` to keep single M4B files.
 

@@ -17,7 +17,7 @@ The [app–engine contract](cli-app-contract.md) documents requests, events, set
 ## Search and selection
 
 1. [search_query.py](../search_query.py) parses partial terms, phrases and Boolean operators. [finder.py](../finder.py) dispatches provider queries and applies local checks. [net.py](../net.py) manages requests and caches.
-2. [shelf.py](../shelf.py), [bay.py](../bay.py), [golden.py](../golden.py) and [soulseek.py](../soulseek.py) turn provider data into the shared `Book` model in [select_books.py](../select_books.py). Treat unknown fields as unknown. Listing facts can differ from verified media facts.
+2. [shelf.py](../shelf.py), [bay.py](../bay.py), [golden.py](../golden.py), [archive_org.py](../archive_org.py) and [soulseek.py](../soulseek.py) turn provider data into the shared `Book` model in [select_books.py](../select_books.py). Treat unknown fields as unknown. Listing facts can differ from verified media facts.
 3. Selection groups editions by work. [library.py](../library.py) owns path components. [book_actions.py](../book_actions.py) resolves saved files, joins, direct links, peer routes and active jobs. Never derive a destination directly from a peer's path.
 4. [wishlist.py](../wishlist.py) requires an exact full title and author for automatic selection. It supplies language, chapter and metadata priorities to the shared bitrate and source ranking in [select_books.py](../select_books.py). Listed size breaks ties after comparable bitrates. A manual choice is required for joins.
 

@@ -105,9 +105,9 @@ class Search(unittest.TestCase):
                 with self.assertRaisesRegex(Problem, "429"):
                     client.robots()
             with patch("net.time.time", return_value=110):
-                self.assertIn("429", Client(dst).bay_wait())
+                self.assertIn("429", Client(dst).cooldown("bay"))
             with patch("net.time.time", return_value=146):
-                self.assertIsNone(Client(dst).bay_wait())
+                self.assertIsNone(Client(dst).cooldown("bay"))
 
     def test_other_source_survives(self):
         one = Book("Novel", "Writer", files=["novel.m4b"])

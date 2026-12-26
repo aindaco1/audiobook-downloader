@@ -304,10 +304,12 @@ def file_plan(path, report):
     return target, hide
 
 
-def organize(path, report):
+def organize(path, report, downloaded=None):
     """Run after verification, before recording the final path or syncing it."""
     target, hide = file_plan(path, report)
-    if target != path:
+    # Archive tags sometimes repeat a provider filename instead of the title.
+    # Keep the selected work's path so a second search finds the saved file.
+    if target != path and not (downloaded and downloaded.archive):
         try:
             rename_exclusive(path, target)
             path = target

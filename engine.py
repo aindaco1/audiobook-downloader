@@ -64,7 +64,7 @@ def report(path, info=None, status="Checked", *, downloaded=None, retry=False, s
     r = info or audio.inspect(path)
     previous = path
     if downloaded or saved_digest or status == "Unchanged":
-        path = library.organize(path, r)
+        path = library.organize(path, r, downloaded)
     m = r["metadata"]
     count = len(r["chapters"])
     hours, minutes = divmod(round(r["duration"]/60), 60)
@@ -232,6 +232,10 @@ def run(request):
             sources = request.get("sources", list(network.SOURCES))
             if not isinstance(sources, list) or not all(isinstance(s, str) and s in network.SOURCES for s in sources):
                 raise Problem("Invalid search networks.")
+            if wish_id and request.get("queue") and "archive" in sources:
+                sources = [s for s in sources if s in network.AUTOMATIC]
+                if not sources:
+                    return dict(books=[], warnings=["Select Internet Archive recordings manually in Search."])
             if wish_id and not wishlist.pending(wish_id, request["query"], request.get("author", "")):
                 return dict(books=[], warnings=["The wish is no longer active or the file already exists."])
             groups, hidden, more = finder.find(client, **terms,

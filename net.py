@@ -3,15 +3,18 @@ import hashlib
 import preferences
 import json
 import os
+import re
 import tempfile
 import time
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
 import requests
 
+ARCHIVE = "https://archive.org"
+MAX_AUDIO_BYTES = 12_000_000_000
 BAY = "https://audiobookbay.lu"
 GOLDEN = "https://goldenaudiobooks.com"
 MEDIA = "https://ipaudio.club"
@@ -42,6 +45,21 @@ def retry_delay(header):
         return 900
 
 
+def archive_redirect(original, current, location):
+    """Only the selected file may travel to an Archive storage mirror."""
+    try:
+        url = urljoin(current, location)
+        target = urlsplit(url)
+    except ValueError:
+        raise Problem("Invalid Internet Archive redirect.") from None
+    path = original.removeprefix(ARCHIVE + "/download/")
+    if (target.scheme != "https" or not re.fullmatch(r"(?:[a-z0-9-]+\.)*archive\.org", target.netloc)
+            or target.query or target.fragment
+            or not re.fullmatch(r"/(?:download|(?:[0-9]+/)?items)/" + re.escape(path), target.path)):
+        raise Problem("Unexpected Internet Archive mirror or file.")
+    return url
+
+
 class Client:
     def __init__(self, cache=None):
         self.cache = Path(cache or preferences.CACHE)
@@ -65,19 +83,19 @@ class Client:
             json.dump(data, out, ensure_ascii=False)
         os.replace(out.name, path)
 
-    def pause_bay(self, reason, seconds):
+    def pause(self, source, reason, seconds):
         notice = f"{reason} Retry in {seconds//60}:{seconds%60:02}."
-        self.unavailable["bay"] = notice
-        self.blocked[urlsplit(BAY).netloc] = notice
+        self.unavailable[source] = notice
+        self.blocked[urlsplit(ARCHIVE if source == "archive" else BAY).netloc] = notice
         try:
-            self.store(self.cache / "bay-retry.json", [time.time() + seconds, reason])
+            self.store(self.cache / f"{source}-retry.json", [time.time() + seconds, reason])
         except OSError:
             pass
         return notice
 
-    def bay_wait(self):
+    def cooldown(self, source):
         try:
-            until, reason = json.loads((self.cache / "bay-retry.json").read_text())
+            until, reason = json.loads((self.cache / f"{source}-retry.json").read_text())
             remaining = int(until - time.time()) + 1
             if remaining > 0:
                 return f"{reason} Retry in {remaining//60}:{remaining%60:02}."
@@ -121,7 +139,8 @@ class Client:
         return value
 
     def request(self, url, method="GET", *, prefix=0):
-        if not url.startswith((BAY + "/", API + "/", FILES + "/", GOLDEN + "/", MEDIA + "/")):
+        archive = url.startswith((ARCHIVE + "/advancedsearch.php?", ARCHIVE + "/metadata/", ARCHIVE + "/download/"))
+        if not archive and not url.startswith((BAY + "/", API + "/", FILES + "/", GOLDEN + "/", MEDIA + "/")):
             raise Problem("Unexpected source host.")
         host = urlsplit(url).netloc
         if host in self.blocked:
@@ -132,10 +151,12 @@ class Client:
             rules.parse(self.cached(origin + "/robots", lambda: self.read(origin + "/robots.txt").splitlines(), 86400))
             if not rules.can_fetch(USER_AGENT, url):
                 raise Problem("Path excluded by the site's crawl rules.")
-        if url.startswith(BAY + "/"):
-            wait = self.bay_wait()
+        source = "archive" if archive else "bay" if url.startswith(BAY + "/") else None
+        if source:
+            wait = self.cooldown(source)
             if wait:
                 raise Problem(wait)
+        if source == "bay":
             if url != BAY + "/robots.txt":
                 if self.rules is None:
                     lines = self.cached("bay-robots", self.robots)
@@ -145,7 +166,7 @@ class Client:
                     raise Problem("Path excluded by the site's crawl rules.")
             time.sleep(max(0, self.next_bay - time.monotonic()))
             self.next_bay = time.monotonic() + 2.0
-        media = url.startswith((FILES + "/", MEDIA + "/"))
+        media = url.startswith((FILES + "/", MEDIA + "/", ARCHIVE + "/download/"))
         headers = {"Accept-Encoding": "identity"} if media else {}
         if prefix:
             headers.update({"Range": f"bytes=0-{prefix - 1}", "Accept-Encoding": "identity"})
@@ -156,12 +177,20 @@ class Client:
         if (prefix or method == "HEAD") and url.startswith((MEDIA + "/", GOLDEN + "/")):
             timeout = (3, 4)
         try:
-            response = self.session.request(method, url, timeout=timeout, stream=True,
-                                            allow_redirects=False, headers=headers)
+            target = url
+            for hop in range(4):
+                response = self.session.request(method, target, timeout=timeout, stream=True,
+                                                allow_redirects=False, headers=headers)
+                if not (archive and media and response.is_redirect):
+                    break
+                response.close()
+                if hop == 3:
+                    raise Problem("Too many Internet Archive redirects.")
+                target = archive_redirect(url, target, response.headers["Location"])
         except requests.RequestException as exc:
-            if url.startswith(BAY + "/") and isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+            if source == "bay" and isinstance(exc, (requests.Timeout, requests.ConnectionError)):
                 reason = "Connection timed out." if isinstance(exc, requests.Timeout) else "Connection unavailable."
-                self.pause_bay(reason, 120)
+                self.pause("bay", reason, 120)
             else:
                 self.blocked[host] = f"Connection to {host} failed or timed out. Retry later."
             raise Stalled(self.blocked[host]) from None
@@ -169,9 +198,9 @@ class Client:
         if code == 200 or (code == 206 and "Range" in headers):
             return response
         response.close()
-        if url.startswith(BAY + "/") and code in (429, 502, 503, 504):
+        if source and code in (429, 502, 503, 504):
             reason = "Rate limited (HTTP 429)." if code == 429 else f"Unavailable (HTTP {code})."
-            raise Problem(self.pause_bay(reason, retry_delay(response.headers.get("Retry-After", ""))))
+            raise Problem(self.pause(source, reason, retry_delay(response.headers.get("Retry-After", ""))))
         if code in (502, 503, 504):
             raise Stalled(f"{host} unavailable (HTTP {code}).")
         if code == 429:
@@ -205,7 +234,7 @@ def checked_audio(response, book, part):
         response.close()
         raise Problem("The provider did not return an audio file.")
     if (not length.isascii() or not length.isdigit() or len(length) > 11
-            or not 0 < int(length) <= 12_000_000_000 or (book.size and book.size != int(length) and getattr(response, "status_code", 200) != 206)):
+            or not 0 < int(length) <= MAX_AUDIO_BYTES or (book.size and book.size != int(length) and getattr(response, "status_code", 200) != 206)):
         response.close()
         raise Problem("The file size is unavailable or does not match the listing.")
     return response

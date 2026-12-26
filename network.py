@@ -8,19 +8,21 @@ import time
 import requests
 
 import covers
-from net import API, BAY, GOLDEN, USER_AGENT, Client, Problem, Stalled
+from net import API, ARCHIVE, BAY, GOLDEN, USER_AGENT, Client, Problem, Stalled
 import soulseek
 
 SITES = {
     "I Am Going To Read": ("shelf", API + "/library"),
     "AudioBook Bay": ("bay", BAY + "/robots.txt"),
     "Golden Audiobooks": ("golden", GOLDEN + "/robots.txt"),
+    "Internet Archive": ("archive", ARCHIVE + "/robots.txt"),
     "Soulseek": ("soulseek", None),
     "Audnexus": (None, "https://api.audnex.us/robots.txt"),
     "Open Library": (None, "https://openlibrary.org/robots.txt"),
     "Audible metadata": (None, covers.AUDIBLE_CATALOGS),
 }
 SOURCES = {source: name for name, (source, _) in SITES.items() if source}
+AUTOMATIC = SOURCES.keys() - {"archive"}
 
 
 def check_http(url, *, catalog=False):
@@ -96,8 +98,8 @@ def probe(name, *, search_only=False):
                 return result("Stalled", str(exc))
             except Problem as exc:
                 return result("Unavailable", str(exc))
-        if source == "bay":
-            wait = Client().bay_wait()
+        if source in ("bay", "archive"):
+            wait = Client().cooldown(source)
             if wait:
                 return result("Waiting", wait)
         return result(*check_http(url))

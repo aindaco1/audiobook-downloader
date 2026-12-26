@@ -258,6 +258,7 @@ class Providers(unittest.TestCase):
         out = io.StringIO()
         with patch("sys.argv", ["m4b","find","--title","Skinny Dip","--json"]), \
              patch("cli.Client", return_value=self.client), patch("shelf.library", return_value=[direct]), \
+             patch("archive_org.search", return_value=([], False)), \
              patch("bay.search", return_value=([],False)), patch("golden.search", return_value=[]), \
              patch("soulseek.collect", new=AsyncMock(return_value=[peer])) as collect, redirect_stdout(out):
             cli.main()
@@ -271,7 +272,8 @@ class Providers(unittest.TestCase):
 
     def test_disable_and_failure_leave_others_available(self):
         book = Book("Skinny Dip", "Carl Hiaasen", parts=82)
-        with patch("shelf.library", return_value=[book]), patch("bay.search", return_value=([],False)), \
+        with patch("shelf.library", return_value=[book]), patch("archive_org.search", return_value=([], False)), \
+             patch("bay.search", return_value=([],False)), \
              patch("golden.search", side_effect=Problem("offline")), \
              patch("soulseek.collect", side_effect=Problem("busy")) as collect:
             for active in (False, True):

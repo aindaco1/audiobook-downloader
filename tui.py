@@ -185,7 +185,7 @@ def process(win, path, fix, joined=None, *, downloaded=None, source=None):
     if r.get("originals"):
         status += " · Originals · " + r["originals"]
     if fix or downloaded:
-        path = storage.organize(path, r)
+        path = storage.organize(path, r, downloaded)
     if downloaded:
         wishlist.fulfill(downloaded, r)
     m = r["metadata"]
@@ -266,6 +266,8 @@ def results(win, field, query, author=""):
         def label(b):
             action = route(b)
             source = "Golden · " if b.golden else "Soulseek · " if b.soul and action != "Soulseek" else ""
+            if b.archive:
+                source = "Archive · " + (b.edition.capitalize() + " · " if b.edition else "")
             lang = f"{b.lang} · " if b.lang else ""
             return f"{action:8}  " + source + lang + ("[Collection] " if b.collection else "") + edition_title(b)
         original = books

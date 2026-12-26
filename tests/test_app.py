@@ -44,9 +44,9 @@ class Integration(unittest.TestCase):
              patch("soulseek.session") as login, patch("socket.create_connection") as connect:
             request = dict(action="network", searchOnly=True)
             rows = engine.run(request)["network"]
-            self.assertEqual([row["source"] for row in rows], ["shelf", "bay", "golden", "soulseek"])
+            self.assertEqual([row["source"] for row in rows], ["shelf", "bay", "golden", "archive", "soulseek"])
             self.assertEqual(rows[-1]["state"], "Off")
-            self.assertEqual(http.call_count, 3)
+            self.assertEqual(http.call_count, 4)
             connect.assert_not_called()
             soulseek.ENABLED.touch()
             connect.side_effect = TimeoutError

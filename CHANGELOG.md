@@ -2,6 +2,12 @@
 
 Release dates use UTC. [GitHub Releases](https://github.com/aindaco1/audiobook-downloader/releases) contains the versioned packages and update feeds.
 
+## 1.20.8 · 2026-12-26
+
+- Search Internet Archive for public-domain LibriVox recordings with one M4B. Compare versions and choose a recording manually. Wishlist auto-queue and automatic fallback skip this provider.
+- Resume interrupted Archive downloads and verify the file against its published checksum when available. If the embedded title or author conflicts with the listing, the wish stays open for review.
+- Keep ordered act and scene headings when a play ends with an epilogue.
+
 ## 1.20.7 · 2026-12-26
 
 - See your position in a Soulseek peer’s queue when the peer reports it. A fresh confirmation keeps a waiting track alive beyond two minutes.

@@ -200,7 +200,18 @@ class Transfer(unittest.TestCase):
             def do_GET(self):
                 cls.calls.append((self.command, self.path.partition("?")[0]))
                 mime = "application/json"
-                if self.path == "/api/library":
+                if self.path.startswith("/advancedsearch.php?"):
+                    data = json.dumps(dict(response=dict(numFound=1, docs=[
+                        dict(identifier="orbit", creator="Zoë Quinn", title="Orbit")]))).encode()
+                elif self.path == "/metadata/orbit":
+                    data = json.dumps(dict(metadata=dict(identifier="orbit", creator="Zoë Quinn", title="Orbit",
+                        mediatype="audio", collection="librivoxaudio", language="eng",
+                        licenseurl="https://creativecommons.org/publicdomain/mark/1.0/"),
+                        files=[dict(name="Orbit.m4b", size=str(len(cls.media)),
+                                    sha1=hashlib.sha1(cls.media).hexdigest())])).encode()
+                elif self.path == "/download/orbit/Orbit.m4b":
+                    mime, data = cls.mime, cls.payload
+                elif self.path == "/api/library":
                     item = {"title": "Zoë Quinn - Orbit", "hash": ID, "author": "Zoë Quinn", "files": [
                         {"kind": "audio", "name": "Orbit.m4b", "size": len(cls.media), "path": "Orbit.m4b"}]}
                     data = json.dumps({"books": [item]}).encode()
@@ -248,13 +259,74 @@ class Transfer(unittest.TestCase):
         self.client = Client(self.dest / "cache")
         self.book = shelf.lookup(self.client, ID[:12])
 
+    def archive_selection(self, fix=False):
+        import engine
+        import preferences
+        import wishlist
+        origin = f"http://127.0.0.1:{self.server.server_port}"
+        for module in ("net", "archive_org"):
+            self.enterContext(patch(module + ".ARCHIVE", origin))
+        self.enterContext(patch("engine.progress"))
+        self.enterContext(patch("preferences.CACHE", self.client.cache))
+        self.enterContext(patch("book_actions.shortlist", return_value=[]))
+        preferences.save_json(preferences.HOME / "settings.json", dict(
+            download=str(self.dest), repair=fix, artwork=False, names=False, trashOriginals=False, hide=False))
+        wish, = wishlist.edit("add", title="Orbit", author="Zoë Quinn")
+        result = engine.run(dict(action="find", field="title", query="Orbit", expanded=False,
+                                 sources=["archive"], queue=True, author="Zoë Quinn"))
+        self.assertIsNone(result["recommendedID"])
+        row, = result["books"]
+        self.assertEqual((row["source"], row["route"], row["singleM4B"]), ("Internet Archive", "Direct", True))
+        request = dict(ticket=result["ticket"], id=row["id"])
+        self.assertEqual(engine.run(dict(request, action="copy"))["link"], "https://archive.org/details/orbit")
+        self.assertTrue(wishlist.edit())
+        return request, wish
+
+    def test_archive_conflict_keeps_destination_and_wish(self):
+        import engine
+        import wishlist
+        local = self.root / "mismatch.m4b"
+        local.write_bytes(self.media)
+        tags = repair.MP4(local)
+        tags["©nam"] = ["Orbit_librivox"]
+        tags.save()
+        with patch.multiple(type(self), media=local.read_bytes(), payload=local.read_bytes()), \
+             patch("book_metadata.apply", side_effect=lambda tags, *a, **kw: tags):
+            request, wish = self.archive_selection(fix=True)
+            done = engine.run(dict(request, action="get"))
+            self.assertEqual(Path(done["path"]), self.dest / "Zoë Quinn/Orbit.m4b")
+            self.assertEqual(done["facts"]["Title"], "Orbit_librivox")
+            self.assertEqual(done["chapters"], ["Dawn", "Dusk"])
+            self.assertEqual(done["removedWishIDs"], [])
+            self.assertEqual(wishlist.edit()[0]["id"], wish["id"])
+            self.assertTrue(any("embedded title" in w for w in done["warnings"]))
+            self.assertEqual(repair.packet_hash(local), repair.packet_hash(Path(done["path"])))
+
+    def test_archive_verified_download(self):
+        import engine
+        import wishlist
+        request, wish = self.archive_selection()
+        cls = type(self)
+        cls.payload = b"x" * len(cls.media)
+        with self.assertRaisesRegex(Problem, "checksum"):
+            engine.run(dict(request, action="get"))
+        self.assertTrue(wishlist.edit())
+        cls.payload = cls.media
+        done = engine.run(dict(request, action="get"))
+        self.assertEqual(done["verifiedBytes"], len(self.media))
+        self.assertEqual(done["chapters"], ["Dawn", "Dusk"])
+        self.assertEqual(done["removedWishIDs"], [wish["id"]])
+        self.assertEqual(Path(done["path"]).read_bytes(), self.media)
+        self.assertEqual(self.calls.count(("GET", "/metadata/orbit")), 3)
+
     def test_tui_download_and_reopen(self):
         import tui
         import wishlist
         wishlist.edit("add", title="Orbit", author="Zoë Quinn")
         rows = [("\n", 0), ("\n", 0), ("q", 0)]
         with patch.object(audio.library, "DESKTOP", self.dest), patch.object(tui, "Client", return_value=self.client), \
-             patch("finder.extra_sources", return_value=[]), patch("bay.search", return_value=([], False)), \
+             patch("archive_org.search", return_value=([], False)), patch("finder.extra_sources", return_value=[]), \
+             patch("bay.search", return_value=([], False)), \
              patch("tui.choose", side_effect=rows), \
              patch("tui.message"), patch("book_actions.importlib.util.find_spec", return_value=None):
             tui.results(None, "title", "Orbit")

@@ -6,6 +6,7 @@ import json
 import re
 import time
 
+import archive_org
 import bay
 import golden
 import shelf
@@ -22,6 +23,8 @@ ORDERS = {"preferred": "Preferred", "size": "Completed size ↑", "size-desc": "
 
 
 def provider_id(b):
+    if b.archive:
+        return "archive"
     return "soulseek" if b.soul else "golden" if b.golden else "shelf" if b.shelf else "bay"
 
 
@@ -65,7 +68,7 @@ def remember(client, book):
     if book.magnet and re.fullmatch(r"[a-f0-9]{40}", book.release):
         client.store(client.cache / ("bay-" + book.release + ".json"),
                      asdict(replace(book, shelf="", direct="", soul="", golden="")))
-    if book.soul or book.golden:
+    if book.soul or book.golden or book.archive:
         client.store(client.cache / (book.release + ".json"), asdict(book))
 
 
@@ -74,7 +77,7 @@ def lookup(client, ident):
         for b in bay.saved("", "")[0]:
             if b.release == ident[4:]:
                 return b
-    elif not re.fullmatch(r"(ss|ga)-[a-f0-9]{16}", ident):
+    elif not re.fullmatch(r"(ss|ga|ia)-[a-f0-9]{16}", ident):
         return shelf.lookup(client, ident)
     path = client.cache / (ident + ".json")
     try:
@@ -83,6 +86,7 @@ def lookup(client, ident):
             if ident == "bay-" + book.release and book.magnet:
                 return book
             if book.release == ident and ((book.soul and ident.startswith("ss-")) or
+                                          (book.archive and ident.startswith("ia-")) or
                                           (book.golden and ident.startswith("ga-"))):
                 return book
     except (OSError, ValueError, TypeError):
@@ -174,16 +178,26 @@ def find(client, *, author="", title="", page=1, show_all=False, source="both", 
         books = merge(books)
     # Keep earlier groups stable when expanding provider pagination.
     seen = set()
-    more = "bay" in sources
+    more_bay = "bay" in sources
+    more_archive = "archive" in sources
     title = terms[0][1]
     pages = [None] if page is None else range(1, page + 1)
     for number in pages:
-        if more:
-            more = False
+        if more_archive:
+            client.notify("Searching Internet Archive…")
+            try:
+                extra, more_archive = archive_org.search(client, terms, wanted, number or 1)
+                books = merge(books + extra)
+            except Problem as exc:
+                more_archive = False
+                client.unavailable["archive"] = str(exc)
+                client.warnings.append(f"Internet Archive: {exc}")
+        if more_bay:
+            more_bay = False
             for by, name in terms:
                 client.notify(f"Searching AudioBook Bay…  ·  {len(books)} matches so far")
                 extra, next_page = bay.search(client, by, name, number, show_all)
-                more |= next_page
+                more_bay |= next_page
                 books = merge(books + [b for b in extra if wanted(b)])
         visible = books if show_all else [b for b in books if b.visible(title)]
         hidden = len(books) - len(visible)
@@ -208,10 +222,11 @@ def find(client, *, author="", title="", page=1, show_all=False, source="both", 
         ordered = rank(group)
         shown = ordered if show_all else ordered[:1]
         if not show_all:
-            for test in (lambda b: b.soul, lambda b: b.direct or b.parts, lambda b: b.soul and b.parts):
+            for test in (lambda b: b.soul, lambda b: b.direct or b.parts,
+                         lambda b: b.soul and b.parts, lambda b: b.archive):
                 alternate = next((b for b in ordered if test(b)), None)
                 if alternate and alternate not in shown:
                     shown.append(alternate)
             shown.sort(key=ordered.index)
         selections.append(shown)
-    return selections, hidden, more or len(groups) > len(current)
+    return selections, hidden, more_bay or more_archive or len(groups) > len(current)

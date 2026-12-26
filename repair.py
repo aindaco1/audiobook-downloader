@@ -842,6 +842,10 @@ def run(path, *, dry_run=False, listen=False, names=False, artwork=False, lookup
                 title = raw
             elif short and norm(album) == short and norm(raw) in ("", norm(title)):
                 title = album
+    # A manually selected Archive item may contain a different recording.
+    # Never turn its listing into apparent confirmation of the embedded credits.
+    if source and source.archive:
+        title = author = ""
     tags = normalize(tags, title=title, author=author, reader=before["metadata"].get("narrator"))
     if not rule:
         remembered = repair_history.recall(tags, before, fingerprint)

@@ -131,13 +131,14 @@ final class Tests: XCTestCase {
             {"source":"shelf","name":"I Am Going To Read","state":"Reachable","detail":"","ms":5},
             {"source":"golden","name":"Golden Audiobooks","state":"Reachable","detail":"","ms":3},
             {"source":"bay","name":"AudioBook Bay","state":"Waiting","detail":"Cooldown","ms":0},
-            {"source":"soulseek","name":"Soulseek","state":"Off","detail":"","ms":0}
+            {"source":"soulseek","name":"Soulseek","state":"Off","detail":"","ms":0},
+            {"source":"archive","name":"Internet Archive","state":"Reachable","detail":"","ms":3}
         ]}
         """#.utf8)
         replies[0](try JSONDecoder().decode(Event.self, from: data))
-        XCTAssertEqual(store.selectedSources, ["shelf", "golden"])
+        XCTAssertEqual(store.selectedSources, ["shelf", "golden", "archive"])
         XCTAssertFalse(store.available(store.endpoints[2]))
-        store.excludedSources.insert("shelf")
+        store.excludedSources.formUnion(["shelf", "archive"])
         store.search()
         XCTAssertEqual(requests[1]["sources"] as? [String], ["golden"])
         XCTAssertNil(requests[1]["page"])
@@ -306,6 +307,7 @@ final class Tests: XCTestCase {
         XCTAssertEqual(store.downloads.first?.sourceLabel, "AudioBook Bay · BitTorrent")
         replies[0](Event(path: "/First.m4b", provider: "Golden Audiobooks"))
         XCTAssertEqual(Store(directory: root).downloads.first?.sourceLabel, "Golden Audiobooks · HTTPS")
+        XCTAssertEqual(transferLabel("Internet Archive"), "Internet Archive · HTTPS")
         XCTAssertEqual(transferLabel("I Am Going To Read"), "I Am Going To Read · HTTPS")
     }
 

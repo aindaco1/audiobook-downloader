@@ -82,7 +82,7 @@ def render(groups, hidden, more, page, show_all):
             print("\n" + safe(f"{number}. {label}  {edition_title(b)} — {author}{kind}"))
             print(safe(f"   Read by {b.narrator or 'unknown'} · {describe(b)}"))
             provider = provider_name(b)
-            ident = b.release if b.golden or b.soul else b.shelf[:12]
+            ident = b.release if b.golden or b.soul or b.archive else b.shelf[:12]
             if b.soul:
                 suffix = " · joins once at 128 kb/s AAC" if b.parts else ""
                 print(f"   Soulseek · {soulseek.availability(b)} · ./m4b get {ident}{suffix}")
@@ -177,7 +177,7 @@ def finish(book, path, report, repair, listen=False, names=False, artwork=True, 
     if repair and not book.parts:
         fixed = fix(path, listen=listen, names=names, artwork=artwork, source=source or book)
         report = fixed.get("report") or audio.inspect(path)
-    path = library.organize(path, report)
+    path = library.organize(path, report, book)
     print("Saved " + safe(path))
     wishlist.fulfill(book, report)
     print_report(report)
@@ -250,7 +250,7 @@ def main():
     lookup.add_argument("--sort", choices=ORDERS, default="preferred", help="Order this page by completed size or network")
     lookup.add_argument("--m4b-only", action="store_true", help="Only editions listed as a single M4B file")
     lookup.add_argument("--all", action="store_true", default=prefs["expanded"], help="Include alternate editions, collections and other languages")
-    lookup.add_argument("--source", choices=("all", "both", "shelf", "bay", "golden", "soulseek", "saved"),
+    lookup.add_argument("--source", choices=("all", "both", *network.SOURCES, "saved"),
                         default="all", help="Default includes all enabled providers")
     lookup.add_argument("--json", action="store_true", help="Includes temporary URLs. Keep output private.")
     settings = commands.add_parser("soulseek", help="Manage the built-in client. On creates a dedicated Keychain login and shares queries and IP with peers. By default shares complete M4Bs in the selected folder during sessions.")

@@ -18,7 +18,7 @@ Record failures and skipped tests. Check the full output after changing FFmpeg o
 
 | Area | First checks |
 | --- | --- |
-| Search and provider facts | `test_finder.py`, `test_listing_facts.py`, `test_sources.py` |
+| Search and provider facts | `test_archive_org.py`, `test_finder.py`, `test_listing_facts.py`, `test_sources.py` |
 | Wishlist, automatic selection, fallback and scroll memory | `test_wishlist.py`, `test_fallback.py`, `WishlistTests.swift` and `TabScrollTests.swift` |
 | Account storage, session checks and sharing | `test_account.py`, `test_soulseek_session.py`, `test_app.py` and `test_sources.py` |
 | Joins, audio fidelity, chapter timing and covers | `test_join.py`, `test_soulseek_parts.py`, `test_postprocessing.py` and `test_covers.py` |

@@ -194,6 +194,8 @@ class Book:
 
     # Parallel to files for a Soulseek folder. Older selections contain only a single file.
     track_sizes: list[int] = field(default_factory=list)
+    archive: str = ""
+    checksum: str = ""
 
     @property
     def track_format(self):
@@ -230,6 +232,8 @@ class Book:
 
     @property
     def pages(self):
+        if self.archive:
+            return ["https://archive.org/details/" + self.archive]
         if self.golden:
             return [self.golden]
         return ([f"https://iamgoingtoread.web.app/#book={self.shelf[:12]}"] if self.shelf else []) + (

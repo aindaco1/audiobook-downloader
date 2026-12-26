@@ -36,7 +36,7 @@ def retain(client, book, directory, path, error):
     digest = repair.file_hash(path)
     library.link_or_copy(path, saved, verify=lambda p: repair.file_hash(p) == digest)
     saved.chmod(0o600)
-    fields = {k: getattr(book, k) for k in ("title", "author", "narrator", "lang", "inferred")}
+    fields = {k: getattr(book, k) for k in ("title", "author", "narrator", "lang", "inferred", "archive")}
     with (folder / "recovery.json").open("x") as out:
         json.dump(dict(book=fields, sha256=digest, selection=getattr(client, "selection", None),
                        output=str(Path(directory).expanduser().absolute()) if directory else None), out)

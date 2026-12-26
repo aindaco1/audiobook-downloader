@@ -6,6 +6,7 @@ import re
 import audio
 import finder
 import library
+from network import AUTOMATIC
 from net import Problem, Stalled
 from select_books import Book, author_matches, language, norm, preferred_files, titles_for
 
@@ -18,6 +19,8 @@ def titles(book):
 
 
 def source(book):
+    if book.archive:
+        return finder.provider_name(book)
     if book.soul:
         return "Soulseek"
     if book.shelf:
@@ -26,6 +29,8 @@ def source(book):
 
 
 def routes(book):
+    if book.archive:
+        return
     if book.soul or (book.direct and (book.shelf or book.golden)):
         yield book
     if book.magnet and book.release:
@@ -100,7 +105,8 @@ def alternatives(client, book, directory=None, progress=lambda line: None, *, re
     try:
         for title in titles(book):
             client.peers.pop((author, title), None)
-            groups, _, _ = finder.find(client, author=author, title=title, source="all", show_all=True, literal=True)
+            groups, _, _ = finder.find(client, author=author, title=title,
+                                       source=AUTOMATIC, show_all=True, literal=True)
             offers.extend(b for group in groups for b in group)
     finally:
         client.notify = previous
@@ -140,7 +146,7 @@ def download(client, book, directory=None, progress=lambda line: None, *, auto=T
     try:
         return audio.download(client, book, directory, progress)
     except Stalled as exc:
-        if not auto or not book.author:
+        if not auto or not book.author or book.archive:
             raise
         progress(f"{exc} Checking other sources…")
         rejected = []

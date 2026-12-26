@@ -26,7 +26,9 @@ The Mac app omits `page` to receive all matching works in one response. A positi
 
 Edition rows can include `completedBytes` (integer or null) and `singleM4B` (boolean). Wishlist also uses the size for selection. Never use it to verify transferred bytes. It can be a rounded listing size or an estimated AAC join size. A true flag requires exactly one listed M4B with no join. Sort and filter locally, preserving the original ticket and edition ID for actions.
 
-With `searchOnly`, the engine checks only book providers and tests the enabled Soulseek server without signing in. Only book providers have a `source` ID. The app sends the checked, reachable IDs in `sources`, for example `["shelf", "bay"]`. Valid IDs are `shelf`, `bay`, `golden` and `soulseek`. Omitting the field searches all enabled providers. An invalid or empty selection fails. The engine rechecks Soulseek enablement before searching.
+With `searchOnly`, the engine checks only book providers and tests the enabled Soulseek server without signing in. Only book providers have a `source` ID. The app sends the checked, reachable IDs in `sources`, for example `["shelf", "bay"]`. Valid IDs are `shelf`, `bay`, `golden`, `archive` and `soulseek`. Omitting the field searches all enabled providers. An invalid or empty selection fails. The engine rechecks Soulseek enablement before searching.
+
+Internet Archive uses `archive` for network selection, `Internet Archive` for the provider, `Direct` for the route and the existing `facts.Edition` for numbered recordings. Copy returns the item page. The item identifier and checksum stay in the Python selection. Automatic searches for a wish ID skip Archive, and an Archive result can never be the recommended ID.
 
 If a provider fails during a search, the optional `unavailable` map gives the reason by source ID. The app disables those sources until a successful check. An empty result alone leaves a source available.
 
